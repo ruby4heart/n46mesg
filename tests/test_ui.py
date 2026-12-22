@@ -3,13 +3,26 @@ import unittest
 from pathlib import Path
 
 
-INDEX_HTML = Path(__file__).resolve().parents[1] / "index.html"
-BLOG_STUDIO = Path(__file__).resolve().parents[1] / "blog-studio"
+ROOT = Path(__file__).resolve().parents[1]
+BLOG_STUDIO = ROOT / "blog-studio"
+PAGE = (ROOT / "index.html").read_text(encoding="utf-8")
+TOOLS = (ROOT / "ui" / "tools.js").read_text(encoding="utf-8")
+APP = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+
+
+def section(name):
+    """Markup of one page of the program."""
+    match = re.search(
+        rf'<section [^>]*data-page="{name}".*?(?=<section [^>]*data-page=|</main>)', PAGE, re.DOTALL
+    )
+    if not match:
+        raise AssertionError(f"Page not found: {name}")
+    return match[0]
 
 
 def function_body(source, name):
     match = re.search(
-        rf"function\s+{re.escape(name)}\([^)]*\)\s*\{{(?P<body>.*?)\n\s{{4}}\}}",
+        rf"function\s+{re.escape(name)}\([^)]*\)\s*\{{(?P<body>.*?)\n\}}",
         source,
         re.DOTALL,
     )
@@ -21,7 +34,7 @@ def function_body(source, name):
 class MessageServiceSelectionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.source = INDEX_HTML.read_text(encoding="utf-8")
+        cls.source = PAGE + TOOLS
 
     def test_session_refresh_does_not_override_manual_service_selection(self):
         body = function_body(self.source, "updateSessionRevision")
@@ -49,10 +62,8 @@ class MessageServiceSelectionTests(unittest.TestCase):
         self.assertIn('/api/watch/enable-auto-subscribed', self.source)
         self.assertIn('chat_ids: telegram.chatIds', self.source)
 
-    def test_telegram_routing_and_daily_report_panel_is_in_right_sidebar(self):
-        right = self.source.index('class="workspace workspace-right"')
-        routing = self.source.index('id="telegramRoutingHeading"')
-        self.assertGreater(routing, right)
+    def test_telegram_routing_and_daily_report_panel_is_on_the_push_page(self):
+        self.assertIn('id="telegramRoutingHeading"', section("push"))
         for element_id in (
             "telegramContentTargets",
             "telegramNotificationTargets",
@@ -70,10 +81,8 @@ class MessageServiceSelectionTests(unittest.TestCase):
         self.assertNotIn("innerHTML", renderer)
         self.assertIn("setTelegramRoutingStatus", renderer)
 
-    def test_telegram_template_editor_is_in_right_sidebar(self):
-        right = self.source.index('class="workspace workspace-right"')
-        template = self.source.index('id="telegramTemplateHeading"')
-        self.assertGreater(template, right)
+    def test_telegram_template_editor_is_on_the_push_page(self):
+        self.assertIn('id="telegramTemplateHeading"', section("push"))
         for element_id in (
             "telegramTemplateEnabled",
             "telegramTextTemplate",
@@ -96,10 +105,8 @@ class MessageServiceSelectionTests(unittest.TestCase):
         self.assertNotIn("innerHTML", preview)
         self.assertIn("void refreshTelegramTemplate();", self.source)
 
-    def test_telegram_button_console_status_is_in_right_sidebar(self):
-        right = self.source.index('class="workspace workspace-right"')
-        console = self.source.index('id="telegramConsoleHeading"')
-        self.assertGreater(console, right)
+    def test_telegram_button_console_status_is_on_the_push_page(self):
+        self.assertIn('id="telegramConsoleHeading"', section("push"))
         for element_id in (
             "refreshTelegramConsoleBtn",
             "telegramConsoleBotToken",
@@ -115,10 +122,8 @@ class MessageServiceSelectionTests(unittest.TestCase):
         self.assertNotIn("innerHTML", renderer)
         self.assertIn("void refreshTelegramConsole();", self.source)
 
-    def test_token_maintenance_panel_is_safe_and_in_right_sidebar(self):
-        right = self.source.index('class="workspace workspace-right"')
-        panel = self.source.index('id="tokenMaintenanceHeading"')
-        self.assertGreater(panel, right)
+    def test_token_maintenance_panel_is_safe_and_in_the_settings(self):
+        self.assertIn('id="tokenMaintenanceHeading"', section("settings"))
         for element_id in (
             "tokenMaintenanceEnabled",
             "tokenMaintenanceNotifySuccess",
@@ -142,7 +147,7 @@ class MessageServiceSelectionTests(unittest.TestCase):
         renderer = function_body(self.source, "renderTokenMaintenance")
         self.assertIn("textContent", renderer)
         self.assertNotIn("innerHTML", renderer)
-        for button in ("loginMessageBtn", "loginNogizakaTokenBtn", "loginHinatazakaTokenBtn"):
+        for button in ("loginNogizakaTokenBtn", "loginHinatazakaTokenBtn"):
             self.assertIn(f'els.{button}, "login")', self.source)
 
     def test_no_browser_extension_is_needed(self):
@@ -153,7 +158,7 @@ class MessageServiceSelectionTests(unittest.TestCase):
 class ManagementPanelTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.source = INDEX_HTML.read_text(encoding="utf-8")
+        cls.source = PAGE + TOOLS
 
     def test_failure_and_delivery_management_panel_uses_expected_apis(self):
         for element_id in (
@@ -187,50 +192,43 @@ class ManagementPanelTests(unittest.TestCase):
         self.assertIn("operationElement", failure_renderer)
         self.assertIn("operationElement", delivery_renderer)
 
-    def test_desktop_layout_separates_import_preview_and_telegram(self):
-        left = self.source.index('class="workspace workspace-left"')
-        center = self.source.index('class="preview-shell"')
-        right = self.source.index('class="workspace workspace-right"')
+    def test_every_element_the_scripts_use_exists(self):
+        ids = re.findall(r'\bid="([^"]+)"', PAGE)
+        self.assertEqual(len(ids), len(set(ids)))
+        used = set(re.findall(r'\$\("([\w-]+)"\)', APP))
+        used |= set(re.findall(r'querySelector\("#([\w-]+)"\)', TOOLS))
+        self.assertEqual(used - set(ids), set())
+        icons = set(re.findall(r'(?:icon|toolButton)\("(\w+)"', APP))
+        self.assertEqual({f"i-{name}" for name in icons} - set(ids), set())
 
-        self.assertLess(left, center)
-        self.assertLess(center, right)
-        self.assertIn('aria-label="获取与导入"', self.source)
-        self.assertIn('aria-label="示例图预览"', self.source)
-        self.assertIn('aria-label="Telegram 同步与后台"', self.source)
-        self.assertRegex(
-            self.source,
-            r"grid-template-columns:\s*minmax\(300px, 380px\)\s*"
-            r"minmax\(560px, 720px\)\s*minmax\(300px, 380px\)",
-        )
+    def test_every_navigation_target_has_a_page_or_tab(self):
+        pages = set(re.findall(r'data-page="(\w+)"', PAGE))
+        self.assertEqual(set(re.findall(r'data-goto="(\w+)"', PAGE)) - pages, set())
+        for _, group, buttons in re.findall(
+            r'<(\w+) [^>]*data-tabs="(\w+)"[^>]*>(.*?)</\1>', PAGE, re.DOTALL
+        ):
+            panels = re.findall(rf'data-tab-of="{group}" data-tab="(\w+)"', PAGE)
+            self.assertEqual(sorted(re.findall(r'data-tab="(\w+)"', buttons)), sorted(panels))
 
-    def test_desktop_sidebars_scroll_independently(self):
-        self.assertIn("@media (min-width: 1232px)", self.source)
-        self.assertRegex(
-            self.source,
-            r"\.workspace-left,\s*\.workspace-right\s*\{[^}]*"
-            r"height:\s*calc\(100vh - 36px\);[^}]*"
-            r"overflow-y:\s*auto;[^}]*"
-            r"overscroll-behavior:\s*contain;",
-        )
-        self.assertRegex(
-            self.source,
-            r"html,\s*body\s*\{[^}]*height:\s*100%;[^}]*overflow:\s*hidden;",
-        )
-        self.assertIn("@media (max-width: 1231px)", self.source)
-        self.assertIn("@media (max-width: 980px)", self.source)
+    def test_nothing_falls_back_to_browser_dialogs(self):
+        for source in (TOOLS, APP):
+            self.assertNotRegex(source, r"(?<![\w.])(?:window\.)?(?:alert|confirm|prompt)\(")
+
+    def test_archived_text_is_never_inserted_as_markup(self):
+        self.assertNotIn("innerHTML", APP)
 
 
 class BlogRssUiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.source = INDEX_HTML.read_text(encoding="utf-8")
+        cls.source = PAGE + TOOLS
 
-    def test_blog_rss_management_is_in_the_right_sidebar(self):
-        right = self.source.split('class="workspace workspace-right"', 1)[1]
-        self.assertIn('id="blogRssHeading"', right)
-        self.assertIn('id="blogRssEnabled"', right)
-        self.assertIn('id="blogRssRenderPng"', right)
-        self.assertIn('href="/blog-studio/"', right)
+    def test_blog_rss_management_is_on_the_blog_page(self):
+        blog = section("blog")
+        self.assertIn('id="blogRssHeading"', blog)
+        self.assertIn('id="blogRssEnabled"', blog)
+        self.assertIn('id="blogRssRenderPng"', blog)
+        self.assertIn('data-src="/blog-studio/"', blog)
         self.assertIn('localApi("/api/blog/status")', self.source)
         self.assertIn('localApi("/api/blog/config"', self.source)
 

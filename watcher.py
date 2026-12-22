@@ -930,6 +930,8 @@ class BackgroundWatcher:
         self.token_expiry_notification = token_expiry_notification or notification
         self.report_delivery = report_delivery or notification
         self.delivery_targets = delivery_targets or (lambda: [])
+        # Set by the desktop program to announce messages as they arrive.
+        self.new_messages: Callable[[str, dict[str, Any], list[dict[str, Any]]], None] | None = None
         self.client_factory = client_factory
         self.translator_factory = translator_factory
         self.state = WatchState(root / "state" / "watch-state.json")
@@ -1374,7 +1376,7 @@ class BackgroundWatcher:
         cursor = group_state["cursor"]
         delivered = set(group_state["delivered_ids"])
         translator = self.translator_factory(settings.translation)
-        sent = 0
+        received: list[dict[str, Any]] = []
         while True:
             data = client.timeline(cursor)
             raw_messages = data.get("messages", [])
@@ -1438,7 +1440,7 @@ class BackgroundWatcher:
                 self.state.mark_delivered(service_id, group_id, message_id)
                 delivered.add(message_id)
                 self._record_report_metric("message", service_id, group, message)
-                sent += 1
+                received.append(message)
             archive.export()
             if updated_values:
                 cursor = next_timestamp(max(updated_values))
@@ -1447,7 +1449,9 @@ class BackgroundWatcher:
                 break
             if config.request_delay:
                 time.sleep(config.request_delay)
-        return sent
+        if received and self.new_messages:
+            self.new_messages(service_id, group, received)
+        return len(received)
 
     def _process_message(
         self,

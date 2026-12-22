@@ -28,7 +28,9 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import Request, urlopen
 
 from app_paths import DATA_ROOT, RESOURCE_ROOT
+from library import MessageLibrary, blog_entry_detail
 from nogizaka_downloader import (
+    SERVICE_PROFILES,
     ApiClient,
     Archive,
     Config,
@@ -43,7 +45,7 @@ from nogizaka_downloader import (
     visible_groups,
 )
 from secure_store import DPAPI_SECRET_MARKER, TokenStoreError, TokenVault
-from watcher import BackgroundWatcher
+from watcher import BackgroundWatcher, TranslationClient, WatchSettings
 from reporting import (
     DailyReportStore,
     ReportDeliveryUncertainError,
@@ -79,7 +81,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 DOWNLOAD_ROOT = ROOT / "downloads"
 LOCAL_CONFIG_PATH = ROOT / "config.local.json"
 TOKEN_VAULT = TokenVault(ROOT / "state" / "message-tokens.dpapi.json")
@@ -87,6 +89,14 @@ DEFAULT_PORT = 5173
 MAX_BODY_SIZE = 1024 * 1024
 MAX_IMPORT_MESSAGES = 2000
 MAX_MEDIA_BUNDLE_MESSAGES = 2000
+HISTORY_PAGE_SIZE = 200
+# mimetypes asks the Windows registry, where other programs change these.
+PAGE_CONTENT_TYPES = {
+    ".html": "text/html",
+    ".css": "text/css",
+    ".js": "text/javascript",
+    ".json": "application/json",
+}
 MAX_TELEGRAM_MESSAGES = 200
 MEDIA_HOST_REFERERS = {
     "djznowbmqickg.cloudfront.net": "https://message.nogizaka46.com/",
@@ -113,19 +123,31 @@ class SessionState:
         self.service_id = "nogizaka"
         self.groups: list[dict[str, Any]] = []
         self.revision = 0
+        self.accounts: dict[str, tuple[str, list[dict[str, Any]]]] = {}
 
     def connect(
         self,
         token: str,
         groups: list[dict[str, Any]],
         service_id: str = "nogizaka",
+        *,
+        background: bool = False,
     ) -> None:
+        """Remember an account; a background renewal never changes the active site."""
         service = get_service_profile(service_id)
         with self.lock:
+            self.accounts[service.service_id] = (token, groups)
+            if background and self.token and self.service_id != service.service_id:
+                return
             self.token = token
             self.service_id = service.service_id
             self.groups = groups
             self.revision += 1
+
+    def account(self, service_id: str) -> tuple[str, list[dict[str, Any]]]:
+        with self.lock:
+            token, groups = self.accounts.get(service_id, ("", []))
+            return token, list(groups)
 
     def snapshot(self) -> tuple[str, str, list[dict[str, Any]]]:
         with self.lock:
@@ -135,6 +157,7 @@ class SessionState:
         with self.lock:
             service = get_service_profile(self.service_id)
             return {
+                "version": APP_VERSION,
                 "connected": bool(self.token),
                 "service_id": service.service_id,
                 "service_name": service.name,
@@ -1336,6 +1359,33 @@ def enable_auto_subscribed_watch(
     watcher = get_background_watcher()
     watcher.start()
     watcher.trigger()
+    return watcher.status()
+
+
+def set_message_receiving(enabled: bool) -> dict[str, Any]:
+    """Turn the background download of new messages on or off.
+
+    Telegram and translation keep their settings.  Where the user never
+    configured them, messages are simply kept on this computer.
+    """
+    with CONFIG_WRITE_LOCK:
+        data = load_local_config()
+        watch = data.setdefault("watch", {})
+        if not isinstance(watch, dict):
+            raise DownloadError("config.local.json 中的 watch 必须是对象")
+        translation = watch.setdefault("translation", {})
+        if not isinstance(translation, dict):
+            raise DownloadError("watch.translation 必须是对象")
+        watch["enabled"] = enabled
+        watch.setdefault("send_telegram", bool(configured_telegram_chat_ids()))
+        if not str(translation.get("api_key", "")).strip():
+            # Without a key every message would end up in the failure queue.
+            translation.update({"enabled": False, "require_translation": False})
+        write_local_config(data)
+    watcher = get_background_watcher()
+    if enabled:
+        watcher.start()
+        watcher.trigger()
     return watcher.status()
 
 
@@ -2964,7 +3014,9 @@ def connect_token(
         TOKEN_VAULT.save(service.service_id, token)
     except TokenStoreError as exc:
         raise DownloadError(f"Token 加密保存失败：{exc}") from exc
-    SESSION.connect(token, groups, service.service_id)
+    SESSION.connect(
+        token, groups, service.service_id, background=token_source == "maintenance"
+    )
     if WATCHER is not None:
         WATCHER.trigger()
     if TOKEN_MAINTENANCE is not None and token_source != "maintenance":
@@ -2972,21 +3024,36 @@ def connect_token(
     return visible_groups(groups)
 
 
-def restore_saved_session() -> None:
+def connect_saved_account(service_id: str) -> bool:
     """Reconnect with a still-valid saved token so a restart needs no login."""
+    try:
+        token = TOKEN_VAULT.load(service_id)
+        if not token:
+            return False
+        validate_token(token)
+        groups = ApiClient(make_config(token, 56, service_id=service_id)).groups()
+    except (DownloadError, TokenStoreError, OSError) as exc:
+        print(f"未能恢复 {service_id} 的已保存登录：{exc}")
+        return False
+    if not SESSION.account(service_id)[0]:
+        SESSION.connect(token, groups, service_id, background=True)
+    return True
+
+
+def restore_saved_session() -> None:
     for service_id in TOKEN_MAINTENANCE_SERVICE_IDS:
-        try:
-            token = TOKEN_VAULT.load(service_id)
-            if not token:
-                continue
-            validate_token(token)
-            groups = ApiClient(make_config(token, 56, service_id=service_id)).groups()
-        except (DownloadError, TokenStoreError, OSError) as exc:
-            print(f"未能恢复 {service_id} 的已保存登录：{exc}")
-            continue
-        if not SESSION.snapshot()[0]:
-            SESSION.connect(token, groups, service_id)
-        return
+        connect_saved_account(service_id)
+
+
+def select_session(service_id: str) -> dict[str, Any]:
+    """Make one of the two sites the active one for imports and synchronization."""
+    service_id = get_service_profile(service_id).service_id
+    token, groups = SESSION.account(service_id)
+    if not token and connect_saved_account(service_id):
+        token, groups = SESSION.account(service_id)
+    if token and SESSION.snapshot()[1] != service_id:
+        SESSION.connect(token, groups, service_id)
+    return SESSION.status() | {"selected": bool(token)}
 
 
 def make_config(
@@ -3056,6 +3123,7 @@ def message_payload(message: dict[str, Any], archive: Archive) -> dict[str, Any]
         "member_id": message.get("member_id"),
         "type": message.get("type"),
         "text": message.get("text", ""),
+        "translation_zh": message.get("translation_zh", ""),
         "published_at": message.get("published_at"),
         "updated_at": message.get("updated_at"),
         "is_silent": message.get("is_silent", False),
@@ -3213,6 +3281,82 @@ def fetch_messages(
     }
 
 
+def fetch_message_media(url: str) -> tuple[bytes, str]:
+    """Download from the media hosts of the two Message sites, and only those."""
+    parsed = urlparse(url)
+    referer = MEDIA_HOST_REFERERS.get(parsed.hostname or "")
+    if parsed.scheme != "https" or not referer:
+        raise DownloadError("不允许代理这个媒体地址")
+    request = Request(url, headers={"User-Agent": "Mozilla/5.0", "Referer": referer})
+    try:
+        with urlopen(request, timeout=45) as response:
+            return response.read(), response.headers.get(
+                "Content-Type", "application/octet-stream"
+            )
+    except HTTPError as exc:
+        raise DownloadError(f"媒体地址已失效：HTTP {exc.code}") from exc
+
+
+LIBRARY = MessageLibrary(DOWNLOAD_ROOT, ROOT / "state" / "reader.json", fetch_message_media)
+
+
+def library_overview() -> dict[str, Any]:
+    return LIBRARY.overview(
+        {service: visible_groups(SESSION.account(service)[1]) for service in SERVICE_PROFILES}
+    )
+
+
+def library_messages(params: dict[str, list[str]]) -> dict[str, Any]:
+    def value(name: str, default: str = "") -> str:
+        return params.get(name, [default])[0]
+
+    return LIBRARY.messages(
+        service_id=value("service"),
+        group_id=int(value("group", "0")),
+        kinds=[kind for kind in value("kind").split(",") if kind],
+        text=value("q"),
+        before=int(value("before", "0")),
+        after=int(value("after", "0")),
+        around=int(value("around", "0")),
+        limit=int(value("limit", "40")),
+    )
+
+
+def translate_library_message(service_id: str, group_id: int, message_id: int) -> str:
+    settings = WatchSettings.load(LOCAL_CONFIG_PATH).translation
+    if not settings.api_key:
+        raise DownloadError("还没有保存翻译 API Key，请先到“设置 → 翻译”填写")
+    translator = TranslationClient(replace(settings, enabled=True))
+    return LIBRARY.translate(service_id, group_id, message_id, translator.translate)
+
+
+def fetch_library_history(service_id: str, group_id: int, updated_from: str) -> dict[str, Any]:
+    """Archive one page of older messages; the reader asks again until done."""
+    service_id = get_service_profile(service_id).service_id
+    token, groups = SESSION.account(service_id)
+    if not token:
+        raise DownloadError(f"请先登录{get_service_profile(service_id).name}")
+    group = next((item for item in visible_groups(groups) if item["id"] == group_id), None)
+    group = group or LIBRARY.group_info(service_id, group_id)
+    if group is None:
+        raise DownloadError("找不到这位成员")
+    result = fetch_messages(
+        token=token,
+        group=group,
+        updated_from=updated_from,
+        until=None,
+        max_messages=HISTORY_PAGE_SIZE,
+        archive_media=True,
+        service_id=service_id,
+    )
+    updated = [str(item["updated_at"]) for item in result["messages"] if item.get("updated_at")]
+    return {
+        "count": len(result["messages"]),
+        "media_failures": len(result["media_failures"]),
+        "next_from": next_timestamp(max(updated)) if result["truncated"] and updated else "",
+    }
+
+
 def safe_archive_path(raw_path: str) -> Path:
     relative = Path(unquote(raw_path.lstrip("/")))
     candidate = (DOWNLOAD_ROOT / relative).resolve()
@@ -3228,7 +3372,7 @@ def static_file_path(url_path: str) -> Path:
     candidate = (RESOURCE_ROOT / relative).resolve()
     if not any(
         candidate.is_relative_to(RESOURCE_ROOT / directory)
-        for directory in ("assets", "blog-studio")
+        for directory in ("assets", "blog-studio", "ui")
     ):
         raise FileNotFoundError(candidate)
     return candidate
@@ -3287,10 +3431,28 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_file(RESOURCE_ROOT / "index.html")
             elif parsed.path == "/api/status":
                 self._json(HTTPStatus.OK, SESSION.status())
+            elif parsed.path == "/api/library":
+                self._json(HTTPStatus.OK, library_overview())
+            elif parsed.path == "/api/library/messages":
+                self._json(HTTPStatus.OK, library_messages(parse_qs(parsed.query)))
+            elif parsed.path == "/api/library/avatar":
+                params = parse_qs(parsed.query)
+                self._send_file(
+                    LIBRARY.avatar(
+                        params.get("service", [""])[0],
+                        int(params.get("group", ["0"])[0]),
+                        int(params.get("member", ["0"])[0]),
+                    ),
+                    max_age=3600,
+                )
             elif parsed.path == "/api/watch/status":
                 self._json(HTTPStatus.OK, get_background_watcher().status())
             elif parsed.path == "/api/blog/status":
                 self._json(HTTPStatus.OK, blog_rss_status())
+            elif parsed.path == "/api/blog/entry":
+                entry_id = parse_qs(parsed.query).get("id", [""])[0]
+                record = get_blog_manager().store.get(entry_id)
+                self._json(HTTPStatus.OK, blog_entry_detail(record, DOWNLOAD_ROOT / "blog"))
             elif parsed.path == "/api/blog/health":
                 credentials = blog_translation_config_status()
                 self._json(
@@ -3396,6 +3558,32 @@ class Handler(BaseHTTPRequestHandler):
                         "groups": [public_group(group) for group in groups],
                     },
                 )
+            elif parsed.path == "/api/session/select":
+                self._json(HTTPStatus.OK, select_session(str(body.get("service_id", ""))))
+            elif parsed.path == "/api/library/read":
+                LIBRARY.mark_read(str(body.get("service_id", "")), int(body.get("group_id", 0)))
+                self._json(HTTPStatus.OK, {"ok": True})
+            elif parsed.path == "/api/library/translate":
+                translation = translate_library_message(
+                    str(body.get("service_id", "")),
+                    int(body.get("group_id", 0)),
+                    int(body.get("message_id", 0)),
+                )
+                self._json(HTTPStatus.OK, {"translation_zh": translation})
+            elif parsed.path == "/api/library/history":
+                self._json(
+                    HTTPStatus.OK,
+                    fetch_library_history(
+                        str(body.get("service_id", "")),
+                        int(body.get("group_id", 0)),
+                        str(body.get("updated_from", "")),
+                    ),
+                )
+            elif parsed.path == "/api/library/notifications":
+                LIBRARY.reader.set_notifications(body.get("enabled") is True)
+                self._json(HTTPStatus.OK, {"notifications": LIBRARY.reader.notifications})
+            elif parsed.path == "/api/watch/receive":
+                self._json(HTTPStatus.OK, set_message_receiving(body.get("enabled") is True))
             elif parsed.path == "/api/watch/start":
                 watcher = get_background_watcher()
                 watcher.start()
@@ -3746,25 +3934,60 @@ class Handler(BaseHTTPRequestHandler):
         except URLError as exc:
             self._error(HTTPStatus.BAD_GATEWAY, f"无法连接 Message API：{exc.reason}")
 
-    def _send_file(self, path: Path) -> None:
+    def _send_file(self, path: Path, *, max_age: int = 0) -> None:
         if not path.is_file():
             raise FileNotFoundError(path)
-        content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-        if content_type.startswith("text/") or content_type in {
-            "application/javascript",
-            "application/json",
-        }:
+        content_type = (
+            PAGE_CONTENT_TYPES.get(path.suffix.lower())
+            or mimetypes.guess_type(path.name)[0]
+            or "application/octet-stream"
+        )
+        if content_type.startswith("text/") or content_type == "application/json":
             content_type += "; charset=utf-8"
-        data = path.read_bytes()
-        self.send_response(HTTPStatus.OK)
+        size = path.stat().st_size
+        start, end = 0, size - 1
+        # Players ask for parts of a video to jump to a position in it.
+        requested = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", "").strip())
+        partial = bool(size and requested and (requested[1] or requested[2]))
+        if partial:
+            if requested[1]:
+                start = int(requested[1])
+                end = min(int(requested[2]), end) if requested[2] else end
+            else:
+                start = max(0, size - int(requested[2]))
+            if start > end:
+                self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+        self.send_response(HTTPStatus.PARTIAL_CONTENT if partial else HTTPStatus.OK)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Length", str(end - start + 1))
+        self.send_header("Accept-Ranges", "bytes")
+        if partial:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         if path.suffix.lower() in {".ttf", ".otf", ".ttc", ".woff", ".woff2"}:
             self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+        elif max_age:
+            self.send_header("Cache-Control", f"private, max-age={max_age}")
         else:
             self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(data)
+        remaining = end - start + 1
+        with path.open("rb") as handle:
+            handle.seek(start)
+            while remaining:
+                chunk = handle.read(min(remaining, 256 * 1024))
+                if not chunk:
+                    break
+                try:
+                    self.wfile.write(chunk)
+                except ConnectionError:
+                    # A player stops reading as soon as it has enough.
+                    self.close_connection = True
+                    return
+                remaining -= len(chunk)
 
     def _handle_blog_manual_upload(self, parsed: Any) -> None:
         content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
@@ -3858,25 +4081,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def _proxy_media(self, url: str) -> None:
-        parsed = urlparse(url)
-        referer = MEDIA_HOST_REFERERS.get(parsed.hostname or "")
-        if parsed.scheme != "https" or not referer:
-            raise DownloadError("不允许代理这个媒体地址")
-        request = Request(
-            url,
-            headers={
-                "User-Agent": "Mozilla/5.0",
-                "Referer": referer,
-            },
-        )
-        try:
-            with urlopen(request, timeout=45) as response:
-                data = response.read()
-                content_type = response.headers.get(
-                    "Content-Type", "application/octet-stream"
-                )
-        except HTTPError as exc:
-            raise DownloadError(f"媒体地址已失效：HTTP {exc.code}") from exc
+        data, content_type = fetch_message_media(url)
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))

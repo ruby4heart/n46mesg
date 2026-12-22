@@ -109,7 +109,7 @@ class BrowserArgumentTests(unittest.TestCase):
             Path("/opt/microsoft/msedge"), Path("/profiles"), threading.Event()
         )
         login = " ".join(capture.login_arguments("nogizaka"))
-        self.assertIn("https://message.nogizaka46.com/", login)
+        self.assertIn("--app=https://message.nogizaka46.com/", login)
         for forbidden in ("remote-debugging", "headless", "user-agent", "automation"):
             self.assertNotIn(forbidden, login)
         self.assertIn("--remote-debugging-address=127.0.0.1", capture.capture_arguments())

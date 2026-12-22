@@ -392,7 +392,13 @@ class Archive:
         message_id = message.get("id")
         if not isinstance(message_id, int):
             raise DownloadError("响应中存在没有整数 id 的消息")
-        atomic_write_json(self.metadata_dir / f"{message_id}.json", message)
+        path = self.metadata_dir / f"{message_id}.json"
+        if not message.get("translation_zh") and path.is_file():
+            # The API knows nothing about translations; fetching again must not lose them.
+            saved = load_json(path)
+            if saved.get("translation_zh") and saved.get("text") == message.get("text"):
+                message["translation_zh"] = saved["translation_zh"]
+        atomic_write_json(path, message)
 
     def save_group_info(
         self, group: dict[str, Any] | None, members: list[dict[str, Any]]

@@ -10,17 +10,9 @@
   <body>
     <main class="app-shell">
       <aside class="control-panel" aria-label="控制面板">
-        <div class="brand-block">
-          <div class="brand-mark">46</div>
-          <div>
-            <h1>乃木坂 Blog Studio</h1>
-            <p>RSS 翻译 · 排版 · PNG</p>
-          </div>
-        </div>
-
         <section class="panel-section">
           <label for="rssUrls">RSS 链接</label>
-          <textarea id="rssUrls" spellcheck="false" rows="7" placeholder="每行一个 RSS 链接">https://rsshub.yuk15n0w.asia/nogizaka46/blog</textarea>
+          <textarea id="rssUrls" spellcheck="false" rows="3" placeholder="每行一个 RSS 链接">https://rsshub.yuk15n0w.asia/nogizaka46/blog</textarea>
           <p class="local-note">默认不追加编号时抓取全体成员；想获取指定成员，可在 RSS 链接后追加成员编号，例如 https://rsshub.yuk15n0w.asia/nogizaka46/blog/55395。也可以换成自己的 RSS 链接。</p>
           <details class="member-id-list">
             <summary>成员 ID 对照表</summary>
@@ -128,7 +120,7 @@
             <button id="downloadAllButton" class="button" type="button">批量 PNG</button>
           </div>
           <button id="sendTelegramButton" class="button primary" type="button">发送当前 PNG 到 Telegram</button>
-          <p class="local-note">只会发送当前选中的文章，并使用右侧 Telegram 分流管理中的内容目标。</p>
+          <p class="local-note">只会发送当前选中的文章，并使用“推送”页里设置的 Telegram 内容目标。</p>
         </section>
 
         <section class="panel-section">
@@ -184,7 +176,7 @@
         <section class="preview-pane" aria-label="排版预览">
           <div class="preview-toolbar">
             <div>
-              <span class="eyebrow">Preview</span>
+              <span class="eyebrow">预览</span>
               <h2 id="previewTitle">等待 RSS</h2>
             </div>
             <a id="sourceLink" href="#" target="_blank" rel="noreferrer">原文</a>

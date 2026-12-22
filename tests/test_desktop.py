@@ -1,3 +1,4 @@
+import io
 import tempfile
 import threading
 import unittest
@@ -32,7 +33,9 @@ class FakeWindow:
         self.events = SimpleNamespace(
             **{
                 name: FakeEvent()
-                for name in ("initialized", "closing", "closed", "minimized", "maximized", "restored")
+                for name in (
+                    "initialized", "before_show", "closing", "minimized", "maximized", "restored",
+                )
             }
         )
 
@@ -58,7 +61,7 @@ class FakeTray:
         self.notices = []
 
     def notify(self, message, title):
-        self.notices.append(message)
+        self.notices.append((title, message))
 
 
 class DesktopAppTests(unittest.TestCase):
@@ -81,12 +84,11 @@ class DesktopAppTests(unittest.TestCase):
             self.assertEqual(self.window.events.closing.fire(), [True])
         self.assertEqual(self.window.calls, [])
 
-    def test_quit_closes_every_window(self):
+    def test_quit_closes_the_window(self):
         self.app.tray = FakeTray()
-        self.app.open_blog_studio()
         self.app.quit()
         self.assertEqual(self.window.events.closing.fire(), [True])
-        self.assertEqual([window.calls for window in self.webview.windows], [["destroy"]] * 2)
+        self.assertEqual(self.window.calls, ["destroy"])
 
     def test_showing_does_not_undo_a_maximized_window(self):
         self.window.events.maximized.fire()
@@ -96,16 +98,42 @@ class DesktopAppTests(unittest.TestCase):
         self.app.show()
         self.assertEqual(self.window.calls, ["show", "show", "restore"])
 
-    def test_blog_studio_opens_once_and_gets_no_program_api(self):
-        self.app.open_blog_studio()
-        studio = self.app.studio
-        self.app.open_blog_studio()
-        self.assertEqual(len(self.webview.windows), 2)
-        self.assertEqual(studio.url, "http://127.0.0.1:5173/blog-studio/")
-        self.assertNotIn("js_api", studio.options)
-        studio.events.closed.fire()
-        self.app.open_blog_studio()
-        self.assertEqual(len(self.webview.windows), 3)
+    def test_page_draws_no_window_buttons_when_the_system_frame_stays(self):
+        with patch.object(desktop.os, "name", "posix"):
+            self.window.events.before_show.fire()
+        api = self.window.options["js_api"]
+        self.assertIsNone(api.frame())
+        self.window.events.maximized.fire()
+        self.assertEqual(self.window.calls, [])
+        self.app.frame = SimpleNamespace(maximized=True)
+        self.assertEqual(api.frame(), {"maximized": True})
+
+    def test_new_messages_are_announced_unless_switched_off(self):
+        self.app.tray = FakeTray()
+        group = {"id": 1, "name": "佐倉 ひより"}
+        photo = {"text": None}
+        text = {"text": "%%%さん、おはよう", "translation_zh": "早上好，%%%"}
+        reader = SimpleNamespace(notifications=True)
+        with patch.object(server.LIBRARY, "reader", reader):
+            self.app.announce("nogizaka", group, [photo])
+            self.app.announce("nogizaka", group, [photo, text])
+            reader.notifications = False
+            self.app.announce("nogizaka", group, [text])
+        self.assertEqual(
+            self.app.tray.notices,
+            [
+                ("佐倉 ひより", "发来了照片、视频或语音"),
+                ("佐倉 ひより", "2 条新消息：早上好，你"),
+            ],
+        )
+
+    def test_failed_notification_does_not_reach_the_watcher(self):
+        self.app.tray = FakeTray()
+        self.app.tray.notify = lambda *args: 1 / 0
+        with patch("builtins.print") as printed:
+            self.app.announce("nogizaka", {"name": "x"}, [{"text": "a" * 500}])
+        printed.assert_called_once()
+        self.assertLess(len(desktop.notification_text([{"text": "a" * 500}])), 200)
 
     def test_tray_can_never_keep_the_process_alive(self):
         started = threading.Event()
@@ -175,18 +203,45 @@ class SingleInstanceTests(unittest.TestCase):
             httpd.server_close()
 
 
+class LogTests(unittest.TestCase):
+    def test_packaged_program_logs_to_its_own_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            narrow = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+            with (
+                patch.object(desktop, "DATA_ROOT", root),
+                patch.object(desktop.sys, "stdout", narrow),
+                patch.object(desktop.sys, "stderr", narrow),
+            ):
+                desktop.redirect_output()
+                self.assertIs(desktop.sys.stdout, narrow)
+                with patch.object(desktop.sys, "frozen", True, create=True):
+                    desktop.redirect_output()
+                print("已启动")
+                desktop.sys.stdout.close()
+            log = (root / "state" / "sakamichimsg.log").read_text(encoding="utf-8")
+            self.assertEqual(log, "已启动\n")
+
+
 class DataLocationTests(unittest.TestCase):
-    def test_packaged_program_keeps_data_beside_the_exe_when_it_can(self):
+    def test_only_the_portable_program_keeps_data_beside_the_exe(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             with (
-                patch.dict("os.environ", {"LOCALAPPDATA": str(root / "local")}),
+                patch.dict(
+                    "os.environ",
+                    {"LOCALAPPDATA": str(root / "local"), "SAKAMICHIMSG_HOME": ""},
+                ),
                 patch.object(app_paths.sys, "frozen", True, create=True),
                 patch.object(app_paths.sys, "executable", str(root / "sakamichimsg.exe")),
             ):
                 self.assertEqual(app_paths.data_root(), root)
                 with patch.object(app_paths, "_is_writable", return_value=False):
                     self.assertEqual(app_paths.data_root(), root / "local" / "sakamichimsg")
+                (root / app_paths.UNINSTALLER).touch()
+                self.assertEqual(app_paths.data_root(), root / "local" / "sakamichimsg")
+                (root / "state").mkdir()
+                self.assertEqual(app_paths.data_root(), root)
 
 
 if __name__ == "__main__":

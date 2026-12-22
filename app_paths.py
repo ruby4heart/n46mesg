@@ -9,6 +9,7 @@ from pathlib import Path
 
 
 APP_NAME = "sakamichimsg"
+UNINSTALLER = "uninstall.exe"  # written by packaging/installer.nsi
 
 
 def _is_writable(directory: Path) -> bool:
@@ -29,9 +30,9 @@ def resource_root() -> Path:
 def data_root() -> Path:
     """Directory holding config.local.json, state/ and downloads/.
 
-    The packaged program is portable: data stays beside the executable, where
-    earlier versions kept it.  Only a read-only install location such as
-    Program Files falls back to the user's local application data.
+    The portable program keeps its data beside the executable, where earlier
+    versions kept it.  The installed one, recognised by its uninstaller, uses
+    the local application data, which updates and uninstalling leave alone.
     """
     override = os.environ.get("SAKAMICHIMSG_HOME", "").strip()
     if override:
@@ -39,7 +40,9 @@ def data_root() -> Path:
     if not getattr(sys, "frozen", False):
         return Path(__file__).resolve().parent
     portable = Path(sys.executable).resolve().parent
-    if _is_writable(portable):
+    # Installing over a portable copy must not make its data disappear.
+    installed = (portable / UNINSTALLER).exists() and not (portable / "state").is_dir()
+    if not installed and _is_writable(portable):
         return portable
     return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / APP_NAME
 

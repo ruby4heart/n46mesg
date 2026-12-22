@@ -225,7 +225,7 @@ class BrowserTokenCapture:
             f"--user-data-dir={self.profile_directory}",
             "--no-first-run",
             "--no-default-browser-check",
-            "--window-size=1280,900",
+            "--window-size=1080,820",
         ]
 
     def login_arguments(self, service_id: str) -> list[str]:
@@ -236,9 +236,9 @@ class BrowserTokenCapture:
         """
         return [
             *self._common_arguments(),
-            "--new-window",
             "--disable-background-mode",
-            get_service_profile(service_id).origin + "/",
+            # A window of its own, without tabs and address bar.
+            f"--app={get_service_profile(service_id).origin}/",
         ]
 
     def capture_arguments(self) -> list[str]:

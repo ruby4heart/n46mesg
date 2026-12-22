@@ -6,21 +6,21 @@ import unittest
 from pathlib import Path
 
 
-INDEX_HTML = Path(__file__).resolve().parents[1] / "index.html"
+TOOLS_JS = Path(__file__).resolve().parents[1] / "ui" / "tools.js"
 
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is needed for browser JS tests")
 class TranslationClientTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        source = INDEX_HTML.read_text(encoding="utf-8")
+        source = TOOLS_JS.read_text(encoding="utf-8")
         cls.request_source = source[
-            source.index("    async function requestTranslationBatch("):
-            source.index("    async function translateImportedMessages(")
+            source.index("async function requestTranslationBatch("):
+            source.index("async function translateImportedMessages(")
         ]
         cls.helper_source = source[
-            source.index("    function extractResponseText(data) {"):
-            source.index("    function extractTimeValue(parsed) {")
+            source.index("function extractResponseText(data) {"):
+            source.index("function extractTimeValue(parsed) {")
         ]
 
     def run_javascript(self, assertions):

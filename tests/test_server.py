@@ -1030,7 +1030,7 @@ class HttpEndpointTests(unittest.TestCase):
         with urlopen(request, timeout=5) as response:
             page = response.read().decode("utf-8")
         self.assertEqual(response.status, 200)
-        self.assertIn("乃木坂 Blog Studio", page)
+        self.assertIn("乃木坂46 Blog RSS Studio", page)
 
     def test_blog_manual_translation_never_returns_api_key(self):
         translated = [
@@ -1167,27 +1167,27 @@ class HttpEndpointTests(unittest.TestCase):
 class FrontendAudioRenderingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.index_html = (Path(server.__file__).resolve().parent / "index.html").read_text(
+        cls.script = (Path(server.__file__).resolve().parent / "ui" / "tools.js").read_text(
             encoding="utf-8"
         )
 
     def test_voice_messages_use_audio_card(self):
-        self.assertIn('new Set(["audio", "voice", "sound"])', self.index_html)
-        self.assertIn('type = "audio";', self.index_html)
-        self.assertIn("appendAudioPlayer(bubble, msg);", self.index_html)
+        self.assertIn('new Set(["audio", "voice", "sound"])', self.script)
+        self.assertIn('type = "audio";', self.script)
+        self.assertIn("appendAudioPlayer(bubble, msg);", self.script)
 
     def test_canvas_does_not_load_audio_as_an_image(self):
         self.assertIn(
             'if (msg.type === "text" || msg.type === "audio")',
-            self.index_html,
+            self.script,
         )
-        self.assertIn('} else if (msg.type === "audio") {', self.index_html)
-        self.assertIn("const AUDIO_HEIGHT = 127;", self.index_html)
+        self.assertIn('} else if (msg.type === "audio") {', self.script)
+        self.assertIn("const AUDIO_HEIGHT = 127;", self.script)
 
     def test_message_png_uses_local_attachment_download(self):
-        self.assertIn("function exportCanvasToBlob()", self.index_html)
-        self.assertIn("/api/blog/manual-upload?batch_id=", self.index_html)
-        self.assertIn("/api/blog/manual-download?batch_id=", self.index_html)
+        self.assertIn("function exportCanvasToBlob()", self.script)
+        self.assertIn("/api/blog/manual-upload?batch_id=", self.script)
+        self.assertIn("/api/blog/manual-download?batch_id=", self.script)
 
 
 if __name__ == "__main__":

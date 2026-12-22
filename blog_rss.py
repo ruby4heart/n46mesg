@@ -956,6 +956,11 @@ def format_blog_time(value: str) -> str:
 
 
 class BlogStore:
+    PUBLIC_COLUMNS = (
+        "entry_id, member_name, title, link, published, status, attempts, last_error,"
+        " archive_directory, page_paths_json, first_seen_at, last_seen_at, sent_at"
+    )
+
     def __init__(self, path: Path) -> None:
         self.path = path
         self.lock = threading.RLock()
@@ -1179,27 +1184,33 @@ class BlogStore:
     def list(self, limit: int = 50) -> list[dict[str, Any]]:
         with self.lock, closing(self._connect()) as connection:
             rows = connection.execute(
-                """
-                SELECT entry_id, member_name, title, link, published, status, attempts,
-                       last_error, archive_directory, page_paths_json, first_seen_at,
-                       last_seen_at, sent_at
-                FROM blog_entries ORDER BY first_seen_at DESC LIMIT ?
-                """,
+                f"SELECT {self.PUBLIC_COLUMNS} FROM blog_entries"
+                " ORDER BY first_seen_at DESC LIMIT ?",
                 (max(1, min(int(limit), 200)),),
             ).fetchall()
-        result: list[dict[str, Any]] = []
-        for row in rows:
-            item = dict(row)
-            try:
-                pages = json.loads(str(item.pop("page_paths_json")))
-            except json.JSONDecodeError:
-                pages = []
-            item["page_count"] = len(pages) if isinstance(pages, list) else 0
-            for key in ("first_seen_at", "last_seen_at", "sent_at"):
-                value = item.get(key)
-                item[key] = datetime.fromtimestamp(float(value), tz=UTC).isoformat() if value else ""
-            result.append(item)
-        return result
+        return [self._public(row) for row in rows]
+
+    def get(self, entry_id: str) -> dict[str, Any]:
+        with self.lock, closing(self._connect()) as connection:
+            row = connection.execute(
+                f"SELECT {self.PUBLIC_COLUMNS} FROM blog_entries WHERE entry_id=?", (entry_id,)
+            ).fetchone()
+        if row is None:
+            raise BlogRssError("找不到这篇 Blog")
+        return self._public(row)
+
+    @staticmethod
+    def _public(row: sqlite3.Row) -> dict[str, Any]:
+        item = dict(row)
+        try:
+            pages = json.loads(str(item.pop("page_paths_json")))
+        except json.JSONDecodeError:
+            pages = []
+        item["page_count"] = len(pages) if isinstance(pages, list) else 0
+        for key in ("first_seen_at", "last_seen_at", "sent_at"):
+            value = item.get(key)
+            item[key] = datetime.fromtimestamp(float(value), tz=UTC).isoformat() if value else ""
+        return item
 
     def stats(self) -> dict[str, int]:
         with self.lock, closing(self._connect()) as connection:
