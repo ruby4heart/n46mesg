@@ -8,7 +8,8 @@ import ctypes
 import json
 import os
 import sys
-from pathlib import Path
+import threading
+import traceback
 from typing import Any
 from urllib.request import ProxyHandler, Request, build_opener
 
@@ -131,7 +132,9 @@ class DesktopApp:
                     pystray.MenuItem("退出", self.quit),
                 ),
             )
-            self.tray.run_detached()
+            # pystray's own threads inherit this flag; otherwise a tray problem
+            # could keep an invisible process running after the user quits.
+            threading.Thread(target=self.tray.run, daemon=True).start()
         except Exception as exc:
             # Without a tray icon, closing the window has to quit instead.
             self.tray = None
@@ -194,10 +197,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
-    redirect_output()
     service = server.LocalService(port=args.port)
     if show_running_instance(service.url):
         return 0
+    redirect_output()
     try:
         import webview
 
@@ -209,6 +212,10 @@ def main() -> int:
         app = DesktopApp(webview, service.url, start_hidden=args.minimized or args.watch)
         server.SHOW_WINDOW = app.show
         app.run()
+    except Exception as exc:
+        traceback.print_exc()
+        show_error(f"无法显示主窗口：{exc}")
+        return 2
     finally:
         server.SHOW_WINDOW = None
         service.stop()

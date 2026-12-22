@@ -107,6 +107,34 @@ class DesktopAppTests(unittest.TestCase):
         self.app.open_blog_studio()
         self.assertEqual(len(self.webview.windows), 3)
 
+    def test_tray_can_never_keep_the_process_alive(self):
+        started = threading.Event()
+        daemon = []
+
+        class Icon(FakeTray):
+            def __init__(self, *args):
+                super().__init__()
+
+            def run(self):
+                daemon.append(threading.current_thread().daemon)
+                started.set()
+
+        module = SimpleNamespace(
+            Icon=Icon,
+            Menu=type("Menu", (), {"SEPARATOR": None, "__init__": lambda self, *args: None}),
+            MenuItem=lambda *args, **options: None,
+        )
+        with patch.dict("sys.modules", {"pystray": module}):
+            self.app._start_tray()
+        self.assertTrue(started.wait(2))
+        self.assertEqual(daemon, [True])
+
+    def test_missing_tray_shows_a_hidden_window(self):
+        with patch.dict("sys.modules", {"pystray": None}):
+            self.app._start_tray()
+        self.assertIsNone(self.app.tray)
+        self.assertEqual(self.window.calls, ["show"])
+
     def test_internet_explorer_fallback_is_refused(self):
         self.assertEqual(self.window.events.initialized.fire("mshtml"), [False])
         self.assertTrue(self.app.failed)

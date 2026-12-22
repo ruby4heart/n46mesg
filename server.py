@@ -7,6 +7,7 @@ import argparse
 import io
 import json
 import mimetypes
+import os
 import re
 import secrets
 import shutil
@@ -3896,6 +3897,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
+class LocalHttpServer(ThreadingHTTPServer):
+    # On Windows this option would let a second copy share the port unnoticed.
+    allow_reuse_address = os.name != "nt"
+
+
 class ServiceStartError(RuntimeError):
     pass
 
@@ -3907,7 +3913,7 @@ class LocalService:
         self.host = host
         self.port = port
         self.url = f"http://{host}:{port}/"
-        self.httpd: ThreadingHTTPServer | None = None
+        self.httpd: LocalHttpServer | None = None
         self.thread: threading.Thread | None = None
 
     def start(self, *, watch: bool) -> None:
@@ -3916,7 +3922,7 @@ class LocalService:
         except (DownloadError, OSError, ValueError) as exc:
             raise ServiceStartError(f"无法读取 {LOCAL_CONFIG_PATH}：{exc}") from exc
         try:
-            self.httpd = ThreadingHTTPServer((self.host, self.port), Handler)
+            self.httpd = LocalHttpServer((self.host, self.port), Handler)
         except OSError as exc:
             if getattr(exc, "winerror", None) == 10048 or exc.errno in {48, 98, 10048}:
                 raise ServiceStartError(
