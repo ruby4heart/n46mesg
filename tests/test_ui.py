@@ -1,5 +1,4 @@
 import re
-import json
 import unittest
 from pathlib import Path
 
@@ -24,12 +23,12 @@ class MessageServiceSelectionTests(unittest.TestCase):
     def setUpClass(cls):
         cls.source = INDEX_HTML.read_text(encoding="utf-8")
 
-    def test_pairing_code_refresh_does_not_override_manual_service_selection(self):
-        body = function_body(self.source, "updateExtensionPairingCode")
+    def test_session_refresh_does_not_override_manual_service_selection(self):
+        body = function_body(self.source, "updateSessionRevision")
         self.assertNotIn("applySessionService", body)
 
     def test_new_capture_and_initial_load_still_select_captured_service(self):
-        polling = function_body(self.source, "startExtensionStatusPolling")
+        polling = function_body(self.source, "startSessionPolling")
         initialization = function_body(self.source, "initializeMessageImport")
 
         self.assertRegex(
@@ -137,43 +136,24 @@ class MessageServiceSelectionTests(unittest.TestCase):
         for path in (
             "/api/token-maintenance/status",
             "/api/token-maintenance/config",
-            "/api/token-maintenance/refresh",
+            "/api/token-maintenance/${action}",
         ):
             self.assertIn(path, self.source)
         renderer = function_body(self.source, "renderTokenMaintenance")
         self.assertIn("textContent", renderer)
         self.assertNotIn("innerHTML", renderer)
-        request = function_body(self.source, "requestTokenMaintenance")
-        self.assertNotIn("/api/token-maintenance/login", request)
-        self.assertIn("window.open", function_body(self.source, "openMaintenanceMessageSite"))
-        self.assertIn("当前 Chrome 扩展", self.source)
-        self.assertNotIn("普通专用 Chrome", self.source)
+        for button in ("loginMessageBtn", "loginNogizakaTokenBtn", "loginHinatazakaTokenBtn"):
+            self.assertIn(f'els.{button}, "login")', self.source)
+
+    def test_no_browser_extension_is_needed(self):
+        for leftover in ("Chrome 扩展", "配对码", "pairing_code", "extension_"):
+            self.assertNotIn(leftover, self.source)
 
 
-class ChromeExtensionMaintenanceTests(unittest.TestCase):
+class ManagementPanelTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        root = Path(__file__).resolve().parents[1] / "chrome-extension"
-        cls.manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
-        cls.worker = (root / "service-worker.js").read_text(encoding="utf-8")
         cls.source = INDEX_HTML.read_text(encoding="utf-8")
-
-    def test_extension_uses_allowlisted_web_request_without_debugger(self):
-        self.assertEqual(self.manifest["version"], "1.3.0")
-        self.assertIn("webRequest", self.manifest["permissions"])
-        self.assertNotIn("debugger", self.manifest["permissions"])
-        self.assertIn("https://api.message.nogizaka46.com/*", self.manifest["host_permissions"])
-        self.assertIn("https://api.message.hinatazaka46.com/*", self.manifest["host_permissions"])
-        self.assertIn("chrome.webRequest.onBeforeSendHeaders", self.worker)
-        self.assertNotIn("chrome.debugger", self.worker)
-
-    def test_extension_refreshes_in_inactive_current_chrome_tab(self):
-        self.assertIn('active: false', self.worker)
-        self.assertIn('chrome.runtime.onStartup', self.worker)
-        self.assertIn('/api/extension/maintenance/poll', self.worker)
-        self.assertIn('/api/extension/maintenance/failure', self.worker)
-        self.assertIn('tokenFingerprints', self.worker)
-        self.assertNotIn('tokenVault', self.worker)
 
     def test_failure_and_delivery_management_panel_uses_expected_apis(self):
         for element_id in (

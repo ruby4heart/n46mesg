@@ -1134,23 +1134,21 @@
               </select>
             </div>
             <div class="field full">
-              <label for="messageToken">Bearer Token</label>
+              <span class="field-name">账号登录</span>
+              <button class="btn" id="loginMessageBtn" type="button">登录乃木坂46</button>
+              <p class="hint">在弹出的登录窗口中登录 Message，然后关闭该窗口，程序会自动读取 Token。</p>
+            </div>
+            <div class="field full">
+              <label for="messageToken">手动填写 Bearer Token（备用）</label>
               <div class="key-row">
                 <input id="messageToken" type="password" autocomplete="off" placeholder="粘贴 Bearer 后面的 Token">
                 <button class="btn" id="connectMessageBtn" type="button">连接账号</button>
                 <button class="btn secondary" id="refreshGroupsBtn" type="button" disabled>刷新成员</button>
               </div>
             </div>
-            <div class="field full">
-              <label for="extensionPairingCode">当前 Chrome 扩展持久配对码（只需配置一次）</label>
-              <div class="key-row">
-                <input id="extensionPairingCode" type="text" readonly placeholder="启动本地服务后生成">
-                <button class="btn secondary" id="copyPairingCodeBtn" type="button" disabled>复制配对码</button>
-              </div>
-            </div>
             <label class="checkline">
               <input id="rememberMessageToken" type="checkbox">
-              <span>在当前浏览器保存 Token（仅限个人设备）</span>
+              <span>记住手动填写的 Token（仅限个人设备）</span>
             </label>
             <div class="field">
               <button class="btn danger" id="forgetMessageTokenBtn" type="button" disabled>删除已保存 Token</button>
@@ -1208,7 +1206,7 @@
             <button class="btn secondary" id="appendImportsBtn" type="button" disabled>追加到预览</button>
           </div>
 
-          <div class="ai-status" id="messageImportStatus">请通过 start.bat 启动本地服务后连接账号。</div>
+          <div class="ai-status" id="messageImportStatus">正在连接本地服务...</div>
           <div class="import-results" id="messageImportResults"></div>
         </section>
 
@@ -1255,7 +1253,7 @@
             <button class="btn secondary" id="useBothBtn" type="button">原文 + 译文</button>
           </div>
 
-          <div class="ai-status" id="ocrStatus">API Key 只保存在当前浏览器。</div>
+          <div class="ai-status" id="ocrStatus">API Key 只保存在本机。</div>
 
           <div class="result-grid">
             <div class="field full">
@@ -1361,7 +1359,7 @@
               <div class="key-row">
                 <input id="telegramBotToken" type="password" autocomplete="off" placeholder="留空则使用 config.local.json">
                 <button class="btn secondary" id="testTelegramBtn" type="button">测试连接</button>
-                <button class="btn danger" id="forgetTelegramBtn" type="button">删除浏览器配置</button>
+                <button class="btn danger" id="forgetTelegramBtn" type="button">删除已保存配置</button>
               </div>
             </div>
             <div class="field full">
@@ -1375,7 +1373,7 @@
             </div>
             <label class="checkline">
               <input id="rememberTelegramConfig" type="checkbox">
-              <span>在当前浏览器保存 Bot Token 和目标列表（仅限个人设备）</span>
+              <span>在本程序中保存 Bot Token 和目标列表（仅限个人设备）</span>
             </label>
             <label class="checkline">
               <input id="autoSyncTelegram" type="checkbox">
@@ -1520,7 +1518,7 @@
             <button class="btn secondary" id="refreshTokenMaintenanceBtn" type="button">刷新状态</button>
           </div>
           <p class="hint">
-            复用你日常 Chrome 中唯一的 Message 登录。扩展在 Chrome 启动时检查一次，到期前只打开不激活的临时标签页自动续期；不会启动第二个浏览器或切换前台页面。
+            每个站点只需登录一次。登录信息保存在本程序专用的浏览器配置中，不影响日常浏览器；Token 到期前会在后台自动续期，不会弹出窗口。
           </p>
           <div class="settings-grid" style="margin-top: 12px;">
             <label class="checkline">
@@ -1550,11 +1548,11 @@
             <button class="btn secondary" id="refreshHinatazakaTokenBtn" type="button">日向坂后台刷新</button>
           </div>
           <div class="actions" style="margin-top: 8px;">
-            <button class="btn secondary" id="loginNogizakaTokenBtn" type="button">当前 Chrome 打开乃木坂</button>
-            <button class="btn secondary" id="loginHinatazakaTokenBtn" type="button">当前 Chrome 打开日向坂</button>
+            <button class="btn secondary" id="loginNogizakaTokenBtn" type="button">登录乃木坂46</button>
+            <button class="btn secondary" id="loginHinatazakaTokenBtn" type="button">登录日向坂46</button>
           </div>
           <p class="hint" style="margin-top: 10px;">
-            请把上方持久配对码粘贴到 v1.3.0 扩展并点击“保存并启用”。Chrome 完全关闭时会暂停；下次启动后自动补查。完整 Token 不会显示在网页或 Telegram。
+            登录窗口使用电脑上已安装的 Microsoft Edge 或 Google Chrome，登录完成后请关闭该窗口。完整 Token 不会显示在界面或 Telegram。
           </p>
           <div class="ai-status" id="tokenMaintenanceStatus" style="white-space: pre-wrap;">正在读取 Token 自动维护状态...</div>
         </section>
@@ -1603,7 +1601,7 @@
             <button class="btn" id="startBlogRssBtn" type="button">启动 Blog 监控</button>
             <button class="btn secondary" id="runBlogRssBtn" type="button">立即检查</button>
             <button class="btn danger" id="stopBlogRssBtn" type="button">停止 Blog 监控</button>
-            <a class="btn secondary" href="/blog-studio/" target="_blank" rel="noopener">打开 Blog 排版与 PNG 工作台</a>
+            <a class="btn secondary" id="openBlogStudioLink" href="/blog-studio/" target="_blank" rel="noopener">打开 Blog 排版与 PNG 工作台</a>
           </div>
           <div class="ai-status" id="blogRssStatus" style="white-space: pre-wrap;">正在读取 Blog RSS 状态...</div>
           <div class="operation-list" id="blogRssEntries" aria-live="polite" style="margin-top: 12px;"></div>
@@ -1677,7 +1675,7 @@
       importedGroup: null,
       importedAvatarUrl: "",
       messageSessionRevision: 0,
-      extensionStatusPolling: false,
+      sessionPolling: false,
       telegramServerConfigured: false,
       telegramServerChatIds: [],
       telegramTemplateDefaults: null,
@@ -1699,8 +1697,8 @@
       messageService: document.querySelector("#messageService"),
       openMessageSiteBtn: document.querySelector("#openMessageSiteBtn"),
       messageToken: document.querySelector("#messageToken"),
-      extensionPairingCode: document.querySelector("#extensionPairingCode"),
-      copyPairingCodeBtn: document.querySelector("#copyPairingCodeBtn"),
+      loginMessageBtn: document.querySelector("#loginMessageBtn"),
+      openBlogStudioLink: document.querySelector("#openBlogStudioLink"),
       rememberMessageToken: document.querySelector("#rememberMessageToken"),
       forgetMessageTokenBtn: document.querySelector("#forgetMessageTokenBtn"),
       connectMessageBtn: document.querySelector("#connectMessageBtn"),
@@ -2318,13 +2316,12 @@
         disabled: "已关闭",
         setup_required: "需要首次登录",
         queued: "已排队",
-        waiting_extension: "等待当前 Chrome 扩展",
+        logging_in: "等待完成登录并关闭登录窗口",
         refreshing: "后台刷新中",
-        waiting_login: "等待当前 Chrome",
         ready: "就绪",
         expired: "Token 已过期",
         needs_login: "需要重新登录",
-        setup_failed: "登录建立失败"
+        retrying: "刷新失败，稍后自动重试"
       }[value] || value || "尚未检查";
     }
 
@@ -2341,8 +2338,7 @@
       const lines = [
         `自动维护线程：${data.running ? "运行中" : "未运行"}`,
         `总开关：${settings.enabled ? "已启用" : "已关闭"}；提前 ${settings.refresh_before_minutes || 15} 分钟刷新`,
-        `当前 Chrome 扩展：${data.extension_connected ? "在线" : "离线"}${data.extension_version ? ` · v${data.extension_version}` : ""}`,
-        `扩展最近连接：${operationTime(data.extension_last_seen_at)}`
+        `登录浏览器：${data.browser || "未找到 Microsoft Edge 或 Google Chrome"}`
       ];
       [
         ["nogizaka", "乃木坂46"],
@@ -2351,7 +2347,7 @@
         const item = services[serviceId] || {};
         lines.push("");
         lines.push(`【${label}】${item.enabled ? "站点开启" : "站点关闭"}`);
-        lines.push(`状态：${tokenMaintenanceStateLabel(item.state)}；当前 Chrome 捕获：${item.extension_enrolled || item.profile_enrolled ? "已建立" : "未建立"}`);
+        lines.push(`状态：${tokenMaintenanceStateLabel(item.state)}；程序内登录：${item.signed_in ? "已建立" : "未建立"}`);
         lines.push(`Token 到期：${operationTime(item.token_expires_at)}；下次刷新：${operationTime(item.next_refresh_at)}`);
         if (item.last_success_at) lines.push(`最近成功：${operationTime(item.last_success_at)}`);
         if (item.last_attempt_at) lines.push(`最近尝试：${operationTime(item.last_attempt_at)}`);
@@ -2368,7 +2364,7 @@
       }
       els.tokenMaintenanceStatus.textContent = lines.join("\n");
       const hasError = Object.values(services).some((item) =>
-        ["expired", "needs_login", "setup_failed"].includes(item?.state)
+        ["expired", "needs_login", "retrying"].includes(item?.state)
       );
       els.tokenMaintenanceStatus.className = `ai-status ${hasError ? "error" : settings.enabled ? "ok" : ""}`.trim();
     }
@@ -2416,32 +2412,30 @@
       }
     }
 
-    async function requestTokenMaintenance(serviceId, button) {
+    async function requestTokenMaintenance(serviceId, button, action = "refresh") {
       const label = serviceId === "nogizaka" ? "乃木坂46" : "日向坂46";
       setButtonBusy(button, true, "正在排队...");
       try {
         const data = await localApi(
-          "/api/token-maintenance/refresh",
+          `/api/token-maintenance/${action}`,
           {
             method: "POST",
             body: JSON.stringify({ service_id: serviceId })
           }
         );
         renderTokenMaintenance(data, false);
+        if (action === "login") {
+          setImportStatus(`请在弹出的窗口中登录${label} Message，完成后关闭该窗口。`, "ok");
+        }
         window.setTimeout(() => void refreshTokenMaintenance(false), 1500);
       } catch (error) {
-        els.tokenMaintenanceStatus.textContent = error.message || `${label} Token 维护请求失败。`;
+        const message = error.message || `${label} Token 维护请求失败。`;
+        els.tokenMaintenanceStatus.textContent = message;
         els.tokenMaintenanceStatus.className = "ai-status error";
+        if (action === "login") setImportStatus(message, "error");
       } finally {
         setButtonBusy(button, false, "正在排队...");
       }
-    }
-
-    function openMaintenanceMessageSite(serviceId) {
-      const service = MESSAGE_SERVICES[serviceId];
-      if (!service) return;
-      window.open(service.url, "_blank", "noopener,noreferrer");
-      setImportStatus(`已使用当前 Chrome 打开${service.label} Message；扩展会自动捕获页面生成的 Token。`, "ok");
     }
 
     function setButtonBusy(button, busy, busyLabel) {
@@ -2452,7 +2446,7 @@
 
     async function localApi(path, options = {}) {
       if (location.protocol === "file:") {
-        throw new Error("当前是直接打开的静态文件，请双击 start.bat 后从 http://127.0.0.1:5173 打开。");
+        throw new Error("当前是直接打开的静态文件，请启动 sakamichimsg 桌面程序。");
       }
       const response = await fetch(path, {
         ...options,
@@ -3157,9 +3151,9 @@
       els.protectTelegramContent.checked = true;
       if (state.telegramServerConfigured) {
         els.telegramChatId.value = state.telegramServerChatIds.join(", ");
-        setTelegramStatus("已删除浏览器配置，仍会使用本机 config.local.json。", "ok");
+        setTelegramStatus("已删除保存的配置，仍会使用 config.local.json。", "ok");
       } else {
-        setTelegramStatus("已删除当前浏览器保存的 Telegram 配置。", "ok");
+        setTelegramStatus("已删除本机保存的 Telegram 配置。", "ok");
       }
     }
 
@@ -3295,7 +3289,7 @@
       els.protectTelegramContent.checked =
         localStorage.getItem(PROTECT_TELEGRAM_CONTENT_STORAGE) !== "false";
       if (savedToken && savedChatId) {
-        setTelegramStatus("已从当前浏览器载入 Telegram 配置，可测试连接或直接同步。", "ok");
+        setTelegramStatus("已从本机载入 Telegram 配置，可测试连接或直接同步。", "ok");
       }
       if (location.protocol === "file:") return;
       try {
@@ -3345,6 +3339,8 @@
       localStorage.setItem(MESSAGE_SERVICE_STORAGE, serviceId);
       els.openMessageSiteBtn.href = service.url;
       els.openMessageSiteBtn.textContent = `打开${service.label} Message`;
+      els.loginMessageBtn.dataset.label = `登录${service.label}`;
+      els.loginMessageBtn.textContent = els.loginMessageBtn.dataset.label;
       if (loadToken) {
         const token = getSavedMessageToken(serviceId);
         els.messageToken.value = token;
@@ -3402,42 +3398,26 @@
         !getSavedMessageToken();
     }
 
-    function updateExtensionPairingCode(status) {
-      const pairingCode = String(status?.pairing_code || "");
-      els.extensionPairingCode.value = pairingCode;
-      els.copyPairingCodeBtn.disabled = !pairingCode;
+    function updateSessionRevision(status) {
       state.messageSessionRevision = Number(
         status?.session_revision ?? state.messageSessionRevision
       );
     }
 
-    async function copyExtensionPairingCode() {
-      const pairingCode = els.extensionPairingCode.value.trim();
-      if (!pairingCode) return;
-      try {
-        await navigator.clipboard.writeText(pairingCode);
-      } catch {
-        els.extensionPairingCode.select();
-        document.execCommand("copy");
-        els.extensionPairingCode.setSelectionRange(0, 0);
-      }
-      setImportStatus("持久配对码已复制。请粘贴到 v1.3.0 扩展并点击“保存并启用”；以后重启服务无需重新配对。", "ok");
-    }
-
-    function startExtensionStatusPolling() {
-      if (state.extensionStatusPolling || location.protocol === "file:") return;
-      state.extensionStatusPolling = true;
+    function startSessionPolling() {
+      if (state.sessionPolling || location.protocol === "file:") return;
+      state.sessionPolling = true;
       window.setInterval(async () => {
         try {
           const status = await localApi("/api/status");
           const revision = Number(status.session_revision || 0);
           const changed = revision > state.messageSessionRevision;
-          updateExtensionPairingCode(status);
+          updateSessionRevision(status);
           if (status.connected && changed) {
             applySessionService(status);
             await refreshMessageGroups();
             setImportStatus(
-              `Chrome 扩展已提交 Token，读取到 ${status.group_count || 0} 个可见分组。`,
+              `${status.service_name}已登录，读取到 ${status.group_count || 0} 个可见分组。`,
               "ok"
             );
           }
@@ -3459,7 +3439,7 @@
         els.messageToken.value = "";
       }
       updateSavedMessageTokenControls();
-      setImportStatus("已从当前浏览器删除保存的 Token。", "ok");
+      setImportStatus("已从本机删除保存的 Token。", "ok");
     }
 
     async function connectMessageAccount() {
@@ -3495,7 +3475,7 @@
         updateSavedMessageTokenControls();
         setImportStatus(
           `连接成功，读取到 ${data.groups?.length || 0} 个可见分组。${
-            els.rememberMessageToken.checked ? " Token 已保存在当前浏览器。" : ""
+            els.rememberMessageToken.checked ? " Token 已保存在本机。" : ""
           }`,
           "ok"
         );
@@ -3566,7 +3546,7 @@
         );
         setImportStatus(
           hasKey
-            ? `将使用 ${provider.label} 翻译。API Key 已在当前浏览器中配置。`
+            ? `将使用 ${provider.label} 翻译。API Key 已在本机配置。`
             : `将使用 ${provider.label} 翻译。请在下方“图片识别翻译”中填写并保存 API Key。`,
           hasKey ? "ok" : ""
         );
@@ -4093,21 +4073,21 @@
       updateSavedMessageTokenControls();
       updateImportTranslationControls(false);
       if (location.protocol === "file:") {
-        setImportStatus("请双击 start.bat 启动，直接打开 index.html 无法安全调用 Message API。", "error");
+        setImportStatus("请启动 sakamichimsg 桌面程序，直接打开 index.html 无法安全调用 Message API。", "error");
         return;
       }
       try {
         const status = await localApi("/api/status");
-        updateExtensionPairingCode(status);
-        startExtensionStatusPolling();
+        updateSessionRevision(status);
+        startSessionPolling();
         if (status.connected) {
           applySessionService(status);
           await refreshMessageGroups();
         } else {
           setImportStatus(
             savedMessageToken
-              ? "本地服务已就绪，已从当前浏览器载入保存的 Token，可直接连接账号。"
-              : "本地服务已就绪。可粘贴最新 Token，或复制配对码使用 Chrome 扩展自动获取。",
+              ? "本地服务已就绪，已载入记住的 Token，可直接连接账号。"
+              : "本地服务已就绪，请点击登录按钮登录 Message 账号。",
             "ok"
           );
         }
@@ -4167,7 +4147,7 @@
       }
       localStorage.setItem(provider.keyStorage, key);
       localStorage.setItem(provider.modelStorage, els.ocrModel.value.trim() || provider.defaultModel);
-      setOcrStatus(`已保存 ${provider.label} 设置到当前浏览器。`, "ok");
+      setOcrStatus(`已保存 ${provider.label} 设置到本机。`, "ok");
     }
 
     function forgetOpenAiKey() {
@@ -4176,7 +4156,7 @@
       localStorage.removeItem(provider.modelStorage);
       els.openaiKey.value = "";
       els.ocrModel.value = provider.defaultModel;
-      setOcrStatus(`已从当前浏览器删除 ${provider.label} 设置。`, "ok");
+      setOcrStatus(`已从本机删除 ${provider.label} 设置。`, "ok");
     }
 
     function loadLocalOpenAiSettings() {
@@ -4185,9 +4165,9 @@
       updateProviderFields(false);
       const provider = getActiveProvider();
       if (els.openaiKey.value) {
-        setOcrStatus(`已从当前浏览器读取 ${provider.label} API Key。`, "ok");
+        setOcrStatus(`已从本机读取 ${provider.label} API Key。`, "ok");
       } else {
-        setOcrStatus("API Key 只保存在当前浏览器。");
+        setOcrStatus("API Key 只保存在本机。");
       }
     }
 
@@ -5237,7 +5217,15 @@
       const service = MESSAGE_SERVICES[selectedMessageServiceId()];
       setImportStatus(`已切换到${service.label}，请连接该站点账号。`, "ok");
     });
-    els.copyPairingCodeBtn.addEventListener("click", copyExtensionPairingCode);
+    els.loginMessageBtn.addEventListener("click", () => {
+      void requestTokenMaintenance(selectedMessageServiceId(), els.loginMessageBtn, "login");
+    });
+    els.openBlogStudioLink.addEventListener("click", (event) => {
+      const desktop = window.pywebview?.api;
+      if (!desktop?.open_blog_studio) return;
+      event.preventDefault();
+      void desktop.open_blog_studio();
+    });
     els.rememberMessageToken.addEventListener("change", () => {
       if (!els.rememberMessageToken.checked) {
         const serviceId = selectedMessageServiceId();
@@ -5291,10 +5279,10 @@
       void requestTokenMaintenance("hinatazaka", els.refreshHinatazakaTokenBtn);
     });
     els.loginNogizakaTokenBtn.addEventListener("click", () => {
-      openMaintenanceMessageSite("nogizaka");
+      void requestTokenMaintenance("nogizaka", els.loginNogizakaTokenBtn, "login");
     });
     els.loginHinatazakaTokenBtn.addEventListener("click", () => {
-      openMaintenanceMessageSite("hinatazaka");
+      void requestTokenMaintenance("hinatazaka", els.loginHinatazakaTokenBtn, "login");
     });
     els.saveBlogRssBtn.addEventListener("click", () => void saveBlogRss());
     els.startBlogRssBtn.addEventListener("click", () => {

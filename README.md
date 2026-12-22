@@ -1,6 +1,7 @@
 # n46mesg / sakamichimsg（实验版）
 
-乃木坂46 / 日向坂46 Message 的本地归档、翻译、Telegram 同步和后台持续抓取实验版。
+乃木坂46 / 日向坂46 Message 的 Windows 桌面程序：本地归档、翻译、Telegram 同步和后台持续抓取。
+独立运行，不需要安装浏览器扩展。
 仅处理当前账号本来就有权查看的内容，不绕过订阅或访问控制。
 
 ## 功能
@@ -17,12 +18,12 @@
 - 导入预览可选择原文加译文、仅中文译文或仅日文原文
 - 勾选消息后可把已归档原始图片和视频下载为 ZIP
 - 把勾选消息或抓取结果同步到 Telegram Bot，支持文字、图片和视频
-- Bearer Token 可选择保存在当前浏览器，并可随时删除
-- 可通过配套 Chrome 扩展自动捕获本人官网请求中的 Bearer Token
-- 可复用日常 Chrome 的唯一登录，到期前通过扩展后台获取、验证并替换 Token
+- 独立桌面窗口和托盘图标，关闭窗口后继续在后台抓取
+- 在程序内点击登录即可连接账号，登录一次后自动在 Token 到期前续期
+- 仍可手动粘贴 Bearer Token 作为备用
 - 消息预览和 PNG 导出使用随附的开源 Noto Sans JP / SC 字体
 - 本地归档文字、照片、视频、缩略图和成员资料
-- 网页关闭后仍可按固定间隔持续检查新消息
+- 窗口关闭后仍可按固定间隔持续检查新消息
 - 一键自动发现两个站点全部付费有效订阅，自动翻译并同步到全部 Telegram 目标
 - Message Token 使用当前 Windows 用户的 DPAPI 加密保存
 - 后台翻译 API Key 同样使用当前 Windows 用户的 DPAPI 加密保存，旧明文配置首次启动自动迁移
@@ -43,36 +44,56 @@
 - 附带当前用户登录时自动启动的安装脚本；普通账户自动使用“启动”文件夹
 - 图片 OCR + 日文转中文
 - 从截图中提取消息时间并填入消息栏
-- OpenAI / DeepSeek API Key 仅保存在当前浏览器本机
+- OpenAI / DeepSeek API Key 仅保存在本机
 
-## 本地使用
+## 安装与启动
 
-需要 Windows 与 Python 3.10 或更高版本。首次从 GitHub 下载源码后，在项目目录执行：
+需要 Windows 10 或 11，并已安装 Microsoft Edge 或 Google Chrome（用于登录窗口）。主窗口使用
+Microsoft Edge WebView2 运行库，Windows 11 和较新的 Windows 10 已自带。
+
+**使用打包版**：解压 `sakamichimsg-windows.zip`，双击 `sakamichimsg.exe`。配置、归档和登录状态
+都保存在程序所在目录；如果该目录不可写（例如 Program Files），则保存到
+`%LOCALAPPDATA%\sakamichimsg`。升级时用新版文件覆盖原目录即可。
+
+**从源码运行**：需要 Python 3.10 或更高版本。
 
 ```powershell
 py -3 -m pip install -r requirements.txt
+py -3 desktop.py
 ```
 
-然后双击：
+也可以双击 `start-sakamichimsg.bat`。
 
-```text
-start-sakamichimsg.bat
-```
+关闭主窗口后程序会留在托盘继续抓取，右键托盘图标可以重新打开窗口、立即检查新消息或退出。
+重复启动时会直接显示已经在运行的窗口。打包版的运行日志在 `state/sakamichimsg.log`。
 
-它会启动只监听 `127.0.0.1` 的本地 Python 服务并打开网页：
-
-```text
-http://127.0.0.1:5173
-```
-
-也可以在 PowerShell 中启动：
+不需要窗口时，可以只运行本地服务，再用浏览器打开 `http://127.0.0.1:5173`：
 
 ```powershell
-python .\server.py --watch --open
+py -3 server.py --watch --open
 ```
 
-直接从源码运行时需安装 `Pillow`；直接打开 `index.html` 时，原有 Message 排版、PNG 导出和 OCR 功能仍可
-使用，但 Message 导入与 Blog 后台功能会停用。
+服务只监听 `127.0.0.1`，并拒绝其他网站发起的请求。
+
+### 自行打包
+
+在 Windows 上运行：
+
+```powershell
+.\build.ps1
+```
+
+生成 `dist\sakamichimsg\sakamichimsg.exe` 和 `dist\sakamichimsg-windows.zip`。推送到 GitHub 后，
+`Windows build` 工作流也会自动运行测试并打包，可在该次运行的 Artifacts 中下载。
+
+### 从 Chrome 扩展版升级
+
+1. 退出旧版程序，并在 `chrome://extensions/` 移除「sakamichimsg Token 助手」。
+2. 用新版文件覆盖原目录，保留 `config.local.json`、`state` 和 `downloads`。
+3. 启动程序，在「Message Token 自动维护」中分别登录两个站点一次。
+4. 以前保存在 Chrome 网页中的设置（翻译 API Key、Telegram 表单、排版选项）不会带到新窗口，
+   需要重新填写一次；已写入 `config.local.json` 的后台设置不受影响。
+5. 如果装过开机自启动，重新运行一次 `install-startup-task.bat`。
 
 ## 乃木坂46 Blog RSS
 
@@ -86,7 +107,7 @@ https://rsshub.yuk15n0w.asia/nogizaka46/blog
 首次启用会把当前 RSS 内容记为历史基线，不会把所有旧文章重新发送。之后的新文章按
 “RSS 抓取 → 中文翻译 → 原图归档 → 分页 PNG → Telegram 相册”的顺序处理。文章 ID、
 目标投递状态、失败重试和状态不明保护保存在 `state/blog-rss.sqlite3`；排版文件保存到
-`downloads/blog/日期/成员/文章ID/`。网页关闭不影响后台运行。
+`downloads/blog/日期/成员/文章ID/`。关闭窗口不影响后台运行。
 
 点击管理页的「打开 Blog 排版与 PNG 工作台」，或访问：
 
@@ -110,14 +131,13 @@ Blog RSS 后台生成 Telegram PNG 时使用随程序打包的 `NotoSansSC-VF.tt
 ## Message 导入
 
 1. 选择乃木坂46或日向坂46站点。
-2. 从浏览器开发者工具的对应 Message API 请求中复制最新
-   `authorization: Bearer ...`。
-3. 只把 `Bearer` 后面的 Token 粘贴到页面，点击「连接账号」。需要跨重启
-   使用时，可勾选「在当前浏览器保存 Token」。
+2. 点击「登录乃木坂46」或「登录日向坂46」，在弹出的窗口中登录 Message。
+3. 登录完成后关闭该窗口，程序会自动读取 Token 并载入成员。也可以在「手动填写
+   Bearer Token（备用）」中粘贴 Token 后点击「连接账号」。
 4. 选择成员、起止时间和最多抓取数量。
    页面默认范围为当前时间前 24 小时至当前时间，最多抓取 10 条。
 5. 如需翻译，在导入区选择 OpenAI 或 DeepSeek；API Key 使用下方
-   「图片识别翻译」中保存在浏览器里的对应设置。
+   「图片识别翻译」中保存的对应设置。
 6. 可勾选「抓取后自动翻译正文」，再点击「抓取消息」。
 7. 也可以抓取后勾选部分消息，点击「翻译已勾选」。
 8. 在「预览文字」中选择原文加译文、仅中文译文或仅日文原文。
@@ -133,15 +153,15 @@ Blog RSS 后台生成 Telegram PNG 时使用随程序打包的 `NotoSansSC-VF.tt
 ```
 
 首次使用时默认选择 DeepSeek、启用抓取后自动翻译，并让网页预览仅显示中文
-译文；如果浏览器中已经选择了 OpenAI 或 DeepSeek，则优先沿用该服务。Telegram
+译文；如果之前已经选择了 OpenAI 或 DeepSeek，则优先沿用该服务。Telegram
 同步始终发送日文原文和中文译文。自动翻译会产生对应 API 费用，未配置 API Key
 时会提示先填写。每次最多翻译 200 条有正文消息，请求会自动分批发送；没有正文
 的纯图片或视频消息会跳过翻译。完成一次默认设置迁移后，后续手动修改会被保留。
 
 连接成功后，两个站点的 Message Token 会分别使用 Windows DPAPI 加密保存到
 `state/message-tokens.dpapi.json`。该文件只能由保存它的 Windows 用户在当前
-机器上解密，不应提交到 Git 或随 ZIP 分享。网页中的「保存 Token」选项只控制
-浏览器 `localStorage`；后台加密保险库用于开机持续抓取。
+机器上解密，不应提交到 Git 或随 ZIP 分享。界面中的「记住手动填写的 Token」只控制
+窗口的 `localStorage`；后台加密保险库用于开机持续抓取。
 
 媒体归档保存在：
 
@@ -183,8 +203,7 @@ downloads/hinatazaka/group-ID/
 3. `subscription_mode` 使用 `all_paid_active` 且 `group_ids` 留空时，自动监控该
    站点所有付费且订阅状态为 `active` 的成员；也可以填写指定分组 ID，例如
    `[56, 84]`。如需包含免费但有效的订阅，可改为 `all_active`。
-4. 启动 `start-sakamichimsg.bat`，分别连接乃木坂46和日向坂46账号，或使用
-   Chrome 扩展捕获 Token。连接成功后 Token 会加密保存。
+4. 启动程序并分别登录乃木坂46和日向坂46账号。连接成功后 Token 会加密保存。
 5. 网页的「后台持续抓取」区域会显示线程、Token、到期时间、错误和发送数量。
 
 默认每 120 秒检查一次，首次运行回看 24 小时。处理顺序为：先重试到期的失败
@@ -215,11 +234,8 @@ downloads/hinatazaka/group-ID/
 install-startup-task.bat
 ```
 
-任务在当前 Windows 用户登录时运行 `sakamichimsg.exe --watch`，失败后最多重启
-5 次。它不会在安装包构建时自动注册。卸载时运行 `uninstall-startup-task.bat`。
-没有启用 Token 自动维护时，后台运行期间不需要保持浏览器窗口。启用自动维护后，
-程序复用日常 Chrome 中唯一的 Message 登录：Chrome 启动时检查一次，到期前由扩展
-打开不激活的临时标签页刷新。Chrome 完全关闭时暂停，下次启动后自动补查。
+脚本会在当前用户的「启动」文件夹创建快捷方式，登录 Windows 时运行
+`sakamichimsg.exe --minimized`，只显示托盘图标。卸载时运行 `uninstall-startup-task.bat`。
 
 ## Telegram Bot 同步
 
@@ -257,8 +273,8 @@ state/telegram-deliveries.sqlite3
 建议先到 Telegram 核实：已经收到就选择「视为已发送」，确认未收到或接受重复
 风险时才选择「强制允许重发」。
 
-Bot Token 默认只存在当前页面内存中。只有主动勾选「在当前浏览器保存」时，
-它才会与 Chat ID 一起写入当前浏览器 `localStorage`；点击「删除配置」可以清除。
+Bot Token 默认只存在当前页面内存中。只有主动勾选「在本程序中保存」时，
+它才会与 Chat ID 一起写入本程序窗口的 `localStorage`；点击「删除配置」可以清除。
 本地服务不会把 Bot Token 写入项目文件、下载归档或日志。
 
 也可以在程序目录创建不会提交到 Git 的 `config.local.json`：
@@ -276,7 +292,7 @@ Bot Token 默认只存在当前页面内存中。只有主动勾选「在当前�
     "protect_content": true
   },
   "token_maintenance": {
-    "enabled": false,
+    "enabled": true,
     "refresh_before_minutes": 15,
     "notify_success": true,
     "services": {
@@ -335,7 +351,7 @@ Bot Token 默认只存在当前页面内存中。只有主动勾选「在当前�
 
 - 后台状态、启动、停止、立即检查和上次运行结果
 - 乃木坂46与日向坂46 Token 状态、到期时间、剩余时间和官网入口
-- Token 自动维护总开关、分站点开关、当前 Chrome 扩展状态、后台刷新和维护记录
+- Token 自动维护总开关、分站点开关、后台刷新和维护记录
 - 当前日报周期总计与按成员分页统计，以及安全的到期日报补发
 - 失败队列分页、详情、立即重试、忽略、视为已发送和确认后强制重发
 - Telegram 四类分流状态、内容保护开关、模板开关、预览与个人目标测试
@@ -383,72 +399,31 @@ Bot Token 默认只存在当前页面内存中。只有主动勾选「在当前�
 
 ## Message Token 自动维护
 
-管理页右栏的「Message Token 自动维护」使用日常 Chrome 扩展模式，不再创建独立
-浏览器配置，也不会启动第二个 Chrome。首次使用时，在日常 Chrome 加载：
+登录窗口使用电脑上已安装的 Google Chrome 或 Microsoft Edge，但配置目录是本程序专用的
+`state/browser-profile`，与日常浏览器的登录、扩展和历史记录互不影响。
 
-```text
-E:\n46msg\sakamichimsg\chrome-extension
-```
+- **登录**：点击登录按钮后打开一个普通浏览器窗口，不带调试端口或自动化参数，与平常用
+  浏览器登录相同。登录成功后关闭该窗口。
+- **读取 Token**：程序随后在后台以无界面方式打开 Message 官网，只读取发往
+  `api.message.nogizaka46.com/v2/` 或 `api.message.hinatazaka46.com/v2/` 的
+  `Authorization` 请求头。
+- **续期**：根据 Token 到期时间提前 5–60 分钟重复上一步，不会弹出窗口。新 Token 先验证
+  可见分组和有效期，成功后才用 Windows DPAPI 加密替换旧 Token，并立即唤醒后台补抓。
+- **失败**：按 5、10、20、30 分钟退避重试，并通知 `token_expiry_warning_targets`。
+  状态显示「需要重新登录」时，重新点击登录按钮即可。
 
-从管理页复制「当前 Chrome 扩展持久配对码」，粘贴到 v1.3.0 扩展并点击「保存并
-启用」。配对码保存在 `state/extension-pairing.json`，服务重启后继续有效；它不是
-Message Token。扩展不保存完整 Token，只保存本地连接设置和 Token 的 SHA-256
-指纹。程序不保存账号密码或 Cookie。
+程序不保存账号密码。`state/browser-profile` 中保存着登录状态，不要分享这个目录；退出程序后
+删除它即可清除登录。需要指定浏览器时，在 `config.local.json` 中填写
+`token_maintenance.browser_path`；更换浏览器后需要重新登录。
 
-启用总开关后，本地服务根据 JWT 到期时间提前 5–60 分钟排队。扩展每分钟检查一次，
-使用当前 Chrome 会话打开不激活的 Message 临时标签页，监听两个白名单 API 域名的
-Authorization 请求，完成后关闭标签页。用户平时手动打开或刷新 Message 时也会自动
-捕获。捕获的新 Token 会先验证可见分组和有效期；验证成功后才使用 Windows DPAPI
-替换旧 Token，并立即唤醒后台补抓。
-
-自动刷新失败会按 5、10、20、30 分钟退避重试，并发送到
-`token_expiry_warning_targets`。后台标签页不会成为活动页或抢占窗口焦点。Chrome
-关闭、电脑关机或登录失效期间无法刷新；下次打开 Chrome 后会立即补查。官网登录
-要求验证码、二次验证或会话已失效时仍需要本人处理。
-
-自动维护状态和最近记录可从以下入口查看，返回结果永不包含完整 Token：
+自动维护状态和操作接口如下，返回结果永不包含完整 Token：
 
 ```text
 GET  /api/token-maintenance/status
 POST /api/token-maintenance/config
+POST /api/token-maintenance/login
 POST /api/token-maintenance/refresh
-POST /api/extension/maintenance/poll
-POST /api/extension/maintenance/failure
 ```
-
-手工粘贴 Token 的流程继续保留，作为扩展不可用时的兜底。
-
-## Chrome 扩展自动获取 Token
-
-项目中的 `chrome-extension/` 是一个 Manifest V3 扩展，复用当前 Chrome 的登录
-自动维护 Token。它不会生成、破解或提升 Token 权限。
-
-安装：
-
-1. 在 Chrome 打开 `chrome://extensions/`。
-2. 开启右上角「开发者模式」。
-3. 点击「加载已解压的扩展程序」。
-4. 选择本项目的 `chrome-extension` 文件夹。
-
-使用：
-
-1. 启动本地服务并打开 `http://127.0.0.1:5173`。
-2. 在 Message 导入区复制「当前 Chrome 扩展持久配对码」。
-3. 点击浏览器工具栏中的「sakamichimsg Token 助手」。
-4. 粘贴配对码，点击「保存并启用」。
-5. 在这个日常 Chrome 登录乃木坂46和日向坂46 Message。
-6. 扩展会在 Chrome 启动、Token 到期前和手动访问 Message 时自动捕获；无需再次
-   点击扩展，也不会显示 DevTools 调试提示。
-
-安全边界：
-
-- 扩展只监听乃木坂46和日向坂46 Message 的白名单 API 请求。
-- 只接受对应 `api.message.*.com/v2/` 请求中的 Bearer Token，并把站点标识
-  一同发送给本地服务。
-- Token 不写入 `chrome.storage`，也不显示在扩展界面；本地服务使用 DPAPI 加密保存。
-- 只允许发送到 `127.0.0.1` 或 `localhost` 的 HTTP 服务。
-- 本地服务验证持久随机配对码和 `chrome-extension://` 来源。
-- 配对码不是 Message Token；需要撤销时可删除扩展并重新生成本地状态。
 
 ## OCR / 翻译
 
@@ -460,7 +435,7 @@ POST /api/extension/maintenance/failure
 OpenAI 流程会：
 
 1. 读取你上传的截图
-2. 在浏览器中压缩成 JPEG
+2. 在本机压缩成 JPEG
 3. 调用 OpenAI Responses API
 4. 输出识别时间、原文和中文翻译
 5. 一键填入消息时间或消息内容框
@@ -474,7 +449,7 @@ OpenAI: gpt-5.4-mini
 DeepSeek: deepseek-v4-pro
 ```
 
-API Key 会保存在浏览器 `localStorage`，不会写进仓库，也不会上传到 Cloudflare。请求会直接从你的浏览器发送给所选 API 服务。
+API Key 会保存在程序窗口的 `localStorage`，不会写进仓库，也不会上传到 Cloudflare。请求会直接从程序窗口发送给所选 API 服务。
 Message 批量翻译也复用这些 API Key 和模型设置，不会把第三方 API Key
 发送给本地 `server.py`。
 
@@ -503,7 +478,7 @@ Production branch: main
 - 不要把真实付费消息、偶像照片、视频封面提交到仓库
 - 不要提交 `downloads` 归档目录或 Bearer Token
 - 不要把 Telegram Bot Token 写入源码或提交到仓库
-- 只在自己的非共享设备上启用 Token 浏览器保存
+- 只在自己的非共享设备上登录或保存 Token
 - 仅归档本人账号本来就有权查看的内容，不绕过订阅和访问控制
 - 图片识别翻译会把上传的截图发送给 OpenAI API 处理
 - API Key 本地保存只适合个人使用，不适合多人共用设备
@@ -514,11 +489,14 @@ Production branch: main
 主要文件：
 
 ```text
-index.html
-server.py
-token_maintenance.py
-nogizaka_downloader.py
-chrome-extension/
+desktop.py              桌面窗口、托盘和单实例
+server.py               本地服务与后台线程
+browser_login.py        登录窗口和 Token 读取
+token_maintenance.py    登录与自动续期调度
+app_paths.py            程序文件与用户数据目录
+nogizaka_downloader.py  Message API 与归档
+index.html              管理界面
+sakamichimsg.spec       PyInstaller 打包配置
 tests/
 ```
 
@@ -526,6 +504,5 @@ tests/
 
 ```bash
 python -m unittest discover -s tests -v
-node --check chrome-extension/service-worker.js
 git status
 ```

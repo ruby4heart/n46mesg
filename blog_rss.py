@@ -25,6 +25,8 @@ from urllib.parse import quote, urljoin, urlparse
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 
+from app_paths import RESOURCE_ROOT
+
 
 UTC = timezone.utc
 DEFAULT_RSS_URL = "https://rsshub.yuk15n0w.asia/nogizaka46/blog"
@@ -1464,7 +1466,7 @@ class BlogRssManager:
             )
             image_paths = self._download_images(entry, archive)
             pages = (
-                self.renderer_factory(self.root, settings).render(entry, translation, image_paths, archive / "rendered")
+                self.renderer_factory(RESOURCE_ROOT, settings).render(entry, translation, image_paths, archive / "rendered")
                 if settings.render_png
                 else []
             )

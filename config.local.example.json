@@ -28,7 +28,7 @@
     "protect_content": true
   },
   "token_maintenance": {
-    "enabled": false,
+    "enabled": true,
     "refresh_before_minutes": 15,
     "notify_success": true,
     "services": {

@@ -1274,7 +1274,7 @@ class BackgroundWatcher:
         notice_id = self._token_notice_id(token)
         now = datetime.now(tz=UTC)
         if expiry and expiry <= now:
-            error = f"{profile.name} Message Token 已过期，请重新捕获"
+            error = f"{profile.name} Message Token 已过期，请重新登录"
             self._set_service_status(
                 service_id,
                 state="token_expired",
@@ -1286,7 +1286,7 @@ class BackgroundWatcher:
                 (
                     f"{profile.name} Message Token 已过期，该站点抓取已暂停。\n"
                     f"到期时间：{self._notice_expiry(expiry)}\n"
-                    f"请打开 {profile.origin} 并使用 Chrome 扩展重新捕获 Token。"
+                    f"请在 sakamichimsg 窗口中点击“登录{profile.name}”重新登录。"
                 ),
             )
             return
@@ -1300,7 +1300,7 @@ class BackgroundWatcher:
                         f"{profile.name} Message Token 即将到期。\n"
                         f"到期时间：{self._notice_expiry(expiry)}\n"
                         f"剩余时间：不足 {warning_minutes} 分钟\n"
-                        f"请提前打开 {profile.origin} 并使用 Chrome 扩展重新捕获 Token。"
+                        f"如果没有启用自动维护，请在 sakamichimsg 窗口中重新登录{profile.name}。"
                     ),
                     self.token_expiry_notification,
                 )
@@ -1347,7 +1347,7 @@ class BackgroundWatcher:
                     f"{service_id}:{notice_id}:401",
                     (
                         f"{profile.name} Message Token 已失效，该站点抓取已暂停。\n"
-                        f"请打开 {profile.origin} 并使用 Chrome 扩展重新捕获 Token。"
+                        f"请在 sakamichimsg 窗口中点击“登录{profile.name}”重新登录。"
                     ),
                 )
 

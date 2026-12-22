@@ -1,10 +1,12 @@
 import base64
 import json
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from browser_login import BrowserCaptureTimeout
 from nogizaka_downloader import format_timestamp, token_expiry
 from token_maintenance import (
     TokenMaintenanceError,
@@ -17,7 +19,8 @@ from token_maintenance import (
 UTC = timezone.utc
 
 
-def jwt_with_expiry(expiry):
+def jwt_with_expiry(minutes):
+    expiry = datetime.now(tz=UTC) + timedelta(minutes=minutes)
     header = base64.urlsafe_b64encode(b'{"alg":"none"}').decode().rstrip("=")
     payload = base64.urlsafe_b64encode(
         json.dumps({"exp": int(expiry.timestamp())}).encode()
@@ -32,173 +35,168 @@ class FakeVault:
     def load(self, service_id):
         return self.tokens.get(service_id, "")
 
-    def services(self):
-        return sorted(self.tokens)
+
+class FakeBrowser:
+    """Stands in for the browser: returns a token or raises an error."""
+
+    def __init__(self):
+        self.calls = []
+        self.results = []
+
+    def login(self, service_id, *, timeout):
+        self.calls.append(("login", service_id))
+
+    def capture(self, service_id, *, timeout):
+        self.calls.append(("capture", service_id))
+        result = self.results.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
 
 
 class TokenMaintenanceTests(unittest.TestCase):
-    def test_settings_are_bounded_and_never_expose_chrome_path(self):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.vault = FakeVault()
+        self.browser = FakeBrowser()
+        self.notifications = []
+        self.validated = []
+        self.manager = TokenMaintenanceManager(
+            root=self.root,
+            token_vault=self.vault,
+            config_provider=lambda: {},
+            validator=self.validate,
+            notification=self.notifications.append,
+            capture_factory=lambda settings: self.browser,
+        )
+        self.addCleanup(self.manager.stop)
+
+    def validate(self, service_id, token):
+        self.validated.append((service_id, token))
+        self.vault.tokens[service_id] = token
+        return {
+            "group_count": 2,
+            "token_expires_at": format_timestamp(token_expiry(token)),
+        }
+
+    def run_queue(self):
+        """Do what the worker thread does, without its timing."""
+        self.manager._queue_due()
+        while task := self.manager._next_task():
+            self.manager._run_task(*task)
+        return self.manager.status()["services"]
+
+    def test_settings_are_bounded_and_never_expose_the_browser_path(self):
         settings = TokenMaintenanceSettings.load(
             {
                 "token_maintenance": {
                     "enabled": True,
                     "refresh_before_minutes": 999,
                     "notify_success": False,
-                    "chrome_path": "C:/private/chrome.exe",
+                    "browser_path": "C:/private/msedge.exe",
                     "services": {"nogizaka": False},
                 }
             }
         )
-        public = settings.public()
         self.assertEqual(settings.refresh_before_minutes, 60)
         self.assertFalse(settings.service_enabled("nogizaka"))
         self.assertTrue(settings.service_enabled("hinatazaka"))
-        self.assertTrue(public["chrome_path_configured"])
-        self.assertNotIn("chrome_path", public)
+        self.assertTrue(settings.public()["browser_path_configured"])
+        self.assertNotIn("private", json.dumps(settings.public()))
 
-    def test_audit_store_tracks_enrollment_and_browser_session_without_tokens(self):
-        with tempfile.TemporaryDirectory() as directory:
-            store = TokenMaintenanceStore(Path(directory) / "events.sqlite3")
-            store.mark_enrolled("nogizaka")
-            store.set_meta("extension_browser_session", "browser-session-1")
-            store.record(
-                "nogizaka",
-                "extension_startup",
-                "success",
-                "验证到 2 个可见分组",
-                "2099-01-01T00:00:00Z",
+    def test_extension_era_enrolment_still_requires_a_login_in_the_program(self):
+        store = TokenMaintenanceStore(self.root / "events.sqlite3")
+        with store._connect() as connection:
+            connection.execute(
+                "INSERT INTO meta VALUES ('enrolled:nogizaka', '2026-01-01T00:00:00Z')"
             )
-            self.assertTrue(store.enrolled_at("nogizaka"))
-            self.assertEqual(store.meta("extension_browser_session"), "browser-session-1")
-            event = store.last_event("nogizaka")
-            self.assertEqual(event["status"], "success")
-            self.assertNotIn("token", event)
+        connection.close()
+        self.assertEqual(store.signed_in_at("nogizaka"), "")
+        store.mark_signed_in("nogizaka")
+        self.assertTrue(store.signed_in_at("nogizaka"))
 
-    def make_manager(self, root, vault, validator, notifications=None):
-        notification_target = notifications if notifications is not None else []
-        return TokenMaintenanceManager(
-            root=root,
-            token_vault=vault,
-            config_provider=lambda: {
-                "token_maintenance": {
-                    "enabled": True,
-                    "notify_success": True,
-                    "refresh_before_minutes": 15,
-                }
-            },
-            validator=validator,
-            notification=notification_target.append,
-            capture_factory=lambda *args: (_ for _ in ()).throw(
-                AssertionError("manager must never launch a dedicated Chrome")
-            ),
-        )
+    def test_nothing_is_opened_before_the_first_login(self):
+        services = self.run_queue()
+        self.assertEqual(services["nogizaka"]["state"], "setup_required")
+        self.assertEqual(self.browser.calls, [])
+        with self.assertRaisesRegex(TokenMaintenanceError, "尚未在本程序中登录"):
+            self.manager.request_refresh("nogizaka")
 
-    def test_new_browser_session_queues_current_chrome_startup_task(self):
-        with tempfile.TemporaryDirectory() as directory:
-            manager = self.make_manager(Path(directory), FakeVault(), lambda *_: {})
-            response = manager.extension_poll(
-                extension_version="1.3.0",
-                browser_session_id="browser-session-1",
-            )
-            status = manager.status()
+    def test_login_opens_window_then_captures_and_enables_renewal(self):
+        token = jwt_with_expiry(60)
+        self.browser.results = [token]
+        self.manager._enqueue("nogizaka", "login")
+        services = self.run_queue()
 
-        self.assertEqual(response["mode"], "current_chrome_extension")
-        self.assertEqual(response["task"]["service_id"], "nogizaka")
-        self.assertEqual(response["task"]["reason"], "startup")
-        self.assertTrue(response["task"]["page_url"].startswith("https://message."))
-        self.assertTrue(status["extension_connected"])
-        self.assertEqual(status["extension_version"], "1.3.0")
-        self.assertNotIn("chrome_path", status)
-        self.assertNotIn("profile_directory", status)
+        self.assertEqual(self.browser.calls, [("login", "nogizaka"), ("capture", "nogizaka")])
+        self.assertEqual(self.validated, [("nogizaka", token)])
+        self.assertEqual(services["nogizaka"]["state"], "ready")
+        self.assertTrue(services["nogizaka"]["signed_in"])
+        self.assertTrue(services["nogizaka"]["next_refresh_at"])
+        self.assertFalse(services["hinatazaka"]["signed_in"])
+        self.assertEqual(self.notifications, [], "a login must not message Telegram")
+        self.assertNotIn(token, json.dumps(self.manager.status()))
 
-    def test_extension_capture_enrolls_current_chrome_and_saves_validated_token(self):
-        expiry = datetime.now(tz=UTC) + timedelta(hours=1)
-        token = jwt_with_expiry(expiry)
-        vault = FakeVault()
-        notifications = []
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+    def test_expiring_token_is_renewed_without_a_window(self):
+        self.manager.store.mark_signed_in("nogizaka")
+        self.vault.tokens["nogizaka"] = jwt_with_expiry(10)
+        renewed = jwt_with_expiry(60)
+        self.browser.results = [renewed]
+        services = self.run_queue()
 
-            def validator(service_id, supplied):
-                vault.tokens[service_id] = supplied
-                return {
-                    "group_count": 2,
-                    "token_expires_at": format_timestamp(token_expiry(supplied)),
-                }
+        self.assertEqual(self.browser.calls, [("capture", "nogizaka")])
+        self.assertEqual(self.vault.tokens["nogizaka"], renewed)
+        self.assertEqual(services["nogizaka"]["state"], "ready")
+        self.assertIn("已自动更新", self.notifications[0])
 
-            manager = self.make_manager(root, vault, validator, notifications)
-            task = manager.extension_poll(
-                extension_version="1.3.0",
-                browser_session_id="browser-session-2",
-            )["task"]
-            result = manager.submit_extension_token(
-                task["service_id"], token, job_id=task["job_id"]
-            )
-            status = manager.status()["services"]["nogizaka"]
+        self.run_queue()
+        self.assertEqual(len(self.browser.calls), 1, "a fresh token must not be renewed again")
 
-        self.assertEqual(result["capture_reason"], "startup")
-        self.assertEqual(vault.tokens["nogizaka"], token)
-        self.assertTrue(status["extension_enrolled"])
-        self.assertEqual(status["state"], "ready")
-        self.assertFalse(notifications, "startup refresh should not spam Telegram")
+    def test_token_without_expiry_is_not_renewed_in_a_loop(self):
+        self.manager.store.mark_signed_in("nogizaka")
+        self.vault.tokens["nogizaka"] = "opaque-token"
+        self.run_queue()
+        self.assertEqual(self.browser.calls, [])
 
-    def test_automatic_refresh_refuses_same_token_and_preserves_old_value(self):
-        expiry = datetime.now(tz=UTC) + timedelta(minutes=10)
-        token = jwt_with_expiry(expiry)
-        vault = FakeVault()
-        vault.tokens["nogizaka"] = token
-        validator_calls = []
-        notifications = []
-        with tempfile.TemporaryDirectory() as directory:
-            manager = self.make_manager(
-                Path(directory),
-                vault,
-                lambda *args: validator_calls.append(args) or {},
-                notifications,
-            )
-            manager.store.mark_enrolled("nogizaka")
-            manager.store.set_meta("extension_browser_session", "existing-session")
-            manager._queue_due()
-            task = manager.extension_poll(
-                extension_version="1.3.0",
-                browser_session_id="existing-session",
-            )["task"]
-            self.assertEqual(task["reason"], "automatic")
-            with self.assertRaises(TokenMaintenanceError):
-                manager.submit_extension_token(
-                    "nogizaka", token, job_id=task["job_id"]
-                )
-            status = manager.status()["services"]["nogizaka"]
+    def test_unchanged_token_is_refused_and_retried_later(self):
+        token = jwt_with_expiry(10)
+        self.manager.store.mark_signed_in("nogizaka")
+        self.vault.tokens["nogizaka"] = token
+        self.browser.results = [token]
+        services = self.run_queue()
 
-        self.assertEqual(vault.tokens["nogizaka"], token)
-        self.assertFalse(validator_calls)
-        self.assertEqual(status["state"], "needs_login")
-        self.assertIn("旧 Token", status["last_error"])
-        self.assertTrue(notifications)
+        self.assertEqual(self.validated, [])
+        self.assertEqual(self.vault.tokens["nogizaka"], token)
+        self.assertEqual(services["nogizaka"]["state"], "retrying")
+        self.assertIn("旧 Token", services["nogizaka"]["last_error"])
+        self.assertTrue(services["nogizaka"]["next_retry_at"])
+        self.run_queue()
+        self.assertEqual(len(self.browser.calls), 1, "the retry has to wait for its backoff")
 
-    def test_extension_timeout_is_private_failure_and_stale_job_cannot_override(self):
-        notifications = []
-        with tempfile.TemporaryDirectory() as directory:
-            manager = self.make_manager(
-                Path(directory), FakeVault(), lambda *_: {}, notifications
-            )
-            task = manager.extension_poll(
-                extension_version="1.3.0",
-                browser_session_id="browser-session-3",
-            )["task"]
-            manager.report_extension_failure(
-                task["service_id"],
-                job_id=task["job_id"],
-                detail="当前 Chrome 没有生成 Token",
-            )
-            with self.assertRaises(TokenMaintenanceError):
-                manager.report_extension_failure(
-                    task["service_id"],
-                    job_id=task["job_id"],
-                    detail="过期任务",
-                )
+    def test_lost_session_asks_for_login_and_notifies_once(self):
+        self.manager.store.mark_signed_in("nogizaka")
+        for _ in range(2):
+            self.browser.results = [BrowserCaptureTimeout("官网没有生成 Token")]
+            self.manager._enqueue("nogizaka", "manual")
+            task = self.manager._next_task()
+            self.manager._run_task(*task)
+        self.assertEqual(self.manager.status()["services"]["nogizaka"]["state"], "needs_login")
+        self.assertEqual(len(self.notifications), 1)
+        self.assertIn("重新登录", self.notifications[0])
 
-        self.assertTrue(notifications)
+    def test_worker_thread_survives_a_failure_and_handles_the_next_login(self):
+        self.browser.results = [RuntimeError("browser crashed"), jwt_with_expiry(60)]
+        for expected in ("retrying", "ready"):
+            self.manager.request_login("nogizaka")
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                state = self.manager.status()["services"]["nogizaka"]["state"]
+                if state == expected:
+                    break
+                time.sleep(0.02)
+            self.assertEqual(state, expected)
 
 
 if __name__ == "__main__":

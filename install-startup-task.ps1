@@ -3,14 +3,14 @@
 $startupName = "sakamichimsg-background-watcher"
 $root = (Resolve-Path -LiteralPath $PSScriptRoot).Path
 $exe = Join-Path $root "sakamichimsg.exe"
-$server = Join-Path $root "server.py"
+$desktop = Join-Path $root "desktop.py"
 $startupDirectory = [Environment]::GetFolderPath("Startup")
 
 if (-not $startupDirectory) {
     throw "无法定位当前用户的 Windows 启动文件夹"
 }
-if (-not (Test-Path -LiteralPath $exe) -and -not (Test-Path -LiteralPath $server)) {
-    throw "找不到 sakamichimsg.exe 或 server.py"
+if (-not (Test-Path -LiteralPath $exe) -and -not (Test-Path -LiteralPath $desktop)) {
+    throw "找不到 sakamichimsg.exe 或 desktop.py"
 }
 if (-not (Test-Path -LiteralPath $startupDirectory)) {
     New-Item -ItemType Directory -Path $startupDirectory -Force | Out-Null
@@ -21,10 +21,11 @@ $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut($shortcutPath)
 if (Test-Path -LiteralPath $exe) {
     $shortcut.TargetPath = $exe
-    $shortcut.Arguments = "--host 127.0.0.1 --port 5173 --watch"
+    $shortcut.Arguments = "--minimized"
 } else {
-    $shortcut.TargetPath = (Get-Command python -ErrorAction Stop).Source
-    $shortcut.Arguments = ('"{0}" --host 127.0.0.1 --port 5173 --watch' -f $server)
+    $shortcut.TargetPath = (Get-Command pyw.exe, pythonw.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+    if (-not $shortcut.TargetPath) { throw "找不到 Python 3" }
+    $shortcut.Arguments = ('"{0}" --minimized' -f $desktop)
 }
 $shortcut.WorkingDirectory = $root
 $shortcut.WindowStyle = 7

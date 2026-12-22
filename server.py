@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import hmac
 import io
 import json
 import mimetypes
@@ -22,11 +21,12 @@ from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import Request, urlopen
 
+from app_paths import DATA_ROOT, RESOURCE_ROOT
 from nogizaka_downloader import (
     ApiClient,
     Archive,
@@ -77,11 +77,12 @@ from blog_rss import (
 )
 
 
-ROOT = Path(__file__).resolve().parent
-APP_VERSION = "0.11.0"
+ROOT = DATA_ROOT
+APP_VERSION = "1.0.0"
 DOWNLOAD_ROOT = ROOT / "downloads"
 LOCAL_CONFIG_PATH = ROOT / "config.local.json"
 TOKEN_VAULT = TokenVault(ROOT / "state" / "message-tokens.dpapi.json")
+DEFAULT_PORT = 5173
 MAX_BODY_SIZE = 1024 * 1024
 MAX_IMPORT_MESSAGES = 2000
 MAX_MEDIA_BUNDLE_MESSAGES = 2000
@@ -90,15 +91,6 @@ MEDIA_HOST_REFERERS = {
     "djznowbmqickg.cloudfront.net": "https://message.nogizaka46.com/",
     "d3ux740zhdvrpf.cloudfront.net": "https://message.hinatazaka46.com/",
 }
-EXTENSION_TOKEN_PATH = "/api/extension/token"
-EXTENSION_MAINTENANCE_POLL_PATH = "/api/extension/maintenance/poll"
-EXTENSION_MAINTENANCE_FAILURE_PATH = "/api/extension/maintenance/failure"
-EXTENSION_API_PATHS = {
-    EXTENSION_TOKEN_PATH,
-    EXTENSION_MAINTENANCE_POLL_PATH,
-    EXTENSION_MAINTENANCE_FAILURE_PATH,
-}
-EXTENSION_ORIGIN_PATTERN = re.compile(r"^chrome-extension://[a-p]{32}$")
 TELEGRAM_API_BASE = "https://api.telegram.org"
 TELEGRAM_TOKEN_PATTERN = re.compile(r"^\d{5,20}:[A-Za-z0-9_-]{20,}$")
 TELEGRAM_CHAT_PATTERN = re.compile(r"^(?:-?\d{1,20}|@[A-Za-z][A-Za-z0-9_]{4,31})$")
@@ -114,39 +106,12 @@ JST = timezone(timedelta(hours=9))
 
 
 class SessionState:
-    def __init__(self, pairing_path: Path | None = None) -> None:
+    def __init__(self) -> None:
         self.lock = threading.RLock()
         self.token = ""
         self.service_id = "nogizaka"
         self.groups: list[dict[str, Any]] = []
-        self.pairing_path = pairing_path
-        raw_pairing_code = self._load_or_create_pairing_code()
-        self.pairing_code = "-".join(
-            raw_pairing_code[index:index + 4]
-            for index in range(0, len(raw_pairing_code), 4)
-        )
         self.revision = 0
-
-    def _load_or_create_pairing_code(self) -> str:
-        if self.pairing_path and self.pairing_path.is_file():
-            try:
-                payload = json.loads(self.pairing_path.read_text(encoding="utf-8"))
-                stored = str(payload.get("pairing_code", "")) if isinstance(payload, dict) else ""
-                compact = re.sub(r"[^A-F0-9]", "", stored.upper())
-                if re.fullmatch(r"[A-F0-9]{32}", compact):
-                    return compact
-            except (OSError, json.JSONDecodeError):
-                pass
-        compact = secrets.token_hex(16).upper()
-        if self.pairing_path:
-            self.pairing_path.parent.mkdir(parents=True, exist_ok=True)
-            temporary = self.pairing_path.with_suffix(self.pairing_path.suffix + ".tmp")
-            temporary.write_text(
-                json.dumps({"version": 1, "pairing_code": compact}, ensure_ascii=False),
-                encoding="utf-8",
-            )
-            temporary.replace(self.pairing_path)
-        return compact
 
     def connect(
         self,
@@ -173,15 +138,8 @@ class SessionState:
                 "service_id": service.service_id,
                 "service_name": service.name,
                 "group_count": len(visible_groups(self.groups)),
-                "pairing_code": self.pairing_code,
-                "pairing_persistent": self.pairing_path is not None,
                 "session_revision": self.revision,
             }
-
-    def pairing_matches(self, supplied: str) -> bool:
-        expected = normalize_pairing_code(self.pairing_code)
-        actual = normalize_pairing_code(supplied)
-        return bool(actual) and hmac.compare_digest(actual, expected)
 
 
 @dataclass(frozen=True)
@@ -638,7 +596,7 @@ class TelegramDeliveryLedger:
             return cursor.rowcount > 0
 
 
-SESSION = SessionState(ROOT / "state" / "extension-pairing.json")
+SESSION = SessionState()
 TELEGRAM_DELIVERY_LEDGER = TelegramDeliveryLedger(
     ROOT / "state" / "telegram-deliveries.sqlite3"
 )
@@ -654,11 +612,9 @@ TOKEN_MAINTENANCE: TokenMaintenanceManager | None = None
 TOKEN_MAINTENANCE_LOCK = threading.RLock()
 BLOG_MANAGER: BlogRssManager | None = None
 BLOG_MANAGER_LOCK = threading.RLock()
+# Set by the desktop program so that a second launch can raise its window.
+SHOW_WINDOW: Callable[[], None] | None = None
 CONFIG_WRITE_LOCK = threading.RLock()
-
-
-def normalize_pairing_code(value: str) -> str:
-    return re.sub(r"[^A-F0-9]", "", value.upper())
 
 
 def normalize_token(value: str) -> str:
@@ -2660,7 +2616,7 @@ def get_background_watcher() -> BackgroundWatcher:
 
 
 def validate_automatic_message_token(service_id: str, token: str) -> dict[str, Any]:
-    groups = connect_token(token, service_id, token_source="extension")
+    groups = connect_token(token, service_id, token_source="maintenance")
     expiry = token_expiry(token)
     return {
         "service_id": get_service_profile(service_id).service_id,
@@ -2732,9 +2688,9 @@ def save_token_maintenance_config(
             "notify_success": bool(notify_success),
             "services": normalized_services,
         }
-        chrome_path = str(previous.get("chrome_path", "")).strip()
-        if chrome_path:
-            updated["chrome_path"] = chrome_path
+        browser_path = str(previous.get("browser_path", "")).strip()
+        if browser_path:
+            updated["browser_path"] = browser_path
         data["token_maintenance"] = updated
         write_local_config(data)
     manager = get_token_maintenance()
@@ -3010,13 +2966,26 @@ def connect_token(
     SESSION.connect(token, groups, service.service_id)
     if WATCHER is not None:
         WATCHER.trigger()
-    if TOKEN_MAINTENANCE is not None and token_source != "extension":
+    if TOKEN_MAINTENANCE is not None and token_source != "maintenance":
         TOKEN_MAINTENANCE.observe_external_token(service.service_id, token)
     return visible_groups(groups)
 
 
-def is_extension_origin(origin: str) -> bool:
-    return bool(EXTENSION_ORIGIN_PATTERN.fullmatch(origin))
+def restore_saved_session() -> None:
+    """Reconnect with a still-valid saved token so a restart needs no login."""
+    for service_id in TOKEN_MAINTENANCE_SERVICE_IDS:
+        try:
+            token = TOKEN_VAULT.load(service_id)
+            if not token:
+                continue
+            validate_token(token)
+            groups = ApiClient(make_config(token, 56, service_id=service_id)).groups()
+        except (DownloadError, TokenStoreError, OSError) as exc:
+            print(f"未能恢复 {service_id} 的已保存登录：{exc}")
+            continue
+        if not SESSION.snapshot()[0]:
+            SESSION.connect(token, groups, service_id)
+        return
 
 
 def make_config(
@@ -3252,6 +3221,18 @@ def safe_archive_path(raw_path: str) -> Path:
     return candidate
 
 
+def static_file_path(url_path: str) -> Path:
+    """Map a URL to a bundled web file, never to user data or source code."""
+    relative = unquote(url_path).lstrip("/")
+    candidate = (RESOURCE_ROOT / relative).resolve()
+    if not any(
+        candidate.is_relative_to(RESOURCE_ROOT / directory)
+        for directory in ("assets", "blog-studio")
+    ):
+        raise FileNotFoundError(candidate)
+    return candidate
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = f"sakamichimsg-local/{APP_VERSION}"
 
@@ -3263,31 +3244,22 @@ class Handler(BaseHTTPRequestHandler):
         host = self.headers.get("Host", "").split(":", 1)[0].strip("[]").lower()
         return host in {"127.0.0.1", "localhost", "::1"}
 
-    def _extension_origin(self) -> str:
+    def _origin_allowed(self) -> bool:
+        """Refuse requests that some other website makes the browser send."""
         origin = self.headers.get("Origin", "").strip()
-        return origin if is_extension_origin(origin) else ""
+        return not origin or origin == f"http://{self.headers.get('Host', '')}"
 
-    def _json(self, status: int, data: Any, extension_cors: bool = False) -> None:
+    def _json(self, status: int, data: Any) -> None:
         encoded = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(encoded)))
         self.send_header("Cache-Control", "no-store")
-        if extension_cors:
-            origin = self._extension_origin()
-            if origin:
-                self.send_header("Access-Control-Allow-Origin", origin)
-                self.send_header("Vary", "Origin")
         self.end_headers()
         self.wfile.write(encoded)
 
-    def _error(
-        self,
-        status: int,
-        message: str,
-        extension_cors: bool = False,
-    ) -> None:
-        self._json(status, {"error": message}, extension_cors=extension_cors)
+    def _error(self, status: int, message: str) -> None:
+        self._json(status, {"error": message})
 
     def _read_json(self) -> dict[str, Any]:
         try:
@@ -3311,7 +3283,7 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         try:
             if parsed.path == "/":
-                self._send_file(ROOT / "index.html")
+                self._send_file(RESOURCE_ROOT / "index.html")
             elif parsed.path == "/api/status":
                 self._json(HTTPStatus.OK, SESSION.status())
             elif parsed.path == "/api/watch/status":
@@ -3339,7 +3311,7 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == "/api/blog/manual-download":
                 self._handle_blog_manual_download(parsed)
             elif parsed.path in {"/blog-studio", "/blog-studio/"}:
-                self._send_file(ROOT / "blog-studio" / "index.html")
+                self._send_file(RESOURCE_ROOT / "blog-studio" / "index.html")
             elif parsed.path.startswith("/blog-archive/"):
                 relative = parsed.path.removeprefix("/blog-archive/")
                 self._send_file(safe_archive_path("blog/" + relative))
@@ -3391,38 +3363,20 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path.startswith("/archive/"):
                 self._send_file(safe_archive_path(parsed.path.removeprefix("/archive/")))
             else:
-                static_path = (ROOT / parsed.path.lstrip("/")).resolve()
-                static_path.relative_to(ROOT)
-                self._send_file(static_path)
+                self._send_file(static_file_path(parsed.path))
         except (FileNotFoundError, ValueError):
             self._error(HTTPStatus.NOT_FOUND, "文件不存在")
         except (DownloadError, TokenMaintenanceError, BlogRssError) as exc:
             self._error(HTTPStatus.BAD_REQUEST, str(exc))
 
-    def do_OPTIONS(self) -> None:
-        if not self._host_allowed():
-            self._error(HTTPStatus.FORBIDDEN, "只允许从本机访问")
-            return
-        parsed = urlparse(self.path)
-        origin = self._extension_origin()
-        if parsed.path not in EXTENSION_API_PATHS or not origin:
-            self._error(HTTPStatus.FORBIDDEN, "不允许这个扩展来源")
-            return
-        self.send_response(HTTPStatus.NO_CONTENT)
-        self.send_header("Access-Control-Allow-Origin", origin)
-        self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.send_header("Access-Control-Max-Age", "600")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Vary", "Origin")
-        self.end_headers()
-
     def do_POST(self) -> None:
         if not self._host_allowed():
             self._error(HTTPStatus.FORBIDDEN, "只允许从本机访问")
             return
+        if not self._origin_allowed():
+            self._error(HTTPStatus.FORBIDDEN, "不允许其他网站调用本机接口")
+            return
         parsed = urlparse(self.path)
-        extension_request = parsed.path in EXTENSION_API_PATHS
         if parsed.path == "/api/blog/manual-upload":
             try:
                 self._handle_blog_manual_upload(parsed)
@@ -3712,91 +3666,12 @@ class Handler(BaseHTTPRequestHandler):
                     service_id=service_id,
                 )
                 self._json(HTTPStatus.OK, result)
-            elif parsed.path == EXTENSION_MAINTENANCE_POLL_PATH:
-                if not self._extension_origin():
-                    self._error(
-                        HTTPStatus.FORBIDDEN,
-                        "不允许这个扩展来源",
-                        extension_cors=True,
-                    )
+            elif parsed.path == "/api/app/show":
+                if SHOW_WINDOW is None:
+                    self._error(HTTPStatus.CONFLICT, "当前没有桌面窗口")
                     return
-                pairing_code = str(body.get("pairing_code", ""))
-                if not SESSION.pairing_matches(pairing_code):
-                    self._error(
-                        HTTPStatus.FORBIDDEN,
-                        "配对码不正确，请从 sakamichimsg 页面复制配对码并重新启用扩展",
-                        extension_cors=True,
-                    )
-                    return
-                self._json(
-                    HTTPStatus.OK,
-                    get_token_maintenance().extension_poll(
-                        extension_version=str(body.get("extension_version", "")),
-                        browser_session_id=str(body.get("browser_session_id", "")),
-                    ),
-                    extension_cors=True,
-                )
-            elif parsed.path == EXTENSION_MAINTENANCE_FAILURE_PATH:
-                if not self._extension_origin():
-                    self._error(
-                        HTTPStatus.FORBIDDEN,
-                        "不允许这个扩展来源",
-                        extension_cors=True,
-                    )
-                    return
-                pairing_code = str(body.get("pairing_code", ""))
-                if not SESSION.pairing_matches(pairing_code):
-                    self._error(
-                        HTTPStatus.FORBIDDEN,
-                        "扩展配对已经失效",
-                        extension_cors=True,
-                    )
-                    return
-                self._json(
-                    HTTPStatus.OK,
-                    get_token_maintenance().report_extension_failure(
-                        str(body.get("service_id", "")),
-                        job_id=str(body.get("job_id", "")),
-                        detail=str(body.get("detail", "")),
-                    ),
-                    extension_cors=True,
-                )
-            elif parsed.path == EXTENSION_TOKEN_PATH:
-                if not self._extension_origin():
-                    self._error(
-                        HTTPStatus.FORBIDDEN,
-                        "不允许这个扩展来源",
-                        extension_cors=True,
-                    )
-                    return
-                pairing_code = str(body.get("pairing_code", ""))
-                if not SESSION.pairing_matches(pairing_code):
-                    self._error(
-                        HTTPStatus.FORBIDDEN,
-                        "配对码不正确，请从 sakamichimsg 页面复制最新配对码",
-                        extension_cors=True,
-                    )
-                    return
-                service_id = str(body.get("service_id", "nogizaka"))
-                result = get_token_maintenance().submit_extension_token(
-                    service_id,
-                    str(body.get("token", "")),
-                    job_id=str(body.get("job_id", "")),
-                )
-                service = get_service_profile(service_id)
-                self._json(
-                    HTTPStatus.OK,
-                    {
-                        "connected": True,
-                        "service_id": service.service_id,
-                        "service_name": service.name,
-                        "group_count": int(result.get("group_count", 0) or 0),
-                        "token_expires_at": str(result.get("token_expires_at", "")),
-                        "capture_reason": str(result.get("capture_reason", "")),
-                        "session_revision": SESSION.status()["session_revision"],
-                    },
-                    extension_cors=True,
-                )
+                SHOW_WINDOW()
+                self._json(HTTPStatus.OK, {"shown": True})
             elif parsed.path == "/api/media-bundle":
                 token, service_id, groups = SESSION.snapshot()
                 if not token:
@@ -3864,23 +3739,11 @@ class Handler(BaseHTTPRequestHandler):
             OSError,
             json.JSONDecodeError,
         ) as exc:
-            self._error(
-                HTTPStatus.BAD_REQUEST,
-                str(exc),
-                extension_cors=extension_request,
-            )
+            self._error(HTTPStatus.BAD_REQUEST, str(exc))
         except HTTPError as exc:
-            self._error(
-                exc.code,
-                f"上游请求失败：HTTP {exc.code}",
-                extension_cors=extension_request,
-            )
+            self._error(exc.code, f"上游请求失败：HTTP {exc.code}")
         except URLError as exc:
-            self._error(
-                HTTPStatus.BAD_GATEWAY,
-                f"无法连接 Message API：{exc.reason}",
-                extension_cors=extension_request,
-            )
+            self._error(HTTPStatus.BAD_GATEWAY, f"无法连接 Message API：{exc.reason}")
 
     def _send_file(self, path: Path) -> None:
         if not path.is_file():
@@ -4033,10 +3896,65 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
+class ServiceStartError(RuntimeError):
+    pass
+
+
+class LocalService:
+    """The local HTTP service together with every background worker."""
+
+    def __init__(self, host: str = "127.0.0.1", port: int = DEFAULT_PORT) -> None:
+        self.host = host
+        self.port = port
+        self.url = f"http://{host}:{port}/"
+        self.httpd: ThreadingHTTPServer | None = None
+        self.thread: threading.Thread | None = None
+
+    def start(self, *, watch: bool) -> None:
+        try:
+            migrate_translation_secrets()
+        except (DownloadError, OSError, ValueError) as exc:
+            raise ServiceStartError(f"无法读取 {LOCAL_CONFIG_PATH}：{exc}") from exc
+        try:
+            self.httpd = ThreadingHTTPServer((self.host, self.port), Handler)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 10048 or exc.errno in {48, 98, 10048}:
+                raise ServiceStartError(
+                    f"端口 {self.port} 已被占用。\n"
+                    f"如果旧版 sakamichimsg 仍在后台运行，请先退出它；当前地址：{self.url}"
+                ) from exc
+            raise ServiceStartError(f"无法启动本地服务：{exc}") from exc
+        console = get_telegram_console()
+        console.management_url = self.url
+        console.start()
+        get_token_maintenance().start()
+        if watch:
+            get_background_watcher().start()
+            get_blog_manager().start()
+        self.thread = threading.Thread(
+            target=self.httpd.serve_forever, name="sakamichimsg-http", daemon=True
+        )
+        self.thread.start()
+        threading.Thread(target=restore_saved_session, daemon=True).start()
+        print(f"sakamichimsg 已启动：{self.url}")
+
+    def stop(self) -> None:
+        if self.httpd is None:
+            return
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        get_telegram_console().stop()
+        get_token_maintenance().stop()
+        get_blog_manager().stop()
+        get_background_watcher().stop()
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="启动 sakamichimsg 本地网页和后台监控")
+    parser = argparse.ArgumentParser(
+        description="不带桌面窗口启动 sakamichimsg 本地服务（桌面程序请运行 desktop.py）"
+    )
     parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=5173)
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--open", action="store_true", help="启动后打开浏览器")
     parser.add_argument("--watch", action="store_true", help="启动持续抓取后台线程")
     return parser
@@ -4044,43 +3962,22 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
-    migrate_translation_secrets()
-    url = f"http://{args.host}:{args.port}/"
+    service = LocalService(args.host, args.port)
     try:
-        server = ThreadingHTTPServer((args.host, args.port), Handler)
-    except OSError as exc:
-        if getattr(exc, "winerror", None) == 10048 or getattr(exc, "errno", None) in {48, 98, 10048}:
-            print(f"无法启动：端口 {args.port} 已被占用。")
-            print(f"如果 sakamichimsg 已经在运行，请直接打开 {url}")
-            return 2
-        print(f"无法启动本地服务：{exc}")
+        service.start(watch=args.watch)
+    except ServiceStartError as exc:
+        print(exc)
         return 2
-    watcher = get_background_watcher()
-    blog_manager = get_blog_manager()
-    console = get_telegram_console()
-    token_maintenance = get_token_maintenance()
-    console.management_url = url
-    console.start()
-    token_maintenance.start()
-    if args.watch:
-        watcher.start()
-        blog_manager.start()
-    print(f"sakamichimsg 已启动：{url}")
     print("Message Token 使用 Windows DPAPI 加密保存在本机。按 Ctrl+C 停止。")
-    if args.watch:
-        print("后台持续抓取已启动。")
     if args.open:
-        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+        webbrowser.open(service.url)
     try:
-        server.serve_forever()
+        while service.thread.is_alive():
+            service.thread.join(1)
     except KeyboardInterrupt:
         print("\n正在停止...")
     finally:
-        console.stop()
-        token_maintenance.stop()
-        blog_manager.stop()
-        watcher.stop()
-        server.server_close()
+        service.stop()
     return 0
 
 

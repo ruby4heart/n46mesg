@@ -82,10 +82,7 @@ class FakeActions:
         if action == "token_maintenance_status":
             return {
                 "running": True,
-                "mode": "current_chrome_extension",
-                "extension_connected": True,
-                "extension_version": "1.3.0",
-                "extension_last_seen_at": "2026-07-17T13:02:00Z",
+                "browser": "Microsoft Edge",
                 "settings": {
                     "enabled": True,
                     "refresh_before_minutes": 15,
@@ -94,16 +91,14 @@ class FakeActions:
                     "nogizaka": {
                         "enabled": True,
                         "state": "ready",
-                        "extension_enrolled": True,
-                        "profile_enrolled": True,
+                        "signed_in": True,
                         "token_expires_at": "2099-07-17T14:00:00Z",
                         "next_refresh_at": "2099-07-17T13:45:00Z",
                     },
                     "hinatazaka": {
                         "enabled": True,
                         "state": "setup_required",
-                        "extension_enrolled": False,
-                        "profile_enrolled": False,
+                        "signed_in": False,
                         "token_expires_at": "",
                         "next_refresh_at": "",
                     },
@@ -274,13 +269,13 @@ class TelegramConsoleTests(unittest.TestCase):
             self.assertIn("watch_stop", [action for action, _ in actions.calls])
             self.assertFalse(actions.running)
 
-    def test_token_maintenance_panel_uses_current_chrome_without_login_window(self):
+    def test_token_maintenance_panel_cannot_open_the_login_window(self):
         with tempfile.TemporaryDirectory() as directory:
             console, api, actions = self.make_console(directory)
             console.process_update("token", self.callback_update(7, "v:ta", message_id=88))
             edit = [call for call in api.calls if call[1] == "editMessageText"][-1]
             self.assertIn("Token 自动维护", edit[2]["text"])
-            self.assertIn("当前 Chrome 扩展", edit[2]["text"])
+            self.assertIn("程序内登录：已建立", edit[2]["text"])
             self.assertNotIn("Bearer", edit[2]["text"])
             self.assertNotIn("登录窗口", str(edit[2]["reply_markup"]))
             self.assertIn("乃木坂后台刷新", str(edit[2]["reply_markup"]))

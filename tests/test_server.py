@@ -111,30 +111,6 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(groups, [group])
         vault.save.assert_called_once_with("hinatazaka", "test-token")
 
-    def test_extension_origin_is_restricted(self):
-        self.assertTrue(
-            server.is_extension_origin(
-                "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
-            )
-        )
-        self.assertFalse(server.is_extension_origin("https://example.test"))
-        self.assertFalse(server.is_extension_origin("chrome-extension://short"))
-
-    def test_pairing_code_normalization_and_match(self):
-        session = server.SessionState()
-        compact = session.pairing_code.replace("-", "").lower()
-        self.assertTrue(session.pairing_matches(compact))
-        self.assertFalse(session.pairing_matches("0000-0000-0000"))
-
-    def test_extension_pairing_persists_across_server_restarts(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "state" / "extension-pairing.json"
-            first = server.SessionState(path)
-            second = server.SessionState(path)
-
-        self.assertEqual(first.pairing_code, second.pairing_code)
-        self.assertTrue(first.status()["pairing_persistent"])
-
     def test_safe_archive_path_rejects_escape(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(server, "DOWNLOAD_ROOT", Path(directory)):
@@ -732,9 +708,29 @@ class TelegramTests(unittest.TestCase):
         self.assertEqual([chat["id"] for chat in chats], ["123", "-100456"])
 
 
-class ExtensionEndpointTests(unittest.TestCase):
-    extension_origin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
+class RestoreSessionTests(unittest.TestCase):
+    def test_restart_reconnects_with_the_first_usable_saved_token(self):
+        tokens = {"nogizaka": "", "hinatazaka": "saved-token"}
 
+        class Client:
+            def __init__(self, config):
+                self.config = config
+
+            def groups(self):
+                return [{"id": 1, "service": self.config.service_id}]
+
+        with (
+            patch.object(server, "SESSION", server.SessionState()),
+            patch.object(server.TOKEN_VAULT, "load", tokens.get),
+            patch.object(server, "ApiClient", Client),
+        ):
+            server.restore_saved_session()
+            token, service_id, groups = server.SESSION.snapshot()
+        self.assertEqual((token, service_id), ("saved-token", "hinatazaka"))
+        self.assertEqual(groups, [{"id": 1, "service": "hinatazaka"}])
+
+
+class HttpEndpointTests(unittest.TestCase):
     def setUp(self):
         self.session_patch = patch.object(server, "SESSION", server.SessionState())
         self.session_patch.start()
@@ -766,95 +762,65 @@ class ExtensionEndpointTests(unittest.TestCase):
             payload = response.read()
             return response, json.loads(payload) if payload else None
 
-    def test_extension_preflight_and_token_pairing(self):
-        response, _ = self.request_json(
-            server.EXTENSION_TOKEN_PATH,
-            method="OPTIONS",
-            origin=self.extension_origin,
-        )
-        self.assertEqual(response.status, 204)
-        self.assertEqual(
-            response.headers["Access-Control-Allow-Origin"],
-            self.extension_origin,
-        )
-
-        fake_group = {
-            "id": 56,
-            "organization_id": 1,
-            "name": "中西 アルノ",
-            "state": "open",
-            "priority": 1,
-        }
-
-        class FakeMaintenance:
-            @staticmethod
-            def submit_extension_token(service_id, token, job_id=""):
-                server.SESSION.connect(token, [fake_group], service_id)
-                return {
-                    "group_count": 1,
-                    "token_expires_at": "2099-01-01T00:00:00Z",
-                    "capture_reason": "passive",
-                }
-
-        with patch.object(server, "get_token_maintenance", return_value=FakeMaintenance()):
-            response, payload = self.request_json(
-                server.EXTENSION_TOKEN_PATH,
+    def test_other_websites_cannot_call_the_local_api(self):
+        with patch.object(server, "request_token_maintenance") as requested:
+            for origin in ("https://example.test", "null", "http://127.0.0.1:1"):
+                with self.subTest(origin=origin), self.assertRaises(HTTPError) as caught:
+                    self.request_json(
+                        "/api/token-maintenance/login",
+                        method="POST",
+                        origin=origin,
+                        data={"service_id": "nogizaka"},
+                    )
+                self.assertEqual(caught.exception.code, 403)
+                caught.exception.close()
+            requested.assert_not_called()
+            requested.return_value = {"running": True}
+            response, _ = self.request_json(
+                "/api/token-maintenance/login",
                 method="POST",
-                origin=self.extension_origin,
-                data={
-                    "pairing_code": server.SESSION.pairing_code,
-                    "token": "test-token",
-                    "service_id": "hinatazaka",
-                },
+                origin=self.base_url,
+                data={"service_id": "nogizaka"},
             )
+        self.assertEqual(response.status, 202)
 
-        self.assertEqual(response.status, 200)
-        self.assertTrue(payload["connected"])
-        self.assertEqual(payload["group_count"], 1)
-        self.assertEqual(payload["service_id"], "hinatazaka")
-        self.assertEqual(
-            response.headers["Access-Control-Allow-Origin"],
-            self.extension_origin,
-        )
-        self.assertTrue(server.SESSION.status()["connected"])
-        self.assertEqual(server.SESSION.status()["service_id"], "hinatazaka")
+    def test_static_files_never_expose_config_state_or_source(self):
+        with urlopen(self.base_url + "/blog-studio/app.js", timeout=5) as response:
+            self.assertEqual(response.status, 200)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "assets").mkdir()
+            (root / "assets" / "public.txt").write_text("public", encoding="utf-8")
+            for name in ("config.local.json", "state/message-tokens.dpapi.json", "server.py"):
+                path = root / name
+                path.parent.mkdir(exist_ok=True)
+                path.write_text("private", encoding="utf-8")
+            with patch.object(server, "RESOURCE_ROOT", root):
+                with urlopen(self.base_url + "/assets/public.txt", timeout=5) as response:
+                    self.assertEqual(response.read(), b"public")
+                for path in (
+                    "/config.local.json",
+                    "/state/message-tokens.dpapi.json",
+                    "/server.py",
+                    "/assets/../config.local.json",
+                    "/assets/%2e%2e/config.local.json",
+                ):
+                    with self.subTest(path=path), self.assertRaises(HTTPError) as caught:
+                        urlopen(self.base_url + path, timeout=5)
+                    self.assertEqual(caught.exception.code, 404)
+                    caught.exception.close()
 
-    def test_extension_poll_is_paired_and_never_returns_a_token(self):
-        expected = {
-            "paired": True,
-            "mode": "current_chrome_extension",
-            "maintenance_enabled": True,
-            "poll_after_seconds": 30,
-            "task": {
-                "job_id": "safe-job-id",
-                "service_id": "nogizaka",
-                "page_url": "https://message.nogizaka46.com/",
-                "reason": "startup",
-            },
-        }
+    def test_second_launch_raises_the_existing_window(self):
+        with self.assertRaises(HTTPError) as caught:
+            self.request_json("/api/app/show", method="POST", data={})
+        self.assertEqual(caught.exception.code, 409)
+        caught.exception.close()
 
-        class FakeMaintenance:
-            @staticmethod
-            def extension_poll(**kwargs):
-                self.assertEqual(kwargs["extension_version"], "1.3.0")
-                self.assertEqual(kwargs["browser_session_id"], "browser-1")
-                return expected
-
-        with patch.object(server, "get_token_maintenance", return_value=FakeMaintenance()):
-            response, payload = self.request_json(
-                server.EXTENSION_MAINTENANCE_POLL_PATH,
-                method="POST",
-                origin=self.extension_origin,
-                data={
-                    "pairing_code": server.SESSION.pairing_code,
-                    "extension_version": "1.3.0",
-                    "browser_session_id": "browser-1",
-                },
-            )
-
-        self.assertEqual(response.status, 200)
-        self.assertEqual(payload, expected)
-        self.assertNotIn("token", json.dumps(payload).lower())
+        calls = []
+        with patch.object(server, "SHOW_WINDOW", lambda: calls.append("shown")):
+            _, payload = self.request_json("/api/app/show", method="POST", data={})
+        self.assertEqual(payload, {"shown": True})
+        self.assertEqual(calls, ["shown"])
 
     def test_connect_rejects_unknown_service(self):
         with self.assertRaises(HTTPError) as caught:
@@ -864,35 +830,6 @@ class ExtensionEndpointTests(unittest.TestCase):
                 data={"token": "test-token", "service_id": "unknown"},
             )
         self.assertEqual(caught.exception.code, 400)
-        caught.exception.close()
-
-    def test_extension_rejects_wrong_pairing_code(self):
-        with self.assertRaises(HTTPError) as caught:
-            self.request_json(
-                server.EXTENSION_TOKEN_PATH,
-                method="POST",
-                origin=self.extension_origin,
-                data={"pairing_code": "0000-0000-0000", "token": "test-token"},
-            )
-        self.assertEqual(caught.exception.code, 403)
-        self.assertEqual(
-            caught.exception.headers["Access-Control-Allow-Origin"],
-            self.extension_origin,
-        )
-        caught.exception.close()
-
-    def test_extension_rejects_non_extension_origin(self):
-        with self.assertRaises(HTTPError) as caught:
-            self.request_json(
-                server.EXTENSION_TOKEN_PATH,
-                method="POST",
-                origin="https://example.test",
-                data={
-                    "pairing_code": server.SESSION.pairing_code,
-                    "token": "test-token",
-                },
-            )
-        self.assertEqual(caught.exception.code, 403)
         caught.exception.close()
 
     def test_telegram_test_endpoint(self):
@@ -960,9 +897,7 @@ class ExtensionEndpointTests(unittest.TestCase):
         safe_status = {
             "running": True,
             "settings": {"enabled": False, "refresh_before_minutes": 15},
-            "mode": "current_chrome_extension",
-            "extension_connected": True,
-            "extension_version": "1.3.0",
+            "browser": "Microsoft Edge",
             "services": {
                 "nogizaka": {
                     "state": "setup_required",

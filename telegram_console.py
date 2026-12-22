@@ -912,21 +912,18 @@ class TelegramBotConsole:
             "disabled": "⚪ 已关闭",
             "setup_required": "🟠 需要首次登录",
             "queued": "🟡 已排队",
-            "waiting_extension": "🟡 等待当前 Chrome 扩展",
+            "logging_in": "🟡 等待在电脑上完成登录",
             "refreshing": "🟡 后台刷新中",
-            "waiting_login": "🟡 等待当前 Chrome",
             "ready": "🟢 就绪",
             "expired": "🔴 Token 已过期",
             "needs_login": "🔴 需要重新登录",
-            "setup_failed": "🔴 登录建立失败",
+            "retrying": "🟠 刷新失败，稍后自动重试",
         }
         lines = [
             "🤖 Token 自动维护",
             "总开关：" + ("🟢 已启用" if settings.get("enabled") else "⚪ 已关闭"),
             f"提前刷新：{int(settings.get('refresh_before_minutes', 15) or 15)} 分钟",
-            "当前 Chrome 扩展：" + ("在线" if status.get("extension_connected") else "离线"),
-            f"扩展版本：{status.get('extension_version') or '—'}",
-            f"最近连接：{self._display_time(status.get('extension_last_seen_at'))}",
+            f"登录浏览器：{status.get('browser') or '未找到 Edge 或 Chrome'}",
         ]
         for service_id, label in (("nogizaka", "乃木坂46"), ("hinatazaka", "日向坂46")):
             item = services.get(service_id, {}) if isinstance(services, dict) else {}
@@ -937,11 +934,7 @@ class TelegramBotConsole:
                     f"【{label}】",
                     "站点开关：" + ("开启" if item.get("enabled") else "关闭"),
                     f"状态：{state_labels.get(state, state)}",
-                    "当前 Chrome 捕获：" + (
-                        "已建立"
-                        if item.get("extension_enrolled") or item.get("profile_enrolled")
-                        else "尚未建立"
-                    ),
+                    "程序内登录：" + ("已建立" if item.get("signed_in") else "尚未建立"),
                     f"Token 到期：{self._display_time(item.get('token_expires_at'))}",
                     f"下次刷新：{self._display_time(item.get('next_refresh_at'))}",
                 ]
@@ -963,12 +956,12 @@ class TelegramBotConsole:
     def _token_help_panel(self) -> tuple[str, dict[str, Any]]:
         text = (
             "❓ 重新获取 Message Token\n\n"
-            "1. 在运行本程序的电脑上打开对应 Message 官网。\n"
-            "2. 确认账号已经登录。\n"
-            "3. 使用配套 Chrome 扩展复制当前页面显示的配对码。\n"
-            "4. 扩展捕获后，Token 会使用 Windows DPAPI 加密保存在本机。\n"
+            "1. 在运行本程序的电脑上打开 sakamichimsg 窗口。\n"
+            "2. 在“Message Token 自动维护”中点击对应站点的登录按钮。\n"
+            "3. 在弹出的登录窗口中登录 Message，然后关闭该窗口。\n"
+            "4. 程序会读取 Token，并使用 Windows DPAPI 加密保存在本机。\n"
             "5. 回到这里点击“重新检查”。\n\n"
-            "自动维护首次使用时，请在日常 Chrome 安装 v1.3.0 扩展，粘贴管理页面的持久配对码并启用。\n\n"
+            "登录一次后，程序会在 Token 到期前自动续期。\n\n"
             "不要把 Token 粘贴到 Telegram。"
         )
         return text, self._back_keyboard("v:t")
