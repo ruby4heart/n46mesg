@@ -1,0 +1,87 @@
+{
+  "telegram": {
+    "bot_token": "",
+    "targets": [
+      {
+        "name": "群组",
+        "chat_id": "@your_channel",
+        "enabled": false
+      }
+    ],
+    "notification_targets": [],
+    "token_expiry_warning_targets": [],
+    "report_targets": [],
+    "message_template": {
+      "enabled": true,
+      "text_template": "【{member_name}】\n{{#timestamp}}🕒 {published_at}\n\n{{/timestamp}}{{#translation}}译：{translated_text}\n\n{{/translation}}{{#original}}────────────\n原文：\n{original_text}\n{{/original}}",
+      "media_template": "【{member_name}】\n{{#timestamp}}🕒 {published_at}\n\n{{/timestamp}}{{#translation}}译：{translated_text}\n\n{{/translation}}{{#original}}────────────\n原文：\n{original_text}\n\n{{/original}}{{#media}}📎 {message_type}{{/media}}",
+      "show_original": true,
+      "show_translation": true,
+      "show_timestamp": true
+    },
+    "bot_console": {
+      "enabled": false,
+      "bot_token": "",
+      "admin_chat_ids": [],
+      "poll_timeout_seconds": 20
+    },
+    "protect_content": true
+  },
+  "token_maintenance": {
+    "enabled": false,
+    "refresh_before_minutes": 15,
+    "notify_success": true,
+    "services": {
+      "nogizaka": {
+        "enabled": true
+      },
+      "hinatazaka": {
+        "enabled": true
+      }
+    }
+  },
+  "blog_rss": {
+    "enabled": false,
+    "rss_urls": [
+      "https://rsshub.yuk15n0w.asia/nogizaka46/blog"
+    ],
+    "poll_interval_seconds": 300,
+    "auto_send": true,
+    "render_png": true,
+    "theme": "official",
+    "page_width": 1080,
+    "page_height": 1440
+  },
+  "watch": {
+    "enabled": false,
+    "poll_interval_seconds": 120,
+    "initial_lookback_hours": 24,
+    "subscription_mode": "all_paid_active",
+    "download_media": true,
+    "send_telegram": true,
+    "daily_report": {
+      "enabled": false,
+      "hour": 12,
+      "minute": 0,
+      "timezone": "Asia/Shanghai",
+      "window": "previous_24_hours"
+    },
+    "translation": {
+      "enabled": false,
+      "provider": "deepseek",
+      "api_key": "",
+      "model": "deepseek-v4-pro",
+      "require_translation": true
+    },
+    "services": {
+      "nogizaka": {
+        "enabled": true,
+        "group_ids": []
+      },
+      "hinatazaka": {
+        "enabled": true,
+        "group_ids": []
+      }
+    }
+  }
+}

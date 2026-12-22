@@ -1,0 +1,4088 @@
+#!/usr/bin/env python3
+"""Local web server and background watcher for sakamichimsg."""
+
+from __future__ import annotations
+
+import argparse
+import hmac
+import io
+import json
+import mimetypes
+import re
+import secrets
+import shutil
+import sqlite3
+import threading
+import time
+import webbrowser
+import zipfile
+from contextlib import closing
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta, timezone
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, quote, unquote, urlparse
+from urllib.request import Request, urlopen
+
+from nogizaka_downloader import (
+    ApiClient,
+    Archive,
+    Config,
+    DownloadError,
+    download_page_media,
+    format_timestamp,
+    get_service_profile,
+    next_timestamp,
+    parse_timestamp,
+    token_expiry,
+    validate_token,
+    visible_groups,
+)
+from secure_store import DPAPI_SECRET_MARKER, TokenStoreError, TokenVault
+from watcher import BackgroundWatcher
+from reporting import (
+    DailyReportStore,
+    ReportDeliveryUncertainError,
+    public_report_settings,
+    report_period_key,
+)
+from telegram_console import TelegramBotConsole, normalize_console_settings
+from token_maintenance import (
+    SERVICE_IDS as TOKEN_MAINTENANCE_SERVICE_IDS,
+    TokenMaintenanceError,
+    TokenMaintenanceManager,
+    TokenMaintenanceSettings,
+)
+from telegram_templates import (
+    DEFAULT_TEMPLATE_SETTINGS,
+    TelegramTemplateSettings,
+    normalize_template_settings,
+    render_telegram_template,
+    template_payload,
+)
+from blog_rss import (
+    BlogDeliveryUncertainError,
+    BlogImageRenderer,
+    BlogRssError,
+    BlogRssManager,
+    BlogSettings,
+    BlogTranslationSettings,
+    BlogTranslator,
+    fetch_feed as fetch_blog_feed,
+    fetch_remote_image as fetch_blog_remote_image,
+    public_providers as blog_public_providers,
+)
+
+
+ROOT = Path(__file__).resolve().parent
+APP_VERSION = "0.11.0"
+DOWNLOAD_ROOT = ROOT / "downloads"
+LOCAL_CONFIG_PATH = ROOT / "config.local.json"
+TOKEN_VAULT = TokenVault(ROOT / "state" / "message-tokens.dpapi.json")
+MAX_BODY_SIZE = 1024 * 1024
+MAX_IMPORT_MESSAGES = 2000
+MAX_MEDIA_BUNDLE_MESSAGES = 2000
+MAX_TELEGRAM_MESSAGES = 200
+MEDIA_HOST_REFERERS = {
+    "djznowbmqickg.cloudfront.net": "https://message.nogizaka46.com/",
+    "d3ux740zhdvrpf.cloudfront.net": "https://message.hinatazaka46.com/",
+}
+EXTENSION_TOKEN_PATH = "/api/extension/token"
+EXTENSION_MAINTENANCE_POLL_PATH = "/api/extension/maintenance/poll"
+EXTENSION_MAINTENANCE_FAILURE_PATH = "/api/extension/maintenance/failure"
+EXTENSION_API_PATHS = {
+    EXTENSION_TOKEN_PATH,
+    EXTENSION_MAINTENANCE_POLL_PATH,
+    EXTENSION_MAINTENANCE_FAILURE_PATH,
+}
+EXTENSION_ORIGIN_PATTERN = re.compile(r"^chrome-extension://[a-p]{32}$")
+TELEGRAM_API_BASE = "https://api.telegram.org"
+TELEGRAM_TOKEN_PATTERN = re.compile(r"^\d{5,20}:[A-Za-z0-9_-]{20,}$")
+TELEGRAM_CHAT_PATTERN = re.compile(r"^(?:-?\d{1,20}|@[A-Za-z][A-Za-z0-9_]{4,31})$")
+TELEGRAM_TEXT_LIMIT = 4096
+TELEGRAM_CAPTION_LIMIT = 1024
+TELEGRAM_PHOTO_LIMIT = 10 * 1024 * 1024
+TELEGRAM_FILE_LIMIT = 50 * 1024 * 1024
+MAX_MANUAL_BLOG_PNG_BYTES = 45 * 1024 * 1024
+MAX_MANUAL_BLOG_PAGES = 20
+MANUAL_BLOG_UPLOAD_PATTERN = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+UTC = timezone.utc
+JST = timezone(timedelta(hours=9))
+
+
+class SessionState:
+    def __init__(self, pairing_path: Path | None = None) -> None:
+        self.lock = threading.RLock()
+        self.token = ""
+        self.service_id = "nogizaka"
+        self.groups: list[dict[str, Any]] = []
+        self.pairing_path = pairing_path
+        raw_pairing_code = self._load_or_create_pairing_code()
+        self.pairing_code = "-".join(
+            raw_pairing_code[index:index + 4]
+            for index in range(0, len(raw_pairing_code), 4)
+        )
+        self.revision = 0
+
+    def _load_or_create_pairing_code(self) -> str:
+        if self.pairing_path and self.pairing_path.is_file():
+            try:
+                payload = json.loads(self.pairing_path.read_text(encoding="utf-8"))
+                stored = str(payload.get("pairing_code", "")) if isinstance(payload, dict) else ""
+                compact = re.sub(r"[^A-F0-9]", "", stored.upper())
+                if re.fullmatch(r"[A-F0-9]{32}", compact):
+                    return compact
+            except (OSError, json.JSONDecodeError):
+                pass
+        compact = secrets.token_hex(16).upper()
+        if self.pairing_path:
+            self.pairing_path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self.pairing_path.with_suffix(self.pairing_path.suffix + ".tmp")
+            temporary.write_text(
+                json.dumps({"version": 1, "pairing_code": compact}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            temporary.replace(self.pairing_path)
+        return compact
+
+    def connect(
+        self,
+        token: str,
+        groups: list[dict[str, Any]],
+        service_id: str = "nogizaka",
+    ) -> None:
+        service = get_service_profile(service_id)
+        with self.lock:
+            self.token = token
+            self.service_id = service.service_id
+            self.groups = groups
+            self.revision += 1
+
+    def snapshot(self) -> tuple[str, str, list[dict[str, Any]]]:
+        with self.lock:
+            return self.token, self.service_id, list(self.groups)
+
+    def status(self) -> dict[str, Any]:
+        with self.lock:
+            service = get_service_profile(self.service_id)
+            return {
+                "connected": bool(self.token),
+                "service_id": service.service_id,
+                "service_name": service.name,
+                "group_count": len(visible_groups(self.groups)),
+                "pairing_code": self.pairing_code,
+                "pairing_persistent": self.pairing_path is not None,
+                "session_revision": self.revision,
+            }
+
+    def pairing_matches(self, supplied: str) -> bool:
+        expected = normalize_pairing_code(self.pairing_code)
+        actual = normalize_pairing_code(supplied)
+        return bool(actual) and hmac.compare_digest(actual, expected)
+
+
+@dataclass(frozen=True)
+class TelegramDeliveryClaim:
+    state: str
+    lease_token: str = ""
+    expires_at: float = 0.0
+
+
+class TelegramDeliveryUncertainError(DownloadError):
+    """Telegram may have accepted some or all content; never auto-resend blindly."""
+
+
+class TelegramDeliveryLedger:
+    """Persistent per-target delivery ledger with short-lived send claims."""
+
+    CLAIM_TTL_SECONDS = 1800
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.lock = threading.RLock()
+
+    def _connect(self) -> sqlite3.Connection:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(self.path, timeout=30)
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS deliveries (
+                service_id TEXT NOT NULL,
+                group_id INTEGER NOT NULL,
+                message_id INTEGER NOT NULL,
+                chat_id TEXT NOT NULL,
+                delivered_at TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'delivered',
+                error TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (service_id, group_id, message_id, chat_id)
+            )
+            """
+        )
+        delivery_columns = {
+            str(row[1]) for row in connection.execute("PRAGMA table_info(deliveries)")
+        }
+        if "status" not in delivery_columns:
+            connection.execute(
+                "ALTER TABLE deliveries ADD COLUMN status TEXT NOT NULL DEFAULT 'delivered'"
+            )
+        if "error" not in delivery_columns:
+            connection.execute(
+                "ALTER TABLE deliveries ADD COLUMN error TEXT NOT NULL DEFAULT ''"
+            )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS claims (
+                service_id TEXT NOT NULL,
+                group_id INTEGER NOT NULL,
+                message_id INTEGER NOT NULL,
+                chat_id TEXT NOT NULL,
+                claimed_at REAL NOT NULL,
+                lease_token TEXT NOT NULL,
+                PRIMARY KEY (service_id, group_id, message_id, chat_id)
+            )
+            """
+        )
+        claim_columns = {
+            str(row[1]) for row in connection.execute("PRAGMA table_info(claims)")
+        }
+        if "lease_token" not in claim_columns:
+            connection.execute(
+                "ALTER TABLE claims ADD COLUMN lease_token TEXT NOT NULL DEFAULT ''"
+            )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS ledger_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+            """
+        )
+        return connection
+
+    @staticmethod
+    def _identity(
+        service_id: str,
+        group_id: int,
+        message_id: int,
+        chat_id: str,
+    ) -> tuple[str, int, int, str]:
+        service = get_service_profile(service_id).service_id
+        group = int(group_id)
+        message = int(message_id)
+        target = normalize_telegram_chat_id(chat_id)
+        if group <= 0 or message <= 0:
+            raise DownloadError("Telegram 投递账本收到无效消息标识")
+        return service, group, message, target
+
+    def claim(
+        self,
+        service_id: str,
+        group_id: int,
+        message_id: int,
+        chat_id: str,
+    ) -> TelegramDeliveryClaim:
+        identity = self._identity(service_id, group_id, message_id, chat_id)
+        now = time.time()
+        with self.lock, closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            delivered = connection.execute(
+                """
+                SELECT status FROM deliveries
+                WHERE service_id = ? AND group_id = ? AND message_id = ? AND chat_id = ?
+                """,
+                identity,
+            ).fetchone()
+            if delivered:
+                status = str(delivered[0])
+                return TelegramDeliveryClaim(
+                    "uncertain" if status == "uncertain" else "delivered"
+                )
+            connection.execute(
+                "DELETE FROM claims WHERE claimed_at < ?",
+                (now - self.CLAIM_TTL_SECONDS,),
+            )
+            existing_claim = connection.execute(
+                """
+                SELECT claimed_at FROM claims
+                WHERE service_id = ? AND group_id = ? AND message_id = ? AND chat_id = ?
+                """,
+                identity,
+            ).fetchone()
+            if existing_claim:
+                claimed_at = float(existing_claim[0])
+                return TelegramDeliveryClaim(
+                    "in_flight",
+                    expires_at=claimed_at + self.CLAIM_TTL_SECONDS,
+                )
+            lease_token = secrets.token_urlsafe(24)
+            try:
+                connection.execute(
+                    """
+                    INSERT INTO claims
+                    (service_id, group_id, message_id, chat_id, claimed_at, lease_token)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (*identity, now, lease_token),
+                )
+            except sqlite3.IntegrityError:
+                return TelegramDeliveryClaim(
+                    "in_flight",
+                    expires_at=now + self.CLAIM_TTL_SECONDS,
+                )
+            return TelegramDeliveryClaim(
+                "acquired",
+                lease_token=lease_token,
+                expires_at=now + self.CLAIM_TTL_SECONDS,
+            )
+
+    def mark_delivered(
+        self,
+        service_id: str,
+        group_id: int,
+        message_id: int,
+        chat_id: str,
+        lease_token: str,
+    ) -> bool:
+        identity = self._identity(service_id, group_id, message_id, chat_id)
+        delivered_at = format_timestamp(datetime.now(tz=UTC))
+        with self.lock, closing(self._connect()) as connection, connection:
+            owned = connection.execute(
+                """
+                SELECT 1 FROM claims
+                WHERE service_id = ? AND group_id = ? AND message_id = ? AND chat_id = ?
+                  AND lease_token = ?
+                """,
+                (*identity, lease_token),
+            ).fetchone()
+            connection.execute(
+                """
+                INSERT INTO deliveries
+                (service_id, group_id, message_id, chat_id, delivered_at, status, error)
+                VALUES (?, ?, ?, ?, ?, 'delivered', '')
+                ON CONFLICT(service_id, group_id, message_id, chat_id) DO UPDATE SET
+                    delivered_at = excluded.delivered_at,
+                    status = 'delivered',
+                    error = ''
+                """,
+                (*identity, delivered_at),
+            )
+            connection.execute(
+                """
+                DELETE FROM claims
+                WHERE service_id = ? AND group_id = ? AND message_id = ? AND chat_id = ?
+                  AND lease_token = ?
+                """,
+                (*identity, lease_token),
+            )
+            return bool(owned)
+
+    def record_uncertain(
+        self,
+        service_id: str,
+        group_id: int,
+        message_id: int,
+        chat_id: str,
+        lease_token: str,
+        error: str,
+    ) -> bool:
+        identity = self._identity(service_id, group_id, message_id, chat_id)
+        recorded_at = format_timestamp(datetime.now(tz=UTC))
+        with self.lock, closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            owned = connection.execute(
+                """
+                SELECT 1 FROM claims
+                WHERE service_id = ? AND group_id = ? AND message_id = ? AND chat_id = ?
+                  AND lease_token = ?
+                """,
+                (*identity, lease_token),
+            ).fetchone()
+            if not owned:
+                return False
+            connection.execute(
+                """
+                INSERT INTO deliveries
+                (service_id, group_id, message_id, chat_id, delivered_at, status, error)
+                VALUES (?, ?, ?, ?, ?, 'uncertain', ?)
+                ON CONFLICT(service_id, group_id, message_id, chat_id) DO UPDATE SET
+                    delivered_at = excluded.delivered_at,
+                    status = 'uncertain',
+                    error = excluded.error
+                """,
+                (*identity, recorded_at, str(error)[:1000]),
+            )
+            connection.execute(
+                """
+                DELETE FROM claims
+                WHERE service_id = ? AND group_id = ? AND message_id = ? AND chat_id = ?
+                  AND lease_token = ?
+                """,
+                (*identity, lease_token),
+            )
+            return True
+
+    def release(
+        self,
+        service_id: str,
+        group_id: int,
+        message_id: int,
+        chat_id: str,
+        lease_token: str,
+    ) -> None:
+        identity = self._identity(service_id, group_id, message_id, chat_id)
+        with self.lock, closing(self._connect()) as connection, connection:
+            connection.execute(
+                """
+                DELETE FROM claims
+                WHERE service_id = ? AND group_id = ? AND message_id = ? AND chat_id = ?
+                  AND lease_token = ?
+                """,
+                (*identity, lease_token),
+            )
+
+    def seed_from_watch_state(self, watch_state_path: Path, chat_ids: list[str]) -> int:
+        """One-time migration of existing watcher delivery IDs to current targets."""
+        with self.lock, closing(self._connect()) as connection, connection:
+            migrated = connection.execute(
+                "SELECT 1 FROM ledger_meta WHERE key = 'watch_state_seed_v1'"
+            ).fetchone()
+            if migrated:
+                return 0
+        if not watch_state_path.is_file() or not chat_ids:
+            with self.lock, closing(self._connect()) as connection, connection:
+                connection.execute(
+                    "INSERT OR REPLACE INTO ledger_meta(key, value) VALUES ('watch_state_seed_v1', ?)",
+                    (format_timestamp(datetime.now(tz=UTC)),),
+                )
+            return 0
+        try:
+            state = json.loads(watch_state_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise DownloadError("无法迁移已有 Telegram 投递状态") from exc
+        if not isinstance(state, dict):
+            raise DownloadError("已有后台抓取状态格式无效")
+        rows: list[tuple[str, int, int, str, str]] = []
+        delivered_at = format_timestamp(datetime.now(tz=UTC))
+        services = state.get("services", {})
+        if isinstance(services, dict):
+            for service_id, service in services.items():
+                if service_id not in {"nogizaka", "hinatazaka"} or not isinstance(service, dict):
+                    continue
+                groups = service.get("groups", {})
+                if not isinstance(groups, dict):
+                    continue
+                for group_id, group in groups.items():
+                    if not isinstance(group, dict):
+                        continue
+                    try:
+                        normalized_group_id = int(group_id)
+                    except (TypeError, ValueError):
+                        continue
+                    for message_id in group.get("delivered_ids", []):
+                        try:
+                            normalized_message_id = int(message_id)
+                        except (TypeError, ValueError):
+                            continue
+                        if normalized_group_id <= 0 or normalized_message_id <= 0:
+                            continue
+                        for chat_id in chat_ids:
+                            rows.append(
+                                (
+                                    service_id,
+                                    normalized_group_id,
+                                    normalized_message_id,
+                                    normalize_telegram_chat_id(chat_id),
+                                    delivered_at,
+                                )
+                            )
+        with self.lock, closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            migrated = connection.execute(
+                "SELECT 1 FROM ledger_meta WHERE key = 'watch_state_seed_v1'"
+            ).fetchone()
+            if migrated:
+                return 0
+            before = connection.total_changes
+            connection.executemany(
+                """
+                INSERT OR IGNORE INTO deliveries
+                (service_id, group_id, message_id, chat_id, delivered_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+            inserted = connection.total_changes - before
+            connection.execute(
+                "INSERT INTO ledger_meta(key, value) VALUES ('watch_state_seed_v1', ?)",
+                (format_timestamp(datetime.now(tz=UTC)),),
+            )
+        return inserted
+
+    def list(self, limit: int = 100) -> list[dict[str, Any]]:
+        capped = max(1, min(int(limit), 500))
+        with self.lock, closing(self._connect()) as connection:
+            rows = connection.execute(
+                """
+                SELECT service_id, group_id, message_id, chat_id, delivered_at,
+                       status, error
+                FROM deliveries
+                ORDER BY CASE status WHEN 'uncertain' THEN 0 ELSE 1 END,
+                         delivered_at DESC, service_id, group_id, message_id DESC
+                LIMIT ?
+                """,
+                (capped,),
+            ).fetchall()
+        return [
+            {
+                "service_id": str(row[0]),
+                "group_id": int(row[1]),
+                "message_id": int(row[2]),
+                "chat_id": str(row[3]),
+                "delivered_at": str(row[4]),
+                "status": str(row[5]),
+                "error": str(row[6]),
+            }
+            for row in rows
+        ]
+
+    def status(
+        self,
+        service_id: str,
+        group_id: int,
+        message_id: int,
+        chat_id: str,
+    ) -> str:
+        identity = self._identity(service_id, group_id, message_id, chat_id)
+        with self.lock, closing(self._connect()) as connection:
+            row = connection.execute(
+                """
+                SELECT status FROM deliveries
+                WHERE service_id = ? AND group_id = ? AND message_id = ? AND chat_id = ?
+                """,
+                identity,
+            ).fetchone()
+        return str(row[0]) if row is not None else ""
+
+    def assume_delivered(
+        self,
+        service_id: str,
+        group_id: int,
+        message_id: int,
+        chat_id: str,
+    ) -> bool:
+        identity = self._identity(service_id, group_id, message_id, chat_id)
+        with self.lock, closing(self._connect()) as connection, connection:
+            cursor = connection.execute(
+                """
+                UPDATE deliveries
+                SET status = 'delivered', error = '', delivered_at = ?
+                WHERE service_id = ? AND group_id = ? AND message_id = ? AND chat_id = ?
+                  AND status = 'uncertain'
+                """,
+                (format_timestamp(datetime.now(tz=UTC)), *identity),
+            )
+            return cursor.rowcount > 0
+
+    def allow_uncertain_retry(
+        self,
+        service_id: str,
+        group_id: int,
+        message_id: int,
+        chat_id: str,
+    ) -> bool:
+        identity = self._identity(service_id, group_id, message_id, chat_id)
+        with self.lock, closing(self._connect()) as connection, connection:
+            cursor = connection.execute(
+                """
+                DELETE FROM deliveries
+                WHERE service_id = ? AND group_id = ? AND message_id = ? AND chat_id = ?
+                  AND status = 'uncertain'
+                """,
+                identity,
+            )
+            return cursor.rowcount > 0
+
+    def forget(
+        self,
+        service_id: str,
+        group_id: int,
+        message_id: int,
+        chat_id: str,
+    ) -> bool:
+        identity = self._identity(service_id, group_id, message_id, chat_id)
+        with self.lock, closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "DELETE FROM claims WHERE claimed_at < ?",
+                (time.time() - self.CLAIM_TTL_SECONDS,),
+            )
+            active_claim = connection.execute(
+                """
+                SELECT 1 FROM claims
+                WHERE service_id = ? AND group_id = ? AND message_id = ? AND chat_id = ?
+                """,
+                identity,
+            ).fetchone()
+            if active_claim:
+                raise DownloadError("该目标当前正在发送，暂时不能移除去重记录")
+            cursor = connection.execute(
+                """
+                DELETE FROM deliveries
+                WHERE service_id = ? AND group_id = ? AND message_id = ? AND chat_id = ?
+                """,
+                identity,
+            )
+            return cursor.rowcount > 0
+
+
+SESSION = SessionState(ROOT / "state" / "extension-pairing.json")
+TELEGRAM_DELIVERY_LEDGER = TelegramDeliveryLedger(
+    ROOT / "state" / "telegram-deliveries.sqlite3"
+)
+DAILY_REPORT_STORE = DailyReportStore(
+    ROOT / "state" / "operational-stats.sqlite3"
+)
+WATCHER: BackgroundWatcher | None = None
+WATCHER_LOCK = threading.RLock()
+TELEGRAM_CONSOLE: TelegramBotConsole | None = None
+TELEGRAM_CONSOLE_LOCK = threading.RLock()
+TELEGRAM_GET_UPDATES_LOCK = threading.Lock()
+TOKEN_MAINTENANCE: TokenMaintenanceManager | None = None
+TOKEN_MAINTENANCE_LOCK = threading.RLock()
+BLOG_MANAGER: BlogRssManager | None = None
+BLOG_MANAGER_LOCK = threading.RLock()
+CONFIG_WRITE_LOCK = threading.RLock()
+
+
+def normalize_pairing_code(value: str) -> str:
+    return re.sub(r"[^A-F0-9]", "", value.upper())
+
+
+def normalize_token(value: str) -> str:
+    token = value.strip()
+    if token.lower().startswith("bearer "):
+        token = token[7:].strip()
+    if not token:
+        raise DownloadError("请填写 Bearer Token")
+    validate_token(token)
+    return token
+
+
+def normalize_telegram_token(value: str) -> str:
+    token = value.strip()
+    if not TELEGRAM_TOKEN_PATTERN.fullmatch(token):
+        raise DownloadError("Telegram Bot Token 格式无效")
+    return token
+
+
+def normalize_telegram_chat_id(value: str) -> str:
+    chat_id = value.strip()
+    if not TELEGRAM_CHAT_PATTERN.fullmatch(chat_id):
+        raise DownloadError("Telegram Chat ID 格式无效，可填写数字 ID 或 @频道用户名")
+    return chat_id.lower() if chat_id.startswith("@") else chat_id
+
+
+def telegram_chat_values(value: Any) -> list[str]:
+    """Flatten UI/config target formats into raw Telegram chat identifiers."""
+    if value is None:
+        return []
+    if isinstance(value, dict):
+        if value.get("enabled", True) is False:
+            return []
+        return telegram_chat_values(value.get("chat_id", ""))
+    if isinstance(value, (list, tuple)):
+        result: list[str] = []
+        for item in value:
+            result.extend(telegram_chat_values(item))
+        return result
+    if isinstance(value, str):
+        return [
+            item
+            for item in re.split(r"[\s,;，；]+", value.strip())
+            if item
+        ]
+    raise DownloadError("Telegram 目标必须是 Chat ID、频道用户名或目标数组")
+
+
+def normalize_telegram_chat_ids(value: Any) -> list[str]:
+    targets: list[str] = []
+    seen: set[str] = set()
+    for item in telegram_chat_values(value):
+        chat_id = normalize_telegram_chat_id(item)
+        if chat_id not in seen:
+            seen.add(chat_id)
+            targets.append(chat_id)
+    if not targets:
+        raise DownloadError("请至少填写一个 Telegram Chat ID 或 @频道用户名")
+    return targets
+
+
+def load_local_config() -> dict[str, Any]:
+    if not LOCAL_CONFIG_PATH.is_file():
+        return {}
+    try:
+        data = json.loads(LOCAL_CONFIG_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise DownloadError("config.local.json 无法读取或格式无效") from exc
+    if not isinstance(data, dict):
+        raise DownloadError("config.local.json 必须是 JSON 对象")
+    vault = TokenVault(LOCAL_CONFIG_PATH.parent / "state" / "translation-secrets.dpapi.json")
+    for section_name, secret_name in (
+        ("watch", "watch_translation"),
+        ("blog_rss", "blog_translation"),
+    ):
+        section = data.get(section_name, {})
+        if not isinstance(section, dict):
+            continue
+        translation = section.get("translation", {})
+        if not isinstance(translation, dict):
+            continue
+        if str(translation.get("api_key", "")).strip() != DPAPI_SECRET_MARKER:
+            continue
+        try:
+            translation["api_key"] = vault.load(secret_name)
+        except TokenStoreError as exc:
+            raise DownloadError(f"无法解密 {section_name} 翻译 API Key：{exc}") from exc
+    return data
+
+
+def local_telegram_config() -> dict[str, Any]:
+    data = load_local_config().get("telegram", {})
+    if not isinstance(data, dict):
+        raise DownloadError("config.local.json 中的 telegram 必须是对象")
+    return data
+
+
+def normalize_watch_translation_config(
+    provider: str,
+    api_key: str,
+    model: str,
+) -> dict[str, Any]:
+    normalized_provider = provider.strip().lower()
+    if normalized_provider not in {"deepseek", "openai"}:
+        raise DownloadError("后台翻译服务只能是 deepseek 或 openai")
+    normalized_key = api_key.strip()
+    if not normalized_key:
+        raise DownloadError("请先在浏览器中保存翻译 API Key")
+    default_model = (
+        "deepseek-v4-pro" if normalized_provider == "deepseek" else "gpt-5.4-mini"
+    )
+    return {
+        "enabled": True,
+        "provider": normalized_provider,
+        "api_key": normalized_key,
+        "model": model.strip() or default_model,
+        "require_translation": True,
+    }
+
+
+def write_local_config(data: dict[str, Any]) -> None:
+    safe_data = json.loads(json.dumps(data, ensure_ascii=False))
+    vault = TokenVault(LOCAL_CONFIG_PATH.parent / "state" / "translation-secrets.dpapi.json")
+    for section_name, secret_name in (
+        ("watch", "watch_translation"),
+        ("blog_rss", "blog_translation"),
+    ):
+        section = safe_data.get(section_name, {})
+        if not isinstance(section, dict):
+            continue
+        translation = section.get("translation", {})
+        if not isinstance(translation, dict):
+            continue
+        api_key = str(translation.get("api_key", "")).strip()
+        if not api_key:
+            continue
+        if api_key != DPAPI_SECRET_MARKER:
+            try:
+                vault.save(secret_name, api_key)
+            except TokenStoreError as exc:
+                raise DownloadError(f"无法加密 {section_name} 翻译 API Key：{exc}") from exc
+        translation["api_key"] = DPAPI_SECRET_MARKER
+    temporary = LOCAL_CONFIG_PATH.with_suffix(LOCAL_CONFIG_PATH.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(safe_data, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    temporary.replace(LOCAL_CONFIG_PATH)
+
+
+def migrate_translation_secrets() -> None:
+    if not LOCAL_CONFIG_PATH.is_file():
+        return
+    raw = json.loads(LOCAL_CONFIG_PATH.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise DownloadError("config.local.json 必须是 JSON 对象")
+    needs_migration = False
+    for section_name in ("watch", "blog_rss"):
+        section = raw.get(section_name, {})
+        translation = section.get("translation", {}) if isinstance(section, dict) else {}
+        key = str(translation.get("api_key", "")).strip() if isinstance(translation, dict) else ""
+        if key and key != DPAPI_SECRET_MARKER:
+            needs_migration = True
+    if needs_migration:
+        write_local_config(raw)
+
+
+def save_watch_translation_config(
+    provider: str,
+    api_key: str,
+    model: str,
+) -> dict[str, Any]:
+    translation = normalize_watch_translation_config(provider, api_key, model)
+    with CONFIG_WRITE_LOCK:
+        data = load_local_config()
+        watch = data.setdefault("watch", {})
+        if not isinstance(watch, dict):
+            raise DownloadError("config.local.json 中的 watch 必须是对象")
+        watch.setdefault("enabled", True)
+        watch.setdefault("poll_interval_seconds", 120)
+        watch.setdefault("initial_lookback_hours", 24)
+        watch.setdefault("subscription_mode", "all_paid_active")
+        watch.setdefault("download_media", True)
+        watch.setdefault("send_telegram", True)
+        watch.setdefault(
+            "services",
+            {
+                "nogizaka": {"enabled": True, "group_ids": []},
+                "hinatazaka": {"enabled": True, "group_ids": []},
+            },
+        )
+        watch["translation"] = translation
+        write_local_config(data)
+    return get_background_watcher().status()
+
+
+def blog_rss_status() -> dict[str, Any]:
+    try:
+        return get_blog_manager().status()
+    except BlogRssError as exc:
+        raise DownloadError(str(exc)) from exc
+
+
+def save_blog_rss_config(body: dict[str, Any]) -> dict[str, Any]:
+    rss_urls = body.get("rss_urls", ["https://rsshub.yuk15n0w.asia/nogizaka46/blog"])
+    if isinstance(rss_urls, str):
+        rss_urls = [line.strip() for line in rss_urls.splitlines() if line.strip()]
+    candidate = {
+        "enabled": body.get("enabled") is True,
+        "rss_urls": rss_urls,
+        "poll_interval_seconds": body.get("poll_interval_seconds", 300),
+        "auto_send": body.get("auto_send") is True,
+        "render_png": body.get("render_png") is True,
+        "theme": str(body.get("theme", "official")),
+        "page_width": body.get("page_width", 1080),
+        "page_height": body.get("page_height", 1440),
+    }
+    with CONFIG_WRITE_LOCK:
+        data = load_local_config()
+        existing = data.get("blog_rss", {})
+        if isinstance(existing, dict) and isinstance(existing.get("translation"), dict):
+            candidate["translation"] = existing["translation"]
+        validation = dict(data)
+        validation["blog_rss"] = candidate
+        try:
+            BlogSettings.load(validation)
+        except BlogRssError as exc:
+            raise DownloadError(str(exc)) from exc
+        data["blog_rss"] = candidate
+        write_local_config(data)
+    if BLOG_MANAGER is not None:
+        if candidate["enabled"]:
+            BLOG_MANAGER.start()
+            BLOG_MANAGER.trigger()
+        else:
+            BLOG_MANAGER.stop()
+    return blog_rss_status()
+
+
+def blog_translation_config_status() -> dict[str, Any]:
+    data = load_local_config()
+    blog = data.get("blog_rss", {})
+    blog = blog if isinstance(blog, dict) else {}
+    watch = data.get("watch", {})
+    watch = watch if isinstance(watch, dict) else {}
+    blog_translation = blog.get("translation")
+    watch_translation = watch.get("translation")
+    source = ""
+    if isinstance(blog_translation, dict) and str(blog_translation.get("api_key", "")).strip():
+        source = "blog"
+    elif isinstance(watch_translation, dict) and str(watch_translation.get("api_key", "")).strip():
+        source = "watch"
+    try:
+        settings = BlogSettings.load(data).translation
+    except BlogRssError as exc:
+        raise DownloadError(str(exc)) from exc
+    return {
+        "configured": bool(settings.api_key),
+        "provider": settings.provider,
+        "model": settings.model,
+        "source": source,
+        "source_label": {
+            "blog": "Blog 工作台专用 Key",
+            "watch": "正在复用 Message 后台 Key",
+        }.get(source, "尚未保存 Key"),
+    }
+
+
+def save_blog_translation_config(
+    provider: str,
+    api_key: str,
+    model: str,
+) -> dict[str, Any]:
+    settings = manual_blog_translation_settings(provider, api_key, model)
+    with CONFIG_WRITE_LOCK:
+        data = load_local_config()
+        blog = data.setdefault("blog_rss", {})
+        if not isinstance(blog, dict):
+            raise DownloadError("config.local.json 中的 blog_rss 必须是对象")
+        blog.setdefault("enabled", False)
+        blog.setdefault("rss_urls", ["https://rsshub.yuk15n0w.asia/nogizaka46/blog"])
+        blog.setdefault("poll_interval_seconds", 300)
+        blog.setdefault("auto_send", True)
+        blog.setdefault("render_png", True)
+        blog.setdefault("theme", "official")
+        blog.setdefault("page_width", 1080)
+        blog.setdefault("page_height", 1440)
+        blog["translation"] = {
+            "enabled": True,
+            "provider": settings.provider,
+            "api_key": settings.api_key,
+            "model": settings.model,
+        }
+        write_local_config(data)
+    if BLOG_MANAGER is not None:
+        BLOG_MANAGER.trigger()
+    return blog_translation_config_status()
+
+
+def delete_blog_translation_config() -> dict[str, Any]:
+    with CONFIG_WRITE_LOCK:
+        data = load_local_config()
+        blog = data.get("blog_rss", {})
+        if isinstance(blog, dict):
+            blog.pop("translation", None)
+        write_local_config(data)
+        vault = TokenVault(LOCAL_CONFIG_PATH.parent / "state" / "translation-secrets.dpapi.json")
+        try:
+            vault.remove("blog_translation")
+        except TokenStoreError as exc:
+            raise DownloadError(f"无法删除 Blog 翻译 API Key：{exc}") from exc
+    if BLOG_MANAGER is not None:
+        BLOG_MANAGER.trigger()
+    return blog_translation_config_status()
+
+
+def set_blog_rss_enabled(enabled: bool) -> dict[str, Any]:
+    with CONFIG_WRITE_LOCK:
+        data = load_local_config()
+        raw = data.setdefault("blog_rss", {})
+        if not isinstance(raw, dict):
+            raise DownloadError("config.local.json 中的 blog_rss 必须是对象")
+        raw.setdefault("rss_urls", ["https://rsshub.yuk15n0w.asia/nogizaka46/blog"])
+        raw.setdefault("poll_interval_seconds", 300)
+        raw.setdefault("auto_send", True)
+        raw.setdefault("render_png", True)
+        raw.setdefault("theme", "official")
+        raw.setdefault("page_width", 1080)
+        raw.setdefault("page_height", 1440)
+        raw["enabled"] = bool(enabled)
+        try:
+            BlogSettings.load(data)
+        except BlogRssError as exc:
+            raise DownloadError(str(exc)) from exc
+        write_local_config(data)
+    manager = get_blog_manager()
+    if enabled:
+        manager.start()
+        manager.trigger()
+    else:
+        manager.stop()
+    return manager.status()
+
+
+def manual_blog_translation_settings(
+    provider: str,
+    api_key: str,
+    model: str,
+) -> BlogTranslationSettings:
+    normalized = provider.strip().lower() or "openai"
+    providers = blog_public_providers()
+    if normalized not in providers:
+        raise DownloadError("Blog 翻译服务无效")
+    key = api_key.strip()
+    if not key:
+        try:
+            saved = BlogSettings.load(load_local_config()).translation
+        except BlogRssError as exc:
+            raise DownloadError(str(exc)) from exc
+        if not saved.api_key:
+            raise DownloadError(f"缺少 {providers[normalized]['label']} API Key，请先保存")
+        if saved.provider != normalized:
+            saved_label = providers.get(saved.provider, {}).get("label", saved.provider)
+            raise DownloadError(
+                f"当前保存的是 {saved_label} Key；请切换翻译服务或保存新的 Key"
+            )
+        key = saved.api_key
+        selected_model = model.strip() or saved.model
+    else:
+        selected_model = model.strip() or providers[normalized]["defaultModel"]
+    if not re.fullmatch(r"[A-Za-z0-9._:-]+", selected_model):
+        raise DownloadError("Blog 翻译模型名称无效")
+    return BlogTranslationSettings(True, normalized, key, selected_model)
+
+
+def resolve_telegram_token(value: str = "") -> str:
+    token = value.strip() or str(local_telegram_config().get("bot_token", "")).strip()
+    return normalize_telegram_token(token)
+
+
+def resolve_telegram_console_token() -> str:
+    telegram = local_telegram_config()
+    raw_console = telegram.get("bot_console", {})
+    console = raw_console if isinstance(raw_console, dict) else {}
+    dedicated = str(console.get("bot_token", "")).strip()
+    return resolve_telegram_token(dedicated)
+
+
+def configured_telegram_chat_ids(config: dict[str, Any] | None = None) -> list[str]:
+    telegram = config if config is not None else local_telegram_config()
+    if telegram_chat_values(telegram.get("targets")):
+        return normalize_telegram_chat_ids(telegram["targets"])
+    if telegram_chat_values(telegram.get("chat_ids")):
+        return normalize_telegram_chat_ids(telegram["chat_ids"])
+    if telegram_chat_values(telegram.get("chat_id")):
+        return normalize_telegram_chat_ids(telegram["chat_id"])
+    return []
+
+
+def configured_token_expiry_warning_chat_ids(
+    config: dict[str, Any] | None = None,
+) -> list[str]:
+    telegram = config if config is not None else local_telegram_config()
+    warning_targets = telegram.get("token_expiry_warning_targets")
+    if telegram_chat_values(warning_targets):
+        return normalize_telegram_chat_ids(warning_targets)
+    return configured_notification_chat_ids(telegram)
+
+
+def configured_notification_chat_ids(
+    config: dict[str, Any] | None = None,
+) -> list[str]:
+    telegram = config if config is not None else local_telegram_config()
+    notification_targets = telegram.get("notification_targets")
+    if telegram_chat_values(notification_targets):
+        return normalize_telegram_chat_ids(notification_targets)
+    return configured_telegram_chat_ids(telegram)
+
+
+def configured_report_chat_ids(
+    config: dict[str, Any] | None = None,
+) -> list[str]:
+    telegram = config if config is not None else local_telegram_config()
+    report_targets = telegram.get("report_targets")
+    if telegram_chat_values(report_targets):
+        return normalize_telegram_chat_ids(report_targets)
+    return configured_notification_chat_ids(telegram)
+
+
+def resolve_telegram_chat_ids(value: Any = None) -> list[str]:
+    if telegram_chat_values(value):
+        return normalize_telegram_chat_ids(value)
+    configured = configured_telegram_chat_ids()
+    if not configured:
+        raise DownloadError("请至少填写一个 Telegram Chat ID 或 @频道用户名")
+    return configured
+
+
+def resolve_telegram_chat_id(value: str = "") -> str:
+    """Backward-compatible accessor for integrations that still expect one target."""
+    return resolve_telegram_chat_ids(value)[0]
+
+
+def telegram_config_status() -> dict[str, Any]:
+    config = local_telegram_config()
+    token = str(config.get("bot_token", "")).strip()
+    chat_ids = configured_telegram_chat_ids(config)
+    configured = False
+    if token and chat_ids:
+        normalize_telegram_token(token)
+        configured = True
+    return {
+        "configured": configured,
+        "chat_id": chat_ids[0] if configured else "",
+        "chat_ids": chat_ids if configured else [],
+        "target_count": len(chat_ids) if configured else 0,
+        "protect_content": bool(config.get("protect_content", True)),
+    }
+
+
+def telegram_routing_status() -> dict[str, Any]:
+    data = load_local_config()
+    telegram = data.get("telegram", {})
+    if not isinstance(telegram, dict):
+        raise DownloadError("config.local.json 中的 telegram 必须是对象")
+    token = str(telegram.get("bot_token", "")).strip()
+    content_targets = configured_telegram_chat_ids(telegram)
+    notification_targets = configured_notification_chat_ids(telegram)
+    token_targets = configured_token_expiry_warning_chat_ids(telegram)
+    report_targets = configured_report_chat_ids(telegram)
+    report = public_report_settings(data)
+    report["targets"] = report_targets
+    try:
+        report["status"] = get_background_watcher().daily_report_status()
+    except (DownloadError, OSError, ValueError, sqlite3.Error):
+        report["status"] = DAILY_REPORT_STORE.status()
+    return {
+        "bot_configured": bool(token),
+        "content_targets": content_targets,
+        "notification_targets": notification_targets,
+        "token_expiry_warning_targets": token_targets,
+        "report_targets": report_targets,
+        "protect_content": bool(telegram.get("protect_content", True)),
+        "daily_report": report,
+    }
+
+
+def save_telegram_routing(
+    content_targets: Any,
+    notification_targets: Any,
+    token_expiry_warning_targets: Any,
+    report_targets: Any,
+    protect_content: bool,
+    report_enabled: bool,
+) -> dict[str, Any]:
+    content = normalize_telegram_chat_ids(content_targets)
+    notifications = normalize_telegram_chat_ids(notification_targets)
+    token_warnings = normalize_telegram_chat_ids(token_expiry_warning_targets)
+    reports = normalize_telegram_chat_ids(report_targets)
+    with CONFIG_WRITE_LOCK:
+        data = load_local_config()
+        telegram = data.setdefault("telegram", {})
+        if not isinstance(telegram, dict):
+            raise DownloadError("config.local.json 中的 telegram 必须是对象")
+        telegram["targets"] = [
+            {"name": f"内容目标 {index}", "chat_id": chat_id, "enabled": True}
+            for index, chat_id in enumerate(content, start=1)
+        ]
+        telegram["notification_targets"] = notifications
+        telegram["token_expiry_warning_targets"] = token_warnings
+        telegram["report_targets"] = reports
+        telegram["protect_content"] = bool(protect_content)
+        telegram.pop("chat_id", None)
+        telegram.pop("chat_ids", None)
+        watch = data.setdefault("watch", {})
+        if not isinstance(watch, dict):
+            raise DownloadError("config.local.json 中的 watch 必须是对象")
+        watch["daily_report"] = {
+            "enabled": bool(report_enabled),
+            "hour": 12,
+            "minute": 0,
+            "timezone": "Asia/Shanghai",
+            "window": "previous_24_hours",
+        }
+        write_local_config(data)
+    if WATCHER is not None:
+        WATCHER.trigger()
+    return telegram_routing_status()
+
+
+def configured_telegram_template(
+    config: dict[str, Any] | None = None,
+) -> TelegramTemplateSettings:
+    telegram = config if config is not None else local_telegram_config()
+    try:
+        return normalize_template_settings(telegram.get("message_template", {}))
+    except DownloadError as exc:
+        print(f"Telegram 推送模板配置无效，已回退默认模板：{exc}")
+        return DEFAULT_TEMPLATE_SETTINGS
+
+
+def telegram_template_context(
+    message: dict[str, Any],
+    member_name: str,
+    service_id: str,
+) -> tuple[dict[str, Any], bool]:
+    timestamp = ""
+    raw_time = str(message.get("published_at", "")).strip()
+    if raw_time:
+        try:
+            value = parse_timestamp(raw_time).astimezone(JST)
+            timestamp = f"{value.month}/{value.day} {value:%H:%M}"
+        except (ValueError, argparse.ArgumentTypeError):
+            timestamp = raw_time
+    message_type = str(message.get("type", "text")).strip().lower()
+    photo_types = {"photo", "image", "picture"}
+    media = message_type in photo_types | {"video"}
+    type_label = (
+        "图片" if message_type in photo_types else "视频" if message_type == "video" else "文字"
+    )
+    try:
+        service_name = get_service_profile(service_id).name
+    except DownloadError:
+        service_name = service_id
+    return (
+        {
+            "member_name": member_name.strip(),
+            "published_at": timestamp,
+            "translated_text": str(message.get("translation_zh", "")).strip(),
+            "original_text": str(message.get("text", "")).strip(),
+            "message_type": type_label,
+            "service_name": service_name,
+            "media_count": "1" if media else "0",
+            "message_id": str(message.get("id", "")),
+        },
+        media,
+    )
+
+
+def telegram_template_preview(
+    settings_value: Any = None,
+    preview_type: str = "text",
+) -> dict[str, Any]:
+    settings = (
+        normalize_template_settings(settings_value)
+        if isinstance(settings_value, dict)
+        else configured_telegram_template()
+    )
+    selected_type = preview_type.strip().lower()
+    if selected_type not in {"text", "photo", "video"}:
+        raise DownloadError("模板预览类型只能是 text、photo 或 video")
+    sample = {
+        "id": 20260717,
+        "type": selected_type,
+        "published_at": "2026-07-17T03:30:00Z",
+        "text": "今日は撮影でした。とても楽しかったです！",
+        "translation_zh": "今天参加了拍摄，非常开心！",
+    }
+    context, media = telegram_template_context(sample, "示例成员", "nogizaka")
+    return {
+        "preview_type": selected_type,
+        "rendered": render_telegram_template(settings, context, media=media),
+    }
+
+
+def telegram_template_status() -> dict[str, Any]:
+    settings = configured_telegram_template()
+    result = template_payload(settings)
+    result["preview"] = telegram_template_preview(
+        settings.public(), "text"
+    )["rendered"]
+    targets = configured_report_chat_ids()
+    result["test_target"] = targets[0] if targets else ""
+    return result
+
+
+def save_telegram_template(settings_value: Any) -> dict[str, Any]:
+    settings = normalize_template_settings(settings_value)
+    with CONFIG_WRITE_LOCK:
+        data = load_local_config()
+        telegram = data.setdefault("telegram", {})
+        if not isinstance(telegram, dict):
+            raise DownloadError("config.local.json 中的 telegram 必须是对象")
+        telegram["message_template"] = settings.public()
+        write_local_config(data)
+    return telegram_template_status()
+
+
+def send_telegram_template_test(
+    settings_value: Any,
+    preview_type: str,
+) -> dict[str, Any]:
+    targets = configured_report_chat_ids()
+    if not targets:
+        raise DownloadError("请先配置每日报告或个人通知目标")
+    preview = telegram_template_preview(settings_value, preview_type)
+    target = targets[0]
+    telegram = local_telegram_config()
+    calls = send_telegram_text(
+        resolve_telegram_token(),
+        target,
+        "【推送模板测试】\n\n" + preview["rendered"],
+        bool(telegram.get("protect_content", True)),
+    )
+    return {
+        "sent": True,
+        "target": target,
+        "preview_type": preview["preview_type"],
+        "api_calls": calls,
+    }
+
+
+def migrate_telegram_delivery_ledger(chat_ids: list[str] | None = None) -> int:
+    targets = chat_ids if chat_ids is not None else resolve_telegram_chat_ids()
+    return TELEGRAM_DELIVERY_LEDGER.seed_from_watch_state(
+        ROOT / "state" / "watch-state.json",
+        targets,
+    )
+
+
+def enable_auto_subscribed_watch(
+    provider: str,
+    api_key: str,
+    model: str,
+    bot_token: str,
+    chat_ids: Any,
+    protect_content: bool,
+) -> dict[str, Any]:
+    """Persist and start the full paid-subscription -> translation -> TG pipeline."""
+    translation = normalize_watch_translation_config(provider, api_key, model)
+    token = resolve_telegram_token(bot_token)
+    targets = resolve_telegram_chat_ids(chat_ids)
+    with CONFIG_WRITE_LOCK:
+        data = load_local_config()
+        telegram = data.setdefault("telegram", {})
+        if not isinstance(telegram, dict):
+            raise DownloadError("config.local.json 中的 telegram 必须是对象")
+        telegram["bot_token"] = token
+        telegram["targets"] = [
+            {"chat_id": chat_id, "enabled": True} for chat_id in targets
+        ]
+        telegram["protect_content"] = bool(protect_content)
+        telegram.pop("chat_id", None)
+        telegram.pop("chat_ids", None)
+
+        watch = data.setdefault("watch", {})
+        if not isinstance(watch, dict):
+            raise DownloadError("config.local.json 中的 watch 必须是对象")
+        try:
+            poll_interval = int(watch.get("poll_interval_seconds", 120))
+        except (TypeError, ValueError):
+            poll_interval = 120
+        if not 30 <= poll_interval <= 86400:
+            poll_interval = 120
+        try:
+            lookback = int(watch.get("initial_lookback_hours", 24))
+        except (TypeError, ValueError):
+            lookback = 24
+        if not 0 <= lookback <= 720:
+            lookback = 24
+        watch.update(
+            {
+                "enabled": True,
+                "poll_interval_seconds": poll_interval,
+                "initial_lookback_hours": lookback,
+                "subscription_mode": "all_paid_active",
+                "download_media": True,
+                "send_telegram": True,
+                "translation": translation,
+                "services": {
+                    "nogizaka": {"enabled": True, "group_ids": []},
+                    "hinatazaka": {"enabled": True, "group_ids": []},
+                },
+            }
+        )
+        write_local_config(data)
+
+    watcher = get_background_watcher()
+    watcher.start()
+    watcher.trigger()
+    return watcher.status()
+
+
+def telegram_multipart(
+    fields: dict[str, Any],
+    file_field: str,
+    file_path: Path,
+) -> tuple[bytes, str]:
+    boundary = f"----n46msg{secrets.token_hex(12)}"
+    body = bytearray()
+
+    def append_line(value: str = "") -> None:
+        body.extend(value.encode("utf-8"))
+        body.extend(b"\r\n")
+
+    for name, value in fields.items():
+        append_line(f"--{boundary}")
+        append_line(f'Content-Disposition: form-data; name="{name}"')
+        append_line()
+        if isinstance(value, bool):
+            append_line("true" if value else "false")
+        else:
+            append_line(str(value))
+
+    filename = file_path.name.replace('"', "_").replace("\r", "_").replace("\n", "_")
+    content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    append_line(f"--{boundary}")
+    append_line(
+        f'Content-Disposition: form-data; name="{file_field}"; filename="{filename}"'
+    )
+    append_line(f"Content-Type: {content_type}")
+    append_line()
+    body.extend(file_path.read_bytes())
+    body.extend(b"\r\n")
+    append_line(f"--{boundary}--")
+    return bytes(body), boundary
+
+
+def telegram_multipart_many(
+    fields: dict[str, Any],
+    files: list[tuple[str, Path]],
+) -> tuple[bytes, str]:
+    boundary = f"----n46msg{secrets.token_hex(12)}"
+    body = bytearray()
+
+    def append_line(value: str = "") -> None:
+        body.extend(value.encode("utf-8"))
+        body.extend(b"\r\n")
+
+    for name, value in fields.items():
+        append_line(f"--{boundary}")
+        append_line(f'Content-Disposition: form-data; name="{name}"')
+        append_line()
+        if isinstance(value, bool):
+            append_line("true" if value else "false")
+        else:
+            append_line(str(value))
+    for field_name, file_path in files:
+        filename = file_path.name.replace('"', "_").replace("\r", "_").replace("\n", "_")
+        content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        append_line(f"--{boundary}")
+        append_line(
+            f'Content-Disposition: form-data; name="{field_name}"; filename="{filename}"'
+        )
+        append_line(f"Content-Type: {content_type}")
+        append_line()
+        body.extend(file_path.read_bytes())
+        body.extend(b"\r\n")
+    append_line(f"--{boundary}--")
+    return bytes(body), boundary
+
+
+def _telegram_api_request_unlocked(
+    bot_token: str,
+    method: str,
+    fields: dict[str, Any] | None = None,
+    file_field: str | None = None,
+    file_path: Path | None = None,
+    request_timeout: float = 90,
+    file_fields: list[tuple[str, Path]] | None = None,
+) -> Any:
+    token = normalize_telegram_token(bot_token)
+    payload = fields or {}
+    headers = {"User-Agent": "n46msg/1.0"}
+    if file_fields:
+        data, boundary = telegram_multipart_many(payload, file_fields)
+        headers["Content-Type"] = f"multipart/form-data; boundary={boundary}"
+    elif file_field and file_path:
+        data, boundary = telegram_multipart(payload, file_field, file_path)
+        headers["Content-Type"] = f"multipart/form-data; boundary={boundary}"
+    else:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json; charset=utf-8"
+    request = Request(
+        f"{TELEGRAM_API_BASE}/bot{token}/{method}",
+        data=data,
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=max(1.0, min(float(request_timeout), 120.0))) as response:
+            result = json.loads(response.read())
+    except HTTPError as exc:
+        try:
+            error_data = json.loads(exc.read())
+            description = str(error_data.get("description", "")).strip()
+        except (json.JSONDecodeError, AttributeError):
+            description = ""
+        if method.startswith("send") and exc.code >= 500:
+            raise TelegramDeliveryUncertainError(
+                f"Telegram API HTTP {exc.code}，远端是否已接收无法确认"
+            ) from exc
+        raise DownloadError(
+            f"Telegram API：{description or f'HTTP {exc.code}'}"
+        ) from exc
+    except URLError as exc:
+        error = f"无法连接 Telegram API：{exc.reason}"
+        if method.startswith("send"):
+            raise TelegramDeliveryUncertainError(
+                error + "；远端是否已接收无法确认"
+            ) from exc
+        raise DownloadError(error) from exc
+    except OSError as exc:
+        error = f"Telegram API 连接中断：{exc}"
+        if method.startswith("send"):
+            raise TelegramDeliveryUncertainError(
+                error + "；远端是否已接收无法确认"
+            ) from exc
+        raise DownloadError(error) from exc
+    except json.JSONDecodeError as exc:
+        if method.startswith("send"):
+            raise TelegramDeliveryUncertainError(
+                "Telegram API 返回无效 JSON，远端是否已接收无法确认"
+            ) from exc
+        raise DownloadError("Telegram API 返回了无效 JSON") from exc
+    if not isinstance(result, dict) or not result.get("ok"):
+        description = str(result.get("description", "未知错误")) if isinstance(result, dict) else "未知错误"
+        try:
+            error_code = int(result.get("error_code", 0)) if isinstance(result, dict) else 0
+        except (TypeError, ValueError):
+            error_code = 0
+        if method.startswith("send") and error_code >= 500:
+            raise TelegramDeliveryUncertainError(
+                f"Telegram API：{description}；远端是否已接收无法确认"
+            )
+        raise DownloadError(f"Telegram API：{description}")
+    return result.get("result")
+
+
+def telegram_api_request(
+    bot_token: str,
+    method: str,
+    fields: dict[str, Any] | None = None,
+    file_field: str | None = None,
+    file_path: Path | None = None,
+    request_timeout: float = 90,
+    file_fields: list[tuple[str, Path]] | None = None,
+) -> Any:
+    request = lambda: _telegram_api_request_unlocked(
+        bot_token,
+        method,
+        fields,
+        file_field,
+        file_path,
+        request_timeout,
+        file_fields,
+    )
+    if method == "getUpdates":
+        with TELEGRAM_GET_UPDATES_LOCK:
+            return request()
+    return request()
+
+
+def test_telegram_bot(bot_token: str, chat_ids: Any) -> dict[str, Any]:
+    token = resolve_telegram_token(bot_token)
+    targets = resolve_telegram_chat_ids(chat_ids)
+    bot = telegram_api_request(token, "getMe")
+    if not isinstance(bot, dict):
+        raise DownloadError("Telegram API 返回的机器人信息无效")
+    tested_targets: list[dict[str, str]] = []
+    for target in targets:
+        chat = telegram_api_request(token, "getChat", {"chat_id": target})
+        if not isinstance(chat, dict):
+            raise DownloadError(f"Telegram API 返回了无效会话信息：{target}")
+        tested_targets.append(
+            {
+                "chat_id": target,
+                "chat_name": str(
+                    chat.get("title")
+                    or chat.get("username")
+                    or chat.get("first_name")
+                    or target
+                ),
+            }
+        )
+    return {
+        "bot_name": bot.get("first_name", ""),
+        "bot_username": bot.get("username", ""),
+        "chat_name": tested_targets[0]["chat_name"],
+        "targets": tested_targets,
+        "target_count": len(tested_targets),
+    }
+
+
+def list_telegram_chats(bot_token: str) -> list[dict[str, Any]]:
+    token = resolve_telegram_token(bot_token)
+    if TELEGRAM_CONSOLE is not None and TELEGRAM_CONSOLE.status().get("running"):
+        chats = {item["id"]: item for item in TELEGRAM_CONSOLE.recent_chats()}
+        for chat_id in (
+            configured_telegram_chat_ids()
+            + configured_notification_chat_ids()
+            + configured_report_chat_ids()
+        ):
+            if chat_id in chats:
+                continue
+            try:
+                chat = telegram_api_request(token, "getChat", {"chat_id": chat_id})
+            except DownloadError:
+                continue
+            if not isinstance(chat, dict):
+                continue
+            chats[chat_id] = {
+                "id": chat_id,
+                "name": str(
+                    chat.get("title")
+                    or chat.get("username")
+                    or chat.get("first_name")
+                    or chat_id
+                ),
+                "type": str(chat.get("type", "")),
+            }
+        return list(chats.values())
+    updates = telegram_api_request(
+        token,
+        "getUpdates",
+        {
+            "limit": 100,
+            "timeout": 0,
+            "allowed_updates": ["message", "channel_post", "my_chat_member"],
+        },
+    )
+    if not isinstance(updates, list):
+        raise DownloadError("Telegram API 返回的最近会话列表无效")
+    chats: dict[str, dict[str, Any]] = {}
+    for update in updates:
+        if not isinstance(update, dict):
+            continue
+        chat = None
+        for key in ("message", "channel_post", "my_chat_member"):
+            event = update.get(key)
+            if isinstance(event, dict) and isinstance(event.get("chat"), dict):
+                chat = event["chat"]
+                break
+        if not chat or chat.get("id") is None:
+            continue
+        chat_id = str(chat["id"])
+        name = (
+            chat.get("title")
+            or chat.get("username")
+            or " ".join(
+                part
+                for part in (chat.get("first_name"), chat.get("last_name"))
+                if part
+            )
+            or chat_id
+        )
+        chats[chat_id] = {
+            "id": chat_id,
+            "name": name,
+            "type": chat.get("type", ""),
+        }
+    return list(chats.values())
+
+
+def split_telegram_text(value: str, limit: int = TELEGRAM_TEXT_LIMIT) -> list[str]:
+    remaining = value.strip()
+    chunks: list[str] = []
+    while remaining:
+        if len(remaining) <= limit:
+            chunks.append(remaining)
+            break
+        cut = remaining.rfind("\n", 0, limit + 1)
+        if cut < limit // 2:
+            cut = limit
+        chunk = remaining[:cut].rstrip()
+        if chunk:
+            chunks.append(chunk)
+        remaining = remaining[cut:].lstrip("\n")
+    return chunks
+
+
+def telegram_message_text(
+    message: dict[str, Any],
+    member_name: str,
+    service_id: str = "nogizaka",
+    template_settings: TelegramTemplateSettings | None = None,
+) -> str:
+    context, media = telegram_template_context(message, member_name, service_id)
+    settings = template_settings or configured_telegram_template()
+    if settings.enabled:
+        return render_telegram_template(settings, context, media=media)
+    header = " · ".join(
+        part
+        for part in (context["member_name"], context["published_at"])
+        if part
+    )
+    parts = [header, context["original_text"]]
+    if context["translated_text"]:
+        parts.append(f"译：{context['translated_text']}")
+    return "\n\n".join(part for part in parts if part) or "媒体消息"
+
+
+def archive_roots(service_id: str, group_id: int) -> list[Path]:
+    service = get_service_profile(service_id)
+    roots = [
+        (DOWNLOAD_ROOT / service.service_id / f"group-{group_id}").resolve()
+    ]
+    if service.service_id == "nogizaka":
+        roots.append((DOWNLOAD_ROOT / f"group-{group_id}").resolve())
+    for root in roots:
+        root.relative_to(DOWNLOAD_ROOT.resolve())
+    return roots
+
+
+def archive_root(service_id: str, group_id: int) -> Path:
+    return archive_roots(service_id, group_id)[0]
+
+
+def telegram_delivery_records(limit: int = 100) -> dict[str, Any]:
+    try:
+        items = TELEGRAM_DELIVERY_LEDGER.list(limit)
+    except sqlite3.Error as exc:
+        raise DownloadError(f"无法读取 Telegram 投递账本：{exc}") from exc
+    group_names: dict[tuple[str, int], str] = {}
+    for item in items:
+        key = (str(item["service_id"]), int(item["group_id"]))
+        if key not in group_names:
+            name = ""
+            group_path = archive_root(*key) / "group.json"
+            if group_path.is_file():
+                try:
+                    group_data = json.loads(group_path.read_text(encoding="utf-8"))
+                    if isinstance(group_data, dict):
+                        name = str(group_data.get("name", ""))
+                except (OSError, json.JSONDecodeError):
+                    pass
+            group_names[key] = name
+        item["member_name"] = group_names[key]
+        item["service_name"] = get_service_profile(key[0]).name
+    counts = {
+        "delivered": sum(item.get("status") == "delivered" for item in items),
+        "uncertain": sum(item.get("status") == "uncertain" for item in items),
+    }
+    return {"items": items, "count": len(items), "counts": counts}
+
+
+def record_daily_report_event(
+    metric: str,
+    service_id: str,
+    group_id: int,
+    member_name: str,
+    message: dict[str, Any],
+) -> None:
+    try:
+        if metric == "message":
+            DAILY_REPORT_STORE.record_message(
+                service_id, group_id, member_name, message
+            )
+        elif metric == "duplicate":
+            DAILY_REPORT_STORE.record_duplicate(
+                service_id,
+                group_id,
+                member_name,
+                int(message.get("id", 0)),
+            )
+        elif metric == "failed":
+            DAILY_REPORT_STORE.record_failure(
+                service_id,
+                group_id,
+                member_name,
+                int(message.get("id", 0)),
+            )
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        print(f"日报统计写入失败：{exc}")
+
+
+def forget_telegram_delivery(
+    service_id: str,
+    group_id: int,
+    message_id: int,
+    chat_id: str,
+) -> dict[str, Any]:
+    try:
+        removed = TELEGRAM_DELIVERY_LEDGER.forget(
+            service_id,
+            group_id,
+            message_id,
+            chat_id,
+        )
+    except sqlite3.Error as exc:
+        raise DownloadError(f"无法更新 Telegram 投递账本：{exc}") from exc
+    if not removed:
+        raise DownloadError("找不到这条 Telegram 投递记录")
+    return {"removed": True}
+
+
+def assume_telegram_delivery(
+    service_id: str,
+    group_id: int,
+    message_id: int,
+    chat_id: str,
+) -> dict[str, Any]:
+    try:
+        updated = TELEGRAM_DELIVERY_LEDGER.assume_delivered(
+            service_id,
+            group_id,
+            message_id,
+            chat_id,
+        )
+    except sqlite3.Error as exc:
+        raise DownloadError(f"无法更新 Telegram 投递账本：{exc}") from exc
+    if not updated:
+        raise DownloadError("找不到状态不确定的 Telegram 投递记录")
+    queue_resolved = False
+    if WATCHER is not None:
+        try:
+            record = WATCHER.failures.get_identity(
+                service_id,
+                group_id,
+                message_id,
+            )
+            if record and str(record.get("status", "")) == "uncertain":
+                payload = json.loads(str(record.get("payload_json", "{}")))
+                raw_targets = payload.get("telegram_targets", []) if isinstance(payload, dict) else []
+                targets = normalize_telegram_chat_ids(raw_targets) if raw_targets else []
+                if targets and all(
+                    TELEGRAM_DELIVERY_LEDGER.status(
+                        service_id,
+                        group_id,
+                        message_id,
+                        target,
+                    ) == "delivered"
+                    for target in targets
+                ):
+                    WATCHER.dismiss_failure(int(record["id"]))
+                    queue_resolved = True
+        except (DownloadError, OSError, ValueError, KeyError, sqlite3.Error, json.JSONDecodeError):
+            queue_resolved = False
+    return {"assumed_delivered": True, "failure_queue_resolved": queue_resolved}
+
+
+def prepare_uncertain_failure_retry(
+    watcher: BackgroundWatcher,
+    failure_id: int,
+) -> int:
+    record = watcher.failures.get(failure_id)
+    if record is None:
+        raise DownloadError("找不到这条失败记录")
+    if str(record.get("status", "")) != "uncertain":
+        return 0
+    try:
+        payload = json.loads(str(record.get("payload_json", "{}")))
+    except json.JSONDecodeError as exc:
+        raise DownloadError("失败记录中的消息数据损坏") from exc
+    message = payload.get("message", {}) if isinstance(payload, dict) else {}
+    targets = payload.get("telegram_targets", []) if isinstance(payload, dict) else []
+    if not targets and isinstance(message, dict):
+        targets = message.get("_telegram_retry_targets", [])
+    if not isinstance(targets, list) or not targets:
+        raise DownloadError("失败记录没有保存原始 Telegram 目标，不能安全地强制重试")
+    cleared = 0
+    for target in normalize_telegram_chat_ids(targets):
+        try:
+            cleared += int(
+                TELEGRAM_DELIVERY_LEDGER.allow_uncertain_retry(
+                    str(record["service_id"]),
+                    int(record["group_id"]),
+                    int(record["message_id"]),
+                    target,
+                )
+            )
+        except sqlite3.Error as exc:
+            raise DownloadError(f"无法解除 Telegram 不确定投递锁定：{exc}") from exc
+    return cleared
+
+
+def suppress_uncertain_failure_delivery(
+    watcher: BackgroundWatcher,
+    failure_id: int,
+) -> int:
+    record = watcher.failures.get(failure_id)
+    if record is None or str(record.get("status", "")) != "uncertain":
+        return 0
+    try:
+        payload = json.loads(str(record.get("payload_json", "{}")))
+    except json.JSONDecodeError as exc:
+        raise DownloadError("失败记录中的消息数据损坏") from exc
+    raw_targets = payload.get("telegram_targets", []) if isinstance(payload, dict) else []
+    if not isinstance(raw_targets, list) or not raw_targets:
+        raise DownloadError("失败记录没有保存原始 Telegram 目标，不能安全地忽略")
+    suppressed = 0
+    for target in normalize_telegram_chat_ids(raw_targets):
+        try:
+            TELEGRAM_DELIVERY_LEDGER.mark_delivered(
+                str(record["service_id"]),
+                int(record["group_id"]),
+                int(record["message_id"]),
+                target,
+                "",
+            )
+        except sqlite3.Error as exc:
+            raise DownloadError(f"无法保存 Telegram 去重状态：{exc}") from exc
+        suppressed += 1
+    return suppressed
+
+
+def archived_media_directories(service_id: str, group_id: int) -> list[Path]:
+    return [root / "media" for root in archive_roots(service_id, group_id)]
+
+
+def telegram_media_path(
+    group_id: int,
+    message_id: int,
+    service_id: str = "nogizaka",
+) -> Path | None:
+    for media_dir in archived_media_directories(service_id, group_id):
+        if not media_dir.is_dir():
+            continue
+        candidates = sorted(media_dir.glob(f"{message_id}_file.*"))
+        match = next(
+            (
+                path
+                for path in candidates
+                if path.is_file() and path.suffix != ".part" and path.stat().st_size
+            ),
+            None,
+        )
+        if match is not None:
+            return match
+    return None
+
+
+def send_telegram_text(
+    bot_token: str,
+    chat_id: str,
+    text: str,
+    protect_content: bool,
+) -> int:
+    chunks = split_telegram_text(text)
+    completed = 0
+    for chunk in chunks:
+        try:
+            telegram_api_request(
+                bot_token,
+                "sendMessage",
+                {
+                    "chat_id": chat_id,
+                    "text": chunk,
+                    "protect_content": protect_content,
+                },
+            )
+            completed += 1
+        except TelegramDeliveryUncertainError:
+            raise
+        except DownloadError as exc:
+            if completed:
+                raise TelegramDeliveryUncertainError(
+                    f"已发送 {completed}/{len(chunks)} 段文字，剩余部分失败：{exc}"
+                ) from exc
+            raise
+    return len(chunks)
+
+
+def send_telegram_message(
+    bot_token: str,
+    chat_id: str,
+    group_id: int,
+    member_name: str,
+    message: dict[str, Any],
+    protect_content: bool,
+    service_id: str = "nogizaka",
+) -> int:
+    try:
+        message_id = int(message.get("id", 0))
+    except (TypeError, ValueError) as exc:
+        raise DownloadError("消息 ID 无效") from exc
+    if message_id <= 0:
+        raise DownloadError("消息 ID 无效")
+    message_type = str(message.get("type", "text")).lower()
+    text = telegram_message_text(message, member_name, service_id)
+    media_path = telegram_media_path(group_id, message_id, service_id)
+    photo_types = {"photo", "image", "picture"}
+    if message_type in photo_types | {"video"} and media_path is None:
+        raise DownloadError("媒体尚未归档，请勾选保存原始媒体后重新抓取")
+    if media_path is None:
+        return send_telegram_text(bot_token, chat_id, text, protect_content)
+
+    size = media_path.stat().st_size
+    if size > TELEGRAM_FILE_LIMIT:
+        raise DownloadError("媒体超过 Telegram Bot API 的 50 MB 上传限制")
+    suffix = media_path.suffix.lower()
+    photo_suffixes = {".jpg", ".jpeg", ".png", ".webp"}
+    if (
+        message_type in photo_types
+        and size <= TELEGRAM_PHOTO_LIMIT
+        and suffix in photo_suffixes
+    ):
+        method, file_field = "sendPhoto", "photo"
+    elif message_type == "video" and suffix == ".mp4":
+        method, file_field = "sendVideo", "video"
+    else:
+        method, file_field = "sendDocument", "document"
+
+    calls = 0
+    caption = text if len(text) <= TELEGRAM_CAPTION_LIMIT else ""
+    if not caption:
+        calls += send_telegram_text(bot_token, chat_id, text, protect_content)
+    fields: dict[str, Any] = {
+        "chat_id": chat_id,
+        "protect_content": protect_content,
+    }
+    if caption:
+        fields["caption"] = caption
+    try:
+        telegram_api_request(
+            bot_token,
+            method,
+            fields,
+            file_field=file_field,
+            file_path=media_path,
+        )
+    except TelegramDeliveryUncertainError:
+        raise
+    except DownloadError as exc:
+        if calls:
+            raise TelegramDeliveryUncertainError(
+                f"文字已发送，但媒体发送失败：{exc}"
+            ) from exc
+        raise
+    return calls + 1
+
+
+def watcher_failure_blocks_telegram(
+    service_id: str,
+    group_id: int,
+    message_id: int,
+    chat_id: str,
+) -> bool:
+    if WATCHER is None:
+        return False
+    try:
+        active, targets = WATCHER.failures.telegram_uncertainty(
+            service_id,
+            group_id,
+            message_id,
+        )
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        raise DownloadError(f"无法检查后台失败队列：{exc}") from exc
+    if not active:
+        return False
+    if not targets:
+        return True
+    normalized_targets = {normalize_telegram_chat_id(target) for target in targets}
+    return normalize_telegram_chat_id(chat_id) in normalized_targets
+
+
+def sync_telegram_messages(
+    bot_token: str,
+    chat_id: Any,
+    group_id: int,
+    member_name: str,
+    messages: list[Any],
+    protect_content: bool,
+    service_id: str = "nogizaka",
+) -> dict[str, Any]:
+    token = resolve_telegram_token(bot_token)
+    targets = resolve_telegram_chat_ids(chat_id)
+    migrate_telegram_delivery_ledger(targets)
+    if not messages:
+        raise DownloadError("请至少选择一条消息同步到 Telegram")
+    if len(messages) > MAX_TELEGRAM_MESSAGES:
+        raise DownloadError(f"一次最多同步 {MAX_TELEGRAM_MESSAGES} 条消息")
+    sent = 0
+    deliveries = 0
+    skipped = 0
+    busy = 0
+    uncertain = 0
+    complete = 0
+    api_calls = 0
+    failures: list[dict[str, Any]] = []
+    for item in messages:
+        if not isinstance(item, dict):
+            failures.append({"id": None, "error": "消息数据无效"})
+            continue
+        try:
+            message_id = int(item.get("id", 0))
+        except (TypeError, ValueError):
+            message_id = 0
+        if message_id <= 0:
+            failures.append({"id": item.get("id"), "error": "消息 ID 无效"})
+            continue
+        item_failed = False
+        item_deliveries = 0
+        for target in targets:
+            claim: TelegramDeliveryClaim | None = None
+            remote_sent = False
+            try:
+                claim = TELEGRAM_DELIVERY_LEDGER.claim(
+                    service_id,
+                    group_id,
+                    message_id,
+                    target,
+                )
+                if claim.state == "delivered":
+                    skipped += 1
+                    record_daily_report_event(
+                        "duplicate", service_id, group_id, member_name, item
+                    )
+                    continue
+                if claim.state == "uncertain":
+                    uncertain += 1
+                    item_failed = True
+                    failures.append(
+                        {
+                            "id": item.get("id"),
+                            "chat_id": target,
+                            "error": "该目标上次投递结果不确定，已禁止自动重发；请先在投递记录中人工确认",
+                            "uncertain": True,
+                        }
+                    )
+                    continue
+                if claim.state == "in_flight":
+                    busy += 1
+                    item_failed = True
+                    failures.append(
+                        {
+                            "id": item.get("id"),
+                            "chat_id": target,
+                            "error": "该目标正在由另一个任务发送，请稍后重试",
+                        }
+                    )
+                    continue
+                if watcher_failure_blocks_telegram(
+                    service_id,
+                    group_id,
+                    message_id,
+                    target,
+                ):
+                    TELEGRAM_DELIVERY_LEDGER.release(
+                        service_id,
+                        group_id,
+                        message_id,
+                        target,
+                        claim.lease_token,
+                    )
+                    claim = None
+                    uncertain += 1
+                    item_failed = True
+                    failures.append(
+                        {
+                            "id": item.get("id"),
+                            "chat_id": target,
+                            "error": "后台投递曾在发送中中断，远端接收状态不确定；请先在失败队列中人工确认",
+                            "uncertain": True,
+                        }
+                    )
+                    continue
+                api_calls += send_telegram_message(
+                    token,
+                    target,
+                    group_id,
+                    member_name,
+                    item,
+                    protect_content,
+                    service_id,
+                )
+                remote_sent = True
+                TELEGRAM_DELIVERY_LEDGER.mark_delivered(
+                    service_id,
+                    group_id,
+                    message_id,
+                    target,
+                    claim.lease_token,
+                )
+                deliveries += 1
+                item_deliveries += 1
+            except (DownloadError, OSError, ValueError, sqlite3.Error) as exc:
+                is_uncertain = remote_sent or isinstance(
+                    exc, TelegramDeliveryUncertainError
+                )
+                if is_uncertain:
+                    uncertain += 1
+                    if claim is not None and claim.state == "acquired":
+                        try:
+                            TELEGRAM_DELIVERY_LEDGER.record_uncertain(
+                                service_id,
+                                group_id,
+                                message_id,
+                                target,
+                                claim.lease_token,
+                                str(exc),
+                            )
+                        except (DownloadError, OSError, ValueError, sqlite3.Error):
+                            pass
+                elif claim is not None and claim.state == "acquired":
+                    try:
+                        TELEGRAM_DELIVERY_LEDGER.release(
+                            service_id,
+                            group_id,
+                            message_id,
+                            target,
+                            claim.lease_token,
+                        )
+                    except (DownloadError, OSError, ValueError, sqlite3.Error):
+                        pass
+                item_failed = True
+                failures.append(
+                    {
+                        "id": item.get("id"),
+                        "chat_id": target,
+                        "error": (
+                            "远端接收状态不确定，已停止自动重发：" + str(exc)
+                            if is_uncertain
+                            else str(exc)
+                        ),
+                        "uncertain": is_uncertain,
+                    }
+                )
+        if not item_failed:
+            complete += 1
+        if not item_failed and item_deliveries:
+            sent += 1
+            record_daily_report_event(
+                "message", service_id, group_id, member_name, item
+            )
+        elif item_failed:
+            record_daily_report_event(
+                "failed", service_id, group_id, member_name, item
+            )
+    return {
+        "sent_count": sent,
+        "delivery_count": deliveries,
+        "skipped_count": skipped,
+        "busy_count": busy,
+        "uncertain_count": uncertain,
+        "complete_count": complete,
+        "target_count": len(targets),
+        "failed_count": len(failures),
+        "api_calls": api_calls,
+        "failures": failures,
+    }
+
+
+def watcher_delivery(
+    service_id: str,
+    group: dict[str, Any],
+    message: dict[str, Any],
+) -> None:
+    telegram = local_telegram_config()
+    token = resolve_telegram_token()
+    saved_targets = message.get("_telegram_retry_targets")
+    targets = (
+        normalize_telegram_chat_ids(saved_targets)
+        if isinstance(saved_targets, list) and saved_targets
+        else resolve_telegram_chat_ids()
+    )
+    migrate_telegram_delivery_ledger(targets)
+    try:
+        message_id = int(message.get("id", 0))
+    except (TypeError, ValueError) as exc:
+        raise DownloadError("消息 ID 无效") from exc
+    if message_id <= 0:
+        raise DownloadError("消息 ID 无效")
+    group_id = int(group["id"])
+    failures: list[str] = []
+    uncertain_failures: list[str] = []
+    retry_targets: list[str] = []
+    for chat_id in targets:
+        claim: TelegramDeliveryClaim | None = None
+        remote_sent = False
+        try:
+            claim = TELEGRAM_DELIVERY_LEDGER.claim(
+                service_id,
+                group_id,
+                message_id,
+                chat_id,
+            )
+            if claim.state == "delivered":
+                continue
+            if claim.state == "uncertain":
+                retry_targets.append(chat_id)
+                uncertain_failures.append(
+                    f"{chat_id}: 上次投递结果不确定，需人工确认后才能重发"
+                )
+                continue
+            if claim.state == "in_flight":
+                retry_targets.append(chat_id)
+                failures.append(f"{chat_id}: 该目标正在由另一个任务发送，请稍后重试")
+                continue
+            send_telegram_message(
+                bot_token=token,
+                chat_id=chat_id,
+                group_id=group_id,
+                member_name=str(group.get("name", "")),
+                message=message,
+                protect_content=bool(telegram.get("protect_content", True)),
+                service_id=service_id,
+            )
+            remote_sent = True
+            TELEGRAM_DELIVERY_LEDGER.mark_delivered(
+                service_id,
+                group_id,
+                message_id,
+                chat_id,
+                claim.lease_token,
+            )
+        except (DownloadError, OSError, ValueError, sqlite3.Error) as exc:
+            is_uncertain = remote_sent or isinstance(exc, TelegramDeliveryUncertainError)
+            retry_targets.append(chat_id)
+            if is_uncertain:
+                if claim is not None and claim.state == "acquired":
+                    try:
+                        TELEGRAM_DELIVERY_LEDGER.record_uncertain(
+                            service_id,
+                            group_id,
+                            message_id,
+                            chat_id,
+                            claim.lease_token,
+                            str(exc),
+                        )
+                    except (DownloadError, OSError, ValueError, sqlite3.Error):
+                        pass
+                uncertain_failures.append(f"{chat_id}: {exc}")
+            elif claim is not None and claim.state == "acquired":
+                try:
+                    TELEGRAM_DELIVERY_LEDGER.release(
+                        service_id,
+                        group_id,
+                        message_id,
+                        chat_id,
+                        claim.lease_token,
+                    )
+                except (DownloadError, OSError, ValueError, sqlite3.Error):
+                    pass
+            if not is_uncertain:
+                failures.append(f"{chat_id}: {exc}")
+    if retry_targets:
+        message["_telegram_retry_targets"] = list(dict.fromkeys(retry_targets))
+    else:
+        message.pop("_telegram_retry_targets", None)
+    if uncertain_failures:
+        details = uncertain_failures + failures
+        raise TelegramDeliveryUncertainError(
+            "Telegram 投递状态不确定，已停止自动重发：" + "；".join(details)
+        )
+    if failures:
+        raise DownloadError("Telegram 多目标投递失败：" + "；".join(failures))
+
+
+def send_watcher_notification(message: str, chat_ids: list[str]) -> None:
+    telegram = local_telegram_config()
+    token = resolve_telegram_token()
+    failures: list[str] = []
+    for chat_id in chat_ids:
+        try:
+            send_telegram_text(
+                token,
+                chat_id,
+                message,
+                bool(telegram.get("protect_content", True)),
+            )
+        except (DownloadError, OSError, ValueError) as exc:
+            failures.append(f"{chat_id}: {exc}")
+    if failures:
+        raise DownloadError("Telegram 多目标通知失败：" + "；".join(failures))
+
+
+def watcher_notification(message: str) -> None:
+    targets = configured_notification_chat_ids()
+    if not targets:
+        raise DownloadError("请至少填写一个后台通知的 Telegram 目标")
+    send_watcher_notification(message, targets)
+
+
+def watcher_token_expiry_warning_notification(message: str) -> None:
+    targets = configured_token_expiry_warning_chat_ids()
+    if not targets:
+        raise DownloadError("请至少填写一个 Token 即将过期提醒的 Telegram 目标")
+    send_watcher_notification(message, targets)
+
+
+def watcher_daily_report_notification(message: str) -> None:
+    targets = configured_report_chat_ids()
+    if not targets:
+        raise DownloadError("请至少填写一个每日报告的 Telegram 目标")
+    telegram = local_telegram_config()
+    token = resolve_telegram_token()
+    completed = 0
+    for chat_id in targets:
+        try:
+            send_telegram_text(
+                token,
+                chat_id,
+                message,
+                bool(telegram.get("protect_content", True)),
+            )
+            completed += 1
+        except TelegramDeliveryUncertainError as exc:
+            raise ReportDeliveryUncertainError(str(exc)) from exc
+        except (DownloadError, OSError, ValueError) as exc:
+            if completed:
+                raise ReportDeliveryUncertainError(
+                    f"已发送 {completed}/{len(targets)} 个日报目标，后续目标失败：{exc}"
+                ) from exc
+            raise
+
+
+def blog_telegram_caption(entry: dict[str, Any]) -> str:
+    translation = entry.get("translation", {})
+    translation = translation if isinstance(translation, dict) else {}
+    member = str(translation.get("member") or entry.get("member") or "乃木坂46")
+    title = str(translation.get("titleZh") or entry.get("title") or "Blog")
+    parts = [f"【乃木坂46 Blog · {member}】", title]
+    caption = "\n\n".join(parts)
+    return caption[:TELEGRAM_CAPTION_LIMIT]
+
+
+def clean_blog_telegram_text(value: Any) -> str:
+    text = str(value or "").replace("\r", "")
+    text = re.sub(r"\[IMAGE_\d+\]", "", text)
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+def blog_telegram_text(entry: dict[str, Any]) -> str:
+    translation = entry.get("translation", {})
+    translation = translation if isinstance(translation, dict) else {}
+    member = clean_blog_telegram_text(
+        translation.get("member") or entry.get("member") or entry.get("feedTitle") or "乃木坂46"
+    )
+    original_title = clean_blog_telegram_text(entry.get("title"))
+    translated_title = clean_blog_telegram_text(translation.get("titleZh")) or original_title or "Blog"
+    translated_body = clean_blog_telegram_text(translation.get("bodyZh"))
+    original_body = clean_blog_telegram_text(
+        entry.get("contentText") or entry.get("summary") or entry.get("contentTextMarked")
+    )
+    published = clean_blog_telegram_text(entry.get("published"))
+    link = str(entry.get("link", "")).strip()
+
+    parts = [f"【乃木坂46 Blog · {member}】", translated_title]
+    if original_title and original_title != translated_title:
+        parts.append(f"原题：{original_title}")
+    if published:
+        parts.append(f"🕒 {published[:120]}")
+    if translated_body:
+        parts.append(f"中文翻译\n{translated_body}")
+    if original_body:
+        parts.append(f"────────────\n日文原文\n{original_body}")
+    if link:
+        parts.append(f"原文链接\n{link}")
+    return "\n\n".join(part for part in parts if part)
+
+
+def send_blog_telegram_entry(
+    entry: dict[str, Any],
+    pages: list[Path],
+    chat_id: str,
+) -> int:
+    if not pages:
+        raise DownloadError("Blog 没有可发送的排版图片")
+    normalized_target = normalize_telegram_chat_id(chat_id)
+    telegram = local_telegram_config()
+    token = resolve_telegram_token()
+    protect_content = bool(telegram.get("protect_content", True))
+    for page in pages:
+        if not page.is_file() or page.stat().st_size <= 0:
+            raise DownloadError(f"Blog 排版图片不存在：{page.name}")
+        if page.stat().st_size > TELEGRAM_FILE_LIMIT:
+            raise DownloadError(f"Blog 排版图片超过 Telegram 50 MB 限制：{page.name}")
+        if len(pages) > 1 and page.stat().st_size > TELEGRAM_PHOTO_LIMIT:
+            raise DownloadError(f"Blog 多图中的图片超过 Telegram 10 MB 限制：{page.name}")
+    completed = 0
+    caption = blog_telegram_caption(entry)
+    try:
+        completed += send_telegram_text(
+            token,
+            normalized_target,
+            blog_telegram_text(entry),
+            protect_content,
+        )
+        if len(pages) == 1:
+            page = pages[0]
+            as_document = page.stat().st_size > TELEGRAM_PHOTO_LIMIT
+            method = "sendDocument" if as_document else "sendPhoto"
+            field = "document" if as_document else "photo"
+            try:
+                telegram_api_request(
+                    token,
+                    method,
+                    {
+                        "chat_id": normalized_target,
+                        "caption": caption,
+                        "protect_content": protect_content,
+                    },
+                    file_field=field,
+                    file_path=page,
+                )
+            except TelegramDeliveryUncertainError:
+                raise
+            except DownloadError:
+                if as_document or not entry.get("_manual_upload"):
+                    raise
+                telegram_api_request(
+                    token,
+                    "sendDocument",
+                    {
+                        "chat_id": normalized_target,
+                        "caption": caption,
+                        "protect_content": protect_content,
+                    },
+                    file_field="document",
+                    file_path=page,
+                )
+            return completed + 1
+        for offset in range(0, len(pages), 10):
+            chunk = pages[offset:offset + 10]
+            media: list[dict[str, Any]] = []
+            files: list[tuple[str, Path]] = []
+            for index, page in enumerate(chunk):
+                field_name = f"photo{index}"
+                item: dict[str, Any] = {
+                    "type": "photo",
+                    "media": f"attach://{field_name}",
+                }
+                if offset == 0 and index == 0:
+                    item["caption"] = caption
+                media.append(item)
+                files.append((field_name, page))
+            telegram_api_request(
+                token,
+                "sendMediaGroup",
+                {
+                    "chat_id": normalized_target,
+                    "media": json.dumps(media, ensure_ascii=False),
+                    "protect_content": protect_content,
+                },
+                file_fields=files,
+            )
+            completed += 1
+    except TelegramDeliveryUncertainError as exc:
+        raise BlogDeliveryUncertainError(str(exc)) from exc
+    except DownloadError as exc:
+        if completed:
+            raise BlogDeliveryUncertainError(
+                f"Blog 已完成 {completed} 次 Telegram 调用，后续发送失败：{exc}"
+            ) from exc
+        raise BlogRssError(str(exc)) from exc
+    return completed
+
+
+def manual_blog_upload_root() -> Path:
+    return ROOT / "state" / "blog-manual-uploads"
+
+
+def validate_manual_blog_batch_id(value: Any) -> str:
+    batch_id = str(value or "").strip()
+    if not MANUAL_BLOG_UPLOAD_PATTERN.fullmatch(batch_id):
+        raise DownloadError("Blog PNG 上传批次无效")
+    return batch_id
+
+
+def cleanup_manual_blog_uploads(max_age_seconds: int = 86400) -> None:
+    root = manual_blog_upload_root()
+    if not root.is_dir():
+        return
+    cutoff = time.time() - max_age_seconds
+    for path in root.iterdir():
+        try:
+            if path.is_dir() and path.stat().st_mtime < cutoff:
+                shutil.rmtree(path)
+        except OSError:
+            continue
+
+
+def send_manual_blog_entry(body: dict[str, Any]) -> dict[str, Any]:
+    batch_id = validate_manual_blog_batch_id(body.get("batch_id"))
+    try:
+        page_count = int(body.get("page_count", 0))
+    except (TypeError, ValueError) as exc:
+        raise DownloadError("Blog PNG 页数无效") from exc
+    if not 1 <= page_count <= MAX_MANUAL_BLOG_PAGES:
+        raise DownloadError(f"Blog PNG 页数必须在 1 到 {MAX_MANUAL_BLOG_PAGES} 之间")
+    batch = manual_blog_upload_root() / batch_id
+    pages = [batch / f"page-{index:03d}.png" for index in range(1, page_count + 1)]
+    if any(not page.is_file() for page in pages):
+        raise DownloadError("Blog PNG 上传不完整，请重新生成后发送")
+
+    translation = body.get("translation", {})
+    translation = translation if isinstance(translation, dict) else {}
+    entry = {
+        "member": str(body.get("member", ""))[:200],
+        "title": str(body.get("title", ""))[:1000],
+        "published": str(body.get("published", ""))[:200],
+        "link": str(body.get("link", ""))[:4000],
+        "contentText": str(body.get("contentText", ""))[:100000],
+        "translation": {
+            "member": str(translation.get("member", ""))[:200],
+            "titleZh": str(translation.get("titleZh", ""))[:1000],
+            "bodyZh": str(translation.get("bodyZh", ""))[:100000],
+        },
+        "_manual_upload": True,
+    }
+    calls = 0
+    completed_targets = 0
+    try:
+        targets = configured_telegram_chat_ids()
+        if not targets:
+            raise DownloadError("尚未配置 Blog Telegram 内容目标")
+        for target in targets:
+            try:
+                calls += send_blog_telegram_entry(entry, pages, target)
+                completed_targets += 1
+            except BlogDeliveryUncertainError:
+                raise
+            except Exception as exc:
+                if completed_targets:
+                    raise BlogDeliveryUncertainError(
+                        f"已发送 {completed_targets}/{len(targets)} 个目标，后续目标失败：{exc}"
+                    ) from exc
+                raise
+        return {
+            "sent": True,
+            "targets": targets,
+            "target_count": len(targets),
+            "page_count": page_count,
+            "api_calls": calls,
+        }
+    finally:
+        shutil.rmtree(batch, ignore_errors=True)
+
+
+def get_blog_manager() -> BlogRssManager:
+    global BLOG_MANAGER
+    with BLOG_MANAGER_LOCK:
+        if BLOG_MANAGER is None:
+            BLOG_MANAGER = BlogRssManager(
+                root=ROOT,
+                config_provider=load_local_config,
+                target_provider=configured_telegram_chat_ids,
+                sender=send_blog_telegram_entry,
+                notification=watcher_notification,
+                report_store=DAILY_REPORT_STORE,
+            )
+        return BLOG_MANAGER
+
+
+def get_background_watcher() -> BackgroundWatcher:
+    global WATCHER
+    with WATCHER_LOCK:
+        if WATCHER is None:
+            try:
+                targets = configured_telegram_chat_ids()
+                if targets:
+                    migrate_telegram_delivery_ledger(targets)
+            except (DownloadError, OSError, ValueError, sqlite3.Error) as exc:
+                print(f"Telegram 投递账本迁移失败：{exc}")
+            WATCHER = BackgroundWatcher(
+                root=ROOT,
+                token_vault=TOKEN_VAULT,
+                delivery=watcher_delivery,
+                notification=watcher_notification,
+                delivery_targets=configured_telegram_chat_ids,
+                token_expiry_notification=watcher_token_expiry_warning_notification,
+                report_store=DAILY_REPORT_STORE,
+                report_delivery=watcher_daily_report_notification,
+            )
+        return WATCHER
+
+
+def validate_automatic_message_token(service_id: str, token: str) -> dict[str, Any]:
+    groups = connect_token(token, service_id, token_source="extension")
+    expiry = token_expiry(token)
+    return {
+        "service_id": get_service_profile(service_id).service_id,
+        "group_count": len(groups),
+        "token_expires_at": format_timestamp(expiry) if expiry else "",
+    }
+
+
+def get_token_maintenance() -> TokenMaintenanceManager:
+    global TOKEN_MAINTENANCE
+    with TOKEN_MAINTENANCE_LOCK:
+        if TOKEN_MAINTENANCE is None:
+            TOKEN_MAINTENANCE = TokenMaintenanceManager(
+                root=ROOT,
+                token_vault=TOKEN_VAULT,
+                config_provider=load_local_config,
+                validator=validate_automatic_message_token,
+                notification=watcher_token_expiry_warning_notification,
+            )
+        return TOKEN_MAINTENANCE
+
+
+def token_maintenance_status() -> dict[str, Any]:
+    try:
+        return get_token_maintenance().status()
+    except TokenMaintenanceError as exc:
+        raise DownloadError(str(exc)) from exc
+
+
+def request_token_maintenance(service_id: str, *, visible_login: bool) -> dict[str, Any]:
+    normalized = get_service_profile(service_id).service_id
+    try:
+        manager = get_token_maintenance()
+        if visible_login:
+            return manager.request_login(normalized)
+        return manager.request_refresh(normalized)
+    except TokenMaintenanceError as exc:
+        raise DownloadError(str(exc)) from exc
+
+
+def save_token_maintenance_config(
+    *,
+    enabled: bool,
+    refresh_before_minutes: Any,
+    notify_success: bool,
+    services: Any,
+) -> dict[str, Any]:
+    try:
+        refresh_before = int(refresh_before_minutes)
+    except (TypeError, ValueError) as exc:
+        raise DownloadError("Token 提前刷新分钟数必须是整数") from exc
+    if not 5 <= refresh_before <= 60:
+        raise DownloadError("Token 提前刷新时间必须在 5 到 60 分钟之间")
+    if not isinstance(services, dict):
+        raise DownloadError("Token 自动维护站点配置必须是对象")
+    normalized_services: dict[str, dict[str, bool]] = {}
+    for service_id in TOKEN_MAINTENANCE_SERVICE_IDS:
+        value = services.get(service_id, True)
+        if isinstance(value, dict):
+            value = value.get("enabled", True)
+        normalized_services[service_id] = {"enabled": bool(value)}
+    with CONFIG_WRITE_LOCK:
+        data = load_local_config()
+        previous = data.get("token_maintenance", {})
+        previous = previous if isinstance(previous, dict) else {}
+        updated: dict[str, Any] = {
+            "enabled": bool(enabled),
+            "refresh_before_minutes": refresh_before,
+            "notify_success": bool(notify_success),
+            "services": normalized_services,
+        }
+        chrome_path = str(previous.get("chrome_path", "")).strip()
+        if chrome_path:
+            updated["chrome_path"] = chrome_path
+        data["token_maintenance"] = updated
+        write_local_config(data)
+    manager = get_token_maintenance()
+    manager.trigger()
+    return manager.status()
+
+
+def toggle_token_maintenance(
+    *,
+    service_id: str = "",
+    global_enabled: bool | None = None,
+) -> dict[str, Any]:
+    current = TokenMaintenanceSettings.load(load_local_config())
+    services = {
+        key: {"enabled": current.service_enabled(key)}
+        for key in TOKEN_MAINTENANCE_SERVICE_IDS
+    }
+    enabled = current.enabled if global_enabled is None else bool(global_enabled)
+    if service_id:
+        normalized = get_service_profile(service_id).service_id
+        services[normalized]["enabled"] = not current.service_enabled(normalized)
+    elif global_enabled is None:
+        enabled = not current.enabled
+    return save_token_maintenance_config(
+        enabled=enabled,
+        refresh_before_minutes=current.refresh_before_minutes,
+        notify_success=current.notify_success,
+        services=services,
+    )
+
+
+def telegram_console_api_request(
+    bot_token: str,
+    method: str,
+    fields: dict[str, Any],
+    request_timeout: float,
+) -> Any:
+    return telegram_api_request(
+        bot_token,
+        method,
+        fields,
+        request_timeout=request_timeout,
+    )
+
+
+def telegram_console_action(action: str, payload: dict[str, Any]) -> Any:
+    watcher = get_background_watcher()
+    if action == "watch_status":
+        return watcher.status()
+    if action == "watch_start":
+        watcher.start()
+        return watcher.status()
+    if action == "watch_stop":
+        watcher.stop()
+        return watcher.status()
+    if action == "watch_run":
+        watcher.start()
+        watcher.trigger()
+        return watcher.status()
+    if action == "blog_status":
+        return get_blog_manager().status()
+    if action == "blog_start":
+        return set_blog_rss_enabled(True)
+    if action == "blog_stop":
+        return set_blog_rss_enabled(False)
+    if action == "blog_run":
+        manager = get_blog_manager()
+        manager.start()
+        manager.trigger()
+        return manager.status()
+    if action == "token_maintenance_status":
+        return token_maintenance_status()
+    if action == "token_maintenance_refresh":
+        return request_token_maintenance(
+            str(payload.get("service_id", "")), visible_login=False
+        )
+    if action == "token_maintenance_login":
+        return request_token_maintenance(
+            str(payload.get("service_id", "")), visible_login=True
+        )
+    if action == "token_maintenance_toggle":
+        return toggle_token_maintenance(service_id=str(payload.get("service_id", "")))
+    if action == "token_maintenance_toggle_global":
+        return toggle_token_maintenance()
+    if action == "daily_summary":
+        return DAILY_REPORT_STORE.summary(report_period_key(datetime.now(tz=UTC)))
+    if action == "daily_send_due":
+        return watcher.send_due_daily_report()
+    if action == "failures":
+        return watcher.list_failures(int(payload.get("limit", 100)))
+    if action == "failure_get":
+        failure_id = int(payload.get("id", 0))
+        result = watcher.list_failures(500)
+        item = next(
+            (
+                record
+                for record in result.get("items", [])
+                if int(record.get("id", 0)) == failure_id
+            ),
+            None,
+        )
+        if item is None:
+            raise DownloadError("找不到这条失败记录")
+        return item
+    if action == "failure_retry":
+        failure_id = int(payload.get("id", 0))
+        record = watcher.failures.get(failure_id)
+        if record is None:
+            raise DownloadError("找不到这条失败记录")
+        force = payload.get("force") is True
+        if str(record.get("status", "")) == "uncertain":
+            if not force:
+                raise DownloadError("状态不明的记录必须确认后才能强制重发")
+            prepare_uncertain_failure_retry(watcher, failure_id)
+        return watcher.retry_failure(failure_id)
+    if action == "failure_dismiss":
+        failure_id = int(payload.get("id", 0))
+        record = watcher.failures.get(failure_id)
+        if record is None:
+            raise DownloadError("找不到这条失败记录")
+        if str(record.get("status", "")) == "uncertain":
+            raise DownloadError("状态不明记录请使用“视为已发送”")
+        return watcher.dismiss_failure(failure_id)
+    if action == "failure_assume":
+        failure_id = int(payload.get("id", 0))
+        suppressed = suppress_uncertain_failure_delivery(watcher, failure_id)
+        result = watcher.dismiss_failure(failure_id)
+        result["telegram_targets_suppressed"] = suppressed
+        return result
+    if action == "routing_status":
+        return telegram_routing_status()
+    if action == "toggle_protect":
+        with CONFIG_WRITE_LOCK:
+            data = load_local_config()
+            telegram = data.setdefault("telegram", {})
+            if not isinstance(telegram, dict):
+                raise DownloadError("config.local.json 中的 telegram 必须是对象")
+            telegram["protect_content"] = not bool(telegram.get("protect_content", True))
+            write_local_config(data)
+        return telegram_routing_status()
+    if action == "template_status":
+        return telegram_template_status()
+    if action == "template_toggle":
+        field = str(payload.get("field", ""))
+        allowed = {"enabled", "show_timestamp", "show_translation", "show_original"}
+        if field not in allowed:
+            raise DownloadError("不支持这个模板开关")
+        settings = configured_telegram_template()
+        updated = replace(settings, **{field: not bool(getattr(settings, field))})
+        return save_telegram_template(updated.public())
+    if action == "template_test":
+        return send_telegram_template_test(
+            configured_telegram_template().public(),
+            "text",
+        )
+    if action == "system_status":
+        failures = watcher.failures.stats()
+        delivery_items = TELEGRAM_DELIVERY_LEDGER.list(500)
+        return {
+            "active_failures": int(failures.get("active", 0)),
+            "delivery_records": len(delivery_items),
+            "database_ok": True,
+        }
+    if action == "health_check":
+        errors: list[str] = []
+        for label, check in (
+            ("配置", load_local_config),
+            ("失败队列", watcher.failures.stats),
+            ("投递账本", lambda: TELEGRAM_DELIVERY_LEDGER.list(1)),
+            ("日报统计", DAILY_REPORT_STORE.status),
+            ("Token 自动维护", token_maintenance_status),
+            ("Blog RSS", lambda: get_blog_manager().status()),
+        ):
+            try:
+                check()
+            except (DownloadError, OSError, ValueError, sqlite3.Error) as exc:
+                errors.append(f"{label}：{exc}")
+        return {"ok": not errors, "errors": errors}
+    raise DownloadError(f"未知 Bot 控制动作：{action}")
+
+
+def get_telegram_console() -> TelegramBotConsole:
+    global TELEGRAM_CONSOLE
+    with TELEGRAM_CONSOLE_LOCK:
+        if TELEGRAM_CONSOLE is None:
+            TELEGRAM_CONSOLE = TelegramBotConsole(
+                root=ROOT,
+                config_provider=local_telegram_config,
+                token_provider=resolve_telegram_console_token,
+                api_request=telegram_console_api_request,
+                action_handler=telegram_console_action,
+                version=APP_VERSION,
+            )
+        return TELEGRAM_CONSOLE
+
+
+def telegram_console_status() -> dict[str, Any]:
+    telegram = local_telegram_config()
+    raw_console = telegram.get("bot_console", {})
+    console_config = raw_console if isinstance(raw_console, dict) else {}
+    dedicated = bool(str(console_config.get("bot_token", "")).strip())
+    if TELEGRAM_CONSOLE is not None:
+        result = TELEGRAM_CONSOLE.status()
+        result["dedicated_bot_configured"] = dedicated
+        return result
+    settings = normalize_console_settings(telegram)
+    return {
+        "running": False,
+        "connected": False,
+        "enabled": settings.enabled,
+        "admin_chat_ids": list(settings.admin_chat_ids),
+        "poll_timeout_seconds": settings.poll_timeout_seconds,
+        "last_poll_at": "",
+        "last_update_at": "",
+        "last_error": "本地 Bot 控制线程尚未启动",
+        "processed_updates": 0,
+        "unauthorized_updates": 0,
+        "bot_username": "",
+        "started_at": "",
+        "audit": {"count": 0, "last": None},
+        "dedicated_bot_configured": dedicated,
+    }
+
+
+def save_telegram_console_bot(
+    bot_token: str = "",
+    *,
+    clear: bool = False,
+) -> dict[str, Any]:
+    bot: dict[str, Any] = {}
+    normalized = ""
+    if not clear:
+        normalized = normalize_telegram_token(bot_token.strip())
+        result = telegram_api_request(normalized, "getMe", request_timeout=15)
+        if not isinstance(result, dict):
+            raise DownloadError("Telegram API 返回的控制 Bot 信息无效")
+        bot = result
+    with CONFIG_WRITE_LOCK:
+        data = load_local_config()
+        telegram = data.setdefault("telegram", {})
+        if not isinstance(telegram, dict):
+            raise DownloadError("config.local.json 中的 telegram 必须是对象")
+        raw_console = telegram.setdefault("bot_console", {})
+        if not isinstance(raw_console, dict):
+            raise DownloadError("telegram.bot_console 必须是对象")
+        if clear:
+            raw_console.pop("bot_token", None)
+        else:
+            raw_console["bot_token"] = normalized
+        write_local_config(data)
+    if TELEGRAM_CONSOLE is not None:
+        TELEGRAM_CONSOLE.trigger_reconnect()
+    status = telegram_console_status()
+    status["saved"] = True
+    status["bot_username"] = str(bot.get("username", status.get("bot_username", "")))
+    return status
+
+
+def connect_token(
+    value: str,
+    service_id: str = "nogizaka",
+    *,
+    token_source: str = "manual",
+) -> list[dict[str, Any]]:
+    token = normalize_token(value)
+    service = get_service_profile(service_id)
+    client = ApiClient(make_config(token, 56, service_id=service.service_id))
+    groups = client.groups()
+    try:
+        TOKEN_VAULT.save(service.service_id, token)
+    except TokenStoreError as exc:
+        raise DownloadError(f"Token 加密保存失败：{exc}") from exc
+    SESSION.connect(token, groups, service.service_id)
+    if WATCHER is not None:
+        WATCHER.trigger()
+    if TOKEN_MAINTENANCE is not None and token_source != "extension":
+        TOKEN_MAINTENANCE.observe_external_token(service.service_id, token)
+    return visible_groups(groups)
+
+
+def is_extension_origin(origin: str) -> bool:
+    return bool(EXTENSION_ORIGIN_PATTERN.fullmatch(origin))
+
+
+def make_config(
+    token: str,
+    group_id: int,
+    output: Path | None = None,
+    service_id: str = "nogizaka",
+) -> Config:
+    service = get_service_profile(service_id)
+    return Config(
+        token=token,
+        group_id=group_id,
+        output=(output or archive_root(service.service_id, group_id)).resolve(),
+        count=200,
+        timeout=45.0,
+        request_delay=0.35,
+        retries=3,
+        media_workers=2,
+        download_media=True,
+        clear_unread=False,
+        save_raw=False,
+        service_id=service.service_id,
+    )
+
+
+def public_group(group: dict[str, Any]) -> dict[str, Any]:
+    subscription = group.get("subscription")
+    return {
+        "id": group.get("id"),
+        "name": group.get("name"),
+        "thumbnail": group.get("thumbnail", ""),
+        "state": group.get("state"),
+        "subscription": subscription if isinstance(subscription, dict) else None,
+    }
+
+
+def archive_url(path: Path) -> str:
+    relative = path.resolve().relative_to(DOWNLOAD_ROOT.resolve())
+    return "/archive/" + "/".join(quote(part) for part in relative.parts)
+
+
+def existing_media(archive: Archive, message_id: int, key: str) -> Path | None:
+    candidates = sorted(archive.media_dir.glob(f"{message_id}_{key}.*"))
+    for candidate in candidates:
+        if candidate.suffix != ".part" and candidate.is_file() and candidate.stat().st_size:
+            return candidate
+    return None
+
+
+def proxy_url(url: str) -> str:
+    return f"/api/media?url={quote(url, safe='')}"
+
+
+def message_payload(message: dict[str, Any], archive: Archive) -> dict[str, Any]:
+    message_id = int(message["id"])
+    file_path = existing_media(archive, message_id, "file")
+    thumbnail_path = existing_media(archive, message_id, "thumbnail")
+    file_url = archive_url(file_path) if file_path else ""
+    thumbnail_url = archive_url(thumbnail_path) if thumbnail_path else ""
+    if not file_url and isinstance(message.get("file"), str):
+        file_url = proxy_url(message["file"])
+    if not thumbnail_url and isinstance(message.get("thumbnail"), str):
+        thumbnail_url = proxy_url(message["thumbnail"])
+    return {
+        "id": message_id,
+        "group_id": message.get("group_id"),
+        "member_id": message.get("member_id"),
+        "type": message.get("type"),
+        "text": message.get("text", ""),
+        "published_at": message.get("published_at"),
+        "updated_at": message.get("updated_at"),
+        "is_silent": message.get("is_silent", False),
+        "file_url": file_url,
+        "thumbnail_url": thumbnail_url,
+        "file_archived": file_path is not None,
+        "thumbnail_archived": thumbnail_path is not None,
+    }
+
+
+def build_media_bundle(
+    group_id: int,
+    message_ids: list[Any],
+    service_id: str = "nogizaka",
+) -> tuple[bytes, int]:
+    if group_id <= 0:
+        raise DownloadError("成员分组 ID 无效")
+    try:
+        normalized_ids = sorted({int(message_id) for message_id in message_ids})
+    except (TypeError, ValueError) as exc:
+        raise DownloadError("媒体消息 ID 无效") from exc
+    if not normalized_ids:
+        raise DownloadError("请至少选择一条包含媒体的消息")
+    if len(normalized_ids) > MAX_MEDIA_BUNDLE_MESSAGES:
+        raise DownloadError(
+            f"一次最多下载 {MAX_MEDIA_BUNDLE_MESSAGES} 条消息的媒体"
+        )
+    if any(message_id <= 0 for message_id in normalized_ids):
+        raise DownloadError("媒体消息 ID 无效")
+
+    media_directories = [
+        directory
+        for directory in archived_media_directories(service_id, group_id)
+        if directory.is_dir()
+    ]
+    if not media_directories:
+        raise DownloadError("找不到本地媒体归档，请勾选保存媒体后重新抓取")
+
+    files: list[Path] = []
+    for message_id in normalized_ids:
+        for media_dir in media_directories:
+            candidates = sorted(media_dir.glob(f"{message_id}_file.*"))
+            match = next(
+                (
+                    candidate
+                    for candidate in candidates
+                    if candidate.is_file()
+                    and candidate.suffix != ".part"
+                    and candidate.stat().st_size
+                ),
+                None,
+            )
+            if match is not None:
+                files.append(match)
+                break
+    if not files:
+        raise DownloadError("选中的消息没有已归档的原始图片或视频")
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for path in files:
+            archive.write(path, arcname=path.name)
+    return buffer.getvalue(), len(files)
+
+
+def fetch_messages(
+    token: str,
+    group: dict[str, Any],
+    updated_from: str,
+    until: str | None,
+    max_messages: int,
+    archive_media: bool,
+    service_id: str = "nogizaka",
+) -> dict[str, Any]:
+    group_id = int(group["id"])
+    output = archive_root(service_id, group_id)
+    config = make_config(token, group_id, output, service_id)
+    client = ApiClient(config)
+    archive = Archive(config.output, group_id)
+    members = client.members()
+    archive.save_group_info(group, members)
+
+    cursor = format_timestamp(parse_timestamp(updated_from))
+    until_time = parse_timestamp(until) if until else None
+    collected: list[dict[str, Any]] = []
+    media_downloaded = 0
+    media_failures: list[str] = []
+    page_number = 0
+
+    while len(collected) < max_messages:
+        page_number += 1
+        data = client.timeline(cursor)
+        raw_messages = data.get("messages", [])
+        if not isinstance(raw_messages, list):
+            raise DownloadError("响应中的 messages 不是数组")
+        page = [item for item in raw_messages if isinstance(item, dict)]
+        if not page:
+            break
+
+        reached_until = False
+        selected: list[dict[str, Any]] = []
+        for message in page:
+            published = message.get("published_at") or message.get("updated_at")
+            if not isinstance(published, str):
+                continue
+            published_time = parse_timestamp(published)
+            if until_time and published_time > until_time:
+                reached_until = True
+                continue
+            selected.append(message)
+
+        remaining = max_messages - len(collected)
+        selected = selected[:remaining]
+        for message in selected:
+            archive.save_message(message)
+        collected.extend(selected)
+
+        if archive_media and selected:
+            downloaded, failures = download_page_media(
+                client, archive, selected, config.media_workers
+            )
+            media_downloaded += downloaded
+            media_failures.extend(failures)
+
+        if reached_until or len(page) < config.count or len(collected) >= max_messages:
+            break
+        updated_values = [
+            str(message["updated_at"])
+            for message in page
+            if isinstance(message.get("updated_at"), str)
+        ]
+        if not updated_values:
+            break
+        next_cursor = next_timestamp(max(updated_values))
+        if parse_timestamp(next_cursor) <= parse_timestamp(cursor):
+            break
+        cursor = next_cursor
+        if config.request_delay:
+            time.sleep(config.request_delay)
+
+    archive.export()
+    member = members[0] if members else {}
+    avatar = member.get("thumbnail") or group.get("thumbnail") or ""
+    return {
+        "group": public_group(group),
+        "service_id": config.service_id,
+        "member": member,
+        "avatar_url": proxy_url(avatar) if isinstance(avatar, str) and avatar else "",
+        "messages": [message_payload(message, archive) for message in collected],
+        "archive_directory": str(archive.root),
+        "media_downloaded": media_downloaded,
+        "media_failures": media_failures,
+        "truncated": len(collected) >= max_messages,
+        "queried_at": format_timestamp(datetime.now(tz=UTC)),
+    }
+
+
+def safe_archive_path(raw_path: str) -> Path:
+    relative = Path(unquote(raw_path.lstrip("/")))
+    candidate = (DOWNLOAD_ROOT / relative).resolve()
+    candidate.relative_to(DOWNLOAD_ROOT.resolve())
+    if not candidate.is_file():
+        raise FileNotFoundError(candidate)
+    return candidate
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = f"sakamichimsg-local/{APP_VERSION}"
+
+    def log_message(self, format_string: str, *args: Any) -> None:
+        path = self.path.split("?", 1)[0]
+        print(f"{self.address_string()} - {format_string % ((args[0].split('?')[0],) + args[1:])}")
+
+    def _host_allowed(self) -> bool:
+        host = self.headers.get("Host", "").split(":", 1)[0].strip("[]").lower()
+        return host in {"127.0.0.1", "localhost", "::1"}
+
+    def _extension_origin(self) -> str:
+        origin = self.headers.get("Origin", "").strip()
+        return origin if is_extension_origin(origin) else ""
+
+    def _json(self, status: int, data: Any, extension_cors: bool = False) -> None:
+        encoded = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(encoded)))
+        self.send_header("Cache-Control", "no-store")
+        if extension_cors:
+            origin = self._extension_origin()
+            if origin:
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Vary", "Origin")
+        self.end_headers()
+        self.wfile.write(encoded)
+
+    def _error(
+        self,
+        status: int,
+        message: str,
+        extension_cors: bool = False,
+    ) -> None:
+        self._json(status, {"error": message}, extension_cors=extension_cors)
+
+    def _read_json(self) -> dict[str, Any]:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError as exc:
+            raise DownloadError("请求长度无效") from exc
+        if length <= 0 or length > MAX_BODY_SIZE:
+            raise DownloadError("请求体为空或过大")
+        try:
+            data = json.loads(self.rfile.read(length))
+        except json.JSONDecodeError as exc:
+            raise DownloadError("请求不是有效 JSON") from exc
+        if not isinstance(data, dict):
+            raise DownloadError("请求 JSON 必须是对象")
+        return data
+
+    def do_GET(self) -> None:
+        if not self._host_allowed():
+            self._error(HTTPStatus.FORBIDDEN, "只允许从本机访问")
+            return
+        parsed = urlparse(self.path)
+        try:
+            if parsed.path == "/":
+                self._send_file(ROOT / "index.html")
+            elif parsed.path == "/api/status":
+                self._json(HTTPStatus.OK, SESSION.status())
+            elif parsed.path == "/api/watch/status":
+                self._json(HTTPStatus.OK, get_background_watcher().status())
+            elif parsed.path == "/api/blog/status":
+                self._json(HTTPStatus.OK, blog_rss_status())
+            elif parsed.path == "/api/blog/health":
+                credentials = blog_translation_config_status()
+                self._json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "defaultModel": "gpt-5.4-mini",
+                        "defaultProvider": "openai",
+                        "providers": blog_public_providers(),
+                        "hasServerKey": credentials["configured"],
+                        "credentials": credentials,
+                    },
+                )
+            elif parsed.path == "/api/blog/credentials":
+                self._json(HTTPStatus.OK, blog_translation_config_status())
+            elif parsed.path == "/api/blog/proxy-image":
+                params = parse_qs(parsed.query)
+                self._proxy_blog_image(params.get("url", [""])[0])
+            elif parsed.path == "/api/blog/manual-download":
+                self._handle_blog_manual_download(parsed)
+            elif parsed.path in {"/blog-studio", "/blog-studio/"}:
+                self._send_file(ROOT / "blog-studio" / "index.html")
+            elif parsed.path.startswith("/blog-archive/"):
+                relative = parsed.path.removeprefix("/blog-archive/")
+                self._send_file(safe_archive_path("blog/" + relative))
+            elif parsed.path == "/api/token-maintenance/status":
+                self._json(HTTPStatus.OK, token_maintenance_status())
+            elif parsed.path == "/api/watch/failures":
+                params = parse_qs(parsed.query)
+                try:
+                    limit = int(params.get("limit", ["100"])[0])
+                except ValueError as exc:
+                    raise DownloadError("limit 必须是整数") from exc
+                self._json(HTTPStatus.OK, get_background_watcher().list_failures(limit))
+            elif parsed.path == "/api/telegram/config":
+                self._json(HTTPStatus.OK, telegram_config_status())
+            elif parsed.path == "/api/telegram/routing":
+                self._json(HTTPStatus.OK, telegram_routing_status())
+            elif parsed.path == "/api/telegram/template":
+                self._json(HTTPStatus.OK, telegram_template_status())
+            elif parsed.path == "/api/telegram/console":
+                self._json(HTTPStatus.OK, telegram_console_status())
+            elif parsed.path == "/api/reports/daily/status":
+                self._json(
+                    HTTPStatus.OK,
+                    get_background_watcher().daily_report_status(),
+                )
+            elif parsed.path == "/api/telegram/deliveries":
+                params = parse_qs(parsed.query)
+                try:
+                    limit = int(params.get("limit", ["100"])[0])
+                except ValueError as exc:
+                    raise DownloadError("limit 必须是整数") from exc
+                self._json(HTTPStatus.OK, telegram_delivery_records(limit))
+            elif parsed.path == "/api/groups":
+                token, service_id, groups = SESSION.snapshot()
+                if not token:
+                    self._error(HTTPStatus.UNAUTHORIZED, "请先连接 Message 账号")
+                    return
+                self._json(
+                    HTTPStatus.OK,
+                    {
+                        "service_id": service_id,
+                        "groups": [public_group(group) for group in visible_groups(groups)],
+                    },
+                )
+            elif parsed.path == "/api/media":
+                params = parse_qs(parsed.query)
+                url = params.get("url", [""])[0]
+                self._proxy_media(url)
+            elif parsed.path.startswith("/archive/"):
+                self._send_file(safe_archive_path(parsed.path.removeprefix("/archive/")))
+            else:
+                static_path = (ROOT / parsed.path.lstrip("/")).resolve()
+                static_path.relative_to(ROOT)
+                self._send_file(static_path)
+        except (FileNotFoundError, ValueError):
+            self._error(HTTPStatus.NOT_FOUND, "文件不存在")
+        except (DownloadError, TokenMaintenanceError, BlogRssError) as exc:
+            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+
+    def do_OPTIONS(self) -> None:
+        if not self._host_allowed():
+            self._error(HTTPStatus.FORBIDDEN, "只允许从本机访问")
+            return
+        parsed = urlparse(self.path)
+        origin = self._extension_origin()
+        if parsed.path not in EXTENSION_API_PATHS or not origin:
+            self._error(HTTPStatus.FORBIDDEN, "不允许这个扩展来源")
+            return
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self.send_header("Access-Control-Allow-Origin", origin)
+        self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Max-Age", "600")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Vary", "Origin")
+        self.end_headers()
+
+    def do_POST(self) -> None:
+        if not self._host_allowed():
+            self._error(HTTPStatus.FORBIDDEN, "只允许从本机访问")
+            return
+        parsed = urlparse(self.path)
+        extension_request = parsed.path in EXTENSION_API_PATHS
+        if parsed.path == "/api/blog/manual-upload":
+            try:
+                self._handle_blog_manual_upload(parsed)
+            except (DownloadError, OSError, ValueError) as exc:
+                self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            return
+        try:
+            body = self._read_json()
+            if parsed.path == "/api/connect":
+                service_id = str(body.get("service_id", "nogizaka"))
+                groups = connect_token(str(body.get("token", "")), service_id)
+                self._json(
+                    HTTPStatus.OK,
+                    {
+                        "service_id": get_service_profile(service_id).service_id,
+                        "groups": [public_group(group) for group in groups],
+                    },
+                )
+            elif parsed.path == "/api/watch/start":
+                watcher = get_background_watcher()
+                watcher.start()
+                self._json(HTTPStatus.OK, watcher.status())
+            elif parsed.path == "/api/watch/run-once":
+                watcher = get_background_watcher()
+                if watcher.thread and watcher.thread.is_alive():
+                    watcher.trigger()
+                else:
+                    watcher.start()
+                self._json(HTTPStatus.OK, watcher.status())
+            elif parsed.path == "/api/blog/config":
+                self._json(HTTPStatus.OK, save_blog_rss_config(body))
+            elif parsed.path == "/api/blog/start":
+                self._json(HTTPStatus.OK, set_blog_rss_enabled(True))
+            elif parsed.path == "/api/blog/stop":
+                self._json(HTTPStatus.OK, set_blog_rss_enabled(False))
+            elif parsed.path == "/api/blog/run-once":
+                manager = get_blog_manager()
+                manager.start()
+                manager.trigger()
+                self._json(HTTPStatus.ACCEPTED, manager.status())
+            elif parsed.path == "/api/blog/credentials":
+                self._json(
+                    HTTPStatus.OK,
+                    save_blog_translation_config(
+                        provider=str(body.get("provider", "")),
+                        api_key=str(body.get("api_key", "")),
+                        model=str(body.get("model", "")),
+                    ),
+                )
+            elif parsed.path == "/api/blog/credentials/delete":
+                self._json(HTTPStatus.OK, delete_blog_translation_config())
+            elif parsed.path == "/api/blog/manual-send":
+                self._json(HTTPStatus.OK, send_manual_blog_entry(body))
+            elif parsed.path == "/api/blog/retry":
+                entry_id = str(body.get("entry_id", "")).strip()
+                if not entry_id:
+                    raise DownloadError("Blog 记录 ID 不能为空")
+                self._json(
+                    HTTPStatus.OK,
+                    get_blog_manager().retry(
+                        entry_id,
+                        force_uncertain=body.get("force_uncertain") is True,
+                    ),
+                )
+            elif parsed.path == "/api/blog/fetch-rss":
+                try:
+                    limit = int(body.get("limit", 3))
+                except (TypeError, ValueError) as exc:
+                    raise DownloadError("Blog RSS limit 必须是整数") from exc
+                try:
+                    self._json(
+                        HTTPStatus.OK,
+                        fetch_blog_feed(str(body.get("url", "")), max(1, min(limit, 10))),
+                    )
+                except BlogRssError as exc:
+                    raise DownloadError(str(exc)) from exc
+            elif parsed.path == "/api/blog/translate":
+                entries = body.get("entries", [])
+                if not isinstance(entries, list) or not entries:
+                    raise DownloadError("没有可翻译的博客条目")
+                provider = str(body.get("provider") or self.headers.get("X-AI-Provider", "openai"))
+                api_key = str(
+                    self.headers.get("X-Provider-Api-Key", "")
+                    or self.headers.get("X-OpenAI-Api-Key", "")
+                )
+                settings = manual_blog_translation_settings(
+                    provider,
+                    api_key,
+                    str(body.get("model", "")),
+                )
+                try:
+                    posts = BlogTranslator(settings).translate_entries(
+                        [entry for entry in entries if isinstance(entry, dict)],
+                        str(body.get("targetLanguage", "简体中文")),
+                        str(body.get("toneStyle", "自然、亲切、忠实")),
+                    )
+                except BlogRssError as exc:
+                    raise DownloadError(str(exc)) from exc
+                self._json(
+                    HTTPStatus.OK,
+                    {"provider": settings.provider, "model": settings.model, "posts": posts},
+                )
+            elif parsed.path == "/api/watch/translation":
+                result = save_watch_translation_config(
+                    provider=str(body.get("provider", "")),
+                    api_key=str(body.get("api_key", "")),
+                    model=str(body.get("model", "")),
+                )
+                if WATCHER is not None:
+                    WATCHER.trigger()
+                self._json(HTTPStatus.OK, result)
+            elif parsed.path == "/api/token-maintenance/config":
+                self._json(
+                    HTTPStatus.OK,
+                    save_token_maintenance_config(
+                        enabled=body.get("enabled") is True,
+                        refresh_before_minutes=body.get("refresh_before_minutes", 15),
+                        notify_success=body.get("notify_success") is True,
+                        services=body.get("services", {}),
+                    ),
+                )
+            elif parsed.path == "/api/token-maintenance/refresh":
+                self._json(
+                    HTTPStatus.ACCEPTED,
+                    request_token_maintenance(
+                        str(body.get("service_id", "")), visible_login=False
+                    ),
+                )
+            elif parsed.path == "/api/token-maintenance/login":
+                self._json(
+                    HTTPStatus.ACCEPTED,
+                    request_token_maintenance(
+                        str(body.get("service_id", "")), visible_login=True
+                    ),
+                )
+            elif parsed.path == "/api/telegram/routing":
+                result = save_telegram_routing(
+                    content_targets=body.get("content_targets", []),
+                    notification_targets=body.get("notification_targets", []),
+                    token_expiry_warning_targets=body.get(
+                        "token_expiry_warning_targets",
+                        body.get("notification_targets", []),
+                    ),
+                    report_targets=body.get(
+                        "report_targets", body.get("notification_targets", [])
+                    ),
+                    protect_content=bool(body.get("protect_content", True)),
+                    report_enabled=bool(body.get("report_enabled", True)),
+                )
+                self._json(HTTPStatus.OK, result)
+            elif parsed.path == "/api/telegram/template":
+                self._json(
+                    HTTPStatus.OK,
+                    save_telegram_template(body.get("settings", body)),
+                )
+            elif parsed.path == "/api/telegram/template/preview":
+                self._json(
+                    HTTPStatus.OK,
+                    telegram_template_preview(
+                        body.get("settings", {}),
+                        str(body.get("preview_type", "text")),
+                    ),
+                )
+            elif parsed.path == "/api/telegram/template/test":
+                self._json(
+                    HTTPStatus.OK,
+                    send_telegram_template_test(
+                        body.get("settings", {}),
+                        str(body.get("preview_type", "text")),
+                    ),
+                )
+            elif parsed.path == "/api/telegram/console/config":
+                self._json(
+                    HTTPStatus.OK,
+                    save_telegram_console_bot(
+                        str(body.get("bot_token", "")),
+                        clear=body.get("clear") is True,
+                    ),
+                )
+            elif parsed.path == "/api/reports/daily/send-due":
+                self._json(
+                    HTTPStatus.OK,
+                    get_background_watcher().send_due_daily_report(),
+                )
+            elif parsed.path == "/api/watch/enable-auto-subscribed":
+                result = enable_auto_subscribed_watch(
+                    provider=str(body.get("provider", "")),
+                    api_key=str(body.get("api_key", "")),
+                    model=str(body.get("model", "")),
+                    bot_token=str(body.get("bot_token", "")),
+                    chat_ids=body.get("chat_ids", body.get("chat_id", "")),
+                    protect_content=bool(body.get("protect_content", True)),
+                )
+                self._json(HTTPStatus.OK, result)
+            elif parsed.path == "/api/watch/stop":
+                watcher = get_background_watcher()
+                watcher.stop()
+                self._json(HTTPStatus.OK, watcher.status())
+            elif parsed.path == "/api/watch/failures/retry":
+                failure_id = int(body.get("id", 0))
+                if failure_id <= 0:
+                    raise DownloadError("失败记录 ID 无效")
+                watcher = get_background_watcher()
+                record = watcher.failures.get(failure_id)
+                if record is None:
+                    raise DownloadError("找不到这条失败记录")
+                force = body.get("force") is True
+                if str(record.get("status", "")) == "uncertain" and not force:
+                    raise DownloadError(
+                        "该记录的远端接收状态不确定；确认可能重复后才能强制重试"
+                    )
+                cleared = prepare_uncertain_failure_retry(watcher, failure_id) if force else 0
+                result = watcher.retry_failure(failure_id)
+                result["uncertain_records_cleared"] = cleared
+                self._json(
+                    HTTPStatus.OK,
+                    result,
+                )
+            elif parsed.path == "/api/watch/failures/dismiss":
+                failure_id = int(body.get("id", 0))
+                if failure_id <= 0:
+                    raise DownloadError("失败记录 ID 无效")
+                watcher = get_background_watcher()
+                suppressed = suppress_uncertain_failure_delivery(watcher, failure_id)
+                result = watcher.dismiss_failure(failure_id)
+                result["telegram_targets_suppressed"] = suppressed
+                self._json(
+                    HTTPStatus.OK,
+                    result,
+                )
+            elif parsed.path == "/api/telegram/deliveries/forget":
+                self._json(
+                    HTTPStatus.OK,
+                    forget_telegram_delivery(
+                        service_id=str(body.get("service_id", "")),
+                        group_id=int(body.get("group_id", 0)),
+                        message_id=int(body.get("message_id", 0)),
+                        chat_id=str(body.get("chat_id", "")),
+                    ),
+                )
+            elif parsed.path == "/api/telegram/deliveries/assume":
+                self._json(
+                    HTTPStatus.OK,
+                    assume_telegram_delivery(
+                        service_id=str(body.get("service_id", "")),
+                        group_id=int(body.get("group_id", 0)),
+                        message_id=int(body.get("message_id", 0)),
+                        chat_id=str(body.get("chat_id", "")),
+                    ),
+                )
+            elif parsed.path == "/api/telegram/test":
+                result = test_telegram_bot(
+                    str(body.get("bot_token", "")),
+                    body.get("chat_ids", body.get("chat_id", "")),
+                )
+                self._json(HTTPStatus.OK, result)
+            elif parsed.path == "/api/telegram/chats":
+                chats = list_telegram_chats(str(body.get("bot_token", "")))
+                self._json(HTTPStatus.OK, {"chats": chats})
+            elif parsed.path == "/api/telegram/sync":
+                token, service_id, groups = SESSION.snapshot()
+                if not token:
+                    self._error(HTTPStatus.UNAUTHORIZED, "请先连接 Message 账号")
+                    return
+                group_id = int(body.get("group_id", 0))
+                group = next(
+                    (item for item in visible_groups(groups) if item.get("id") == group_id),
+                    None,
+                )
+                if group is None:
+                    raise DownloadError("找不到这个成员分组")
+                messages = body.get("messages", [])
+                if not isinstance(messages, list):
+                    raise DownloadError("Telegram 消息必须是数组")
+                result = sync_telegram_messages(
+                    bot_token=str(body.get("bot_token", "")),
+                    chat_id=body.get("chat_ids", body.get("chat_id", "")),
+                    group_id=group_id,
+                    member_name=str(group.get("name", "")),
+                    messages=messages,
+                    protect_content=bool(
+                        body.get(
+                            "protect_content",
+                            local_telegram_config().get("protect_content", True),
+                        )
+                    ),
+                    service_id=service_id,
+                )
+                self._json(HTTPStatus.OK, result)
+            elif parsed.path == EXTENSION_MAINTENANCE_POLL_PATH:
+                if not self._extension_origin():
+                    self._error(
+                        HTTPStatus.FORBIDDEN,
+                        "不允许这个扩展来源",
+                        extension_cors=True,
+                    )
+                    return
+                pairing_code = str(body.get("pairing_code", ""))
+                if not SESSION.pairing_matches(pairing_code):
+                    self._error(
+                        HTTPStatus.FORBIDDEN,
+                        "配对码不正确，请从 sakamichimsg 页面复制配对码并重新启用扩展",
+                        extension_cors=True,
+                    )
+                    return
+                self._json(
+                    HTTPStatus.OK,
+                    get_token_maintenance().extension_poll(
+                        extension_version=str(body.get("extension_version", "")),
+                        browser_session_id=str(body.get("browser_session_id", "")),
+                    ),
+                    extension_cors=True,
+                )
+            elif parsed.path == EXTENSION_MAINTENANCE_FAILURE_PATH:
+                if not self._extension_origin():
+                    self._error(
+                        HTTPStatus.FORBIDDEN,
+                        "不允许这个扩展来源",
+                        extension_cors=True,
+                    )
+                    return
+                pairing_code = str(body.get("pairing_code", ""))
+                if not SESSION.pairing_matches(pairing_code):
+                    self._error(
+                        HTTPStatus.FORBIDDEN,
+                        "扩展配对已经失效",
+                        extension_cors=True,
+                    )
+                    return
+                self._json(
+                    HTTPStatus.OK,
+                    get_token_maintenance().report_extension_failure(
+                        str(body.get("service_id", "")),
+                        job_id=str(body.get("job_id", "")),
+                        detail=str(body.get("detail", "")),
+                    ),
+                    extension_cors=True,
+                )
+            elif parsed.path == EXTENSION_TOKEN_PATH:
+                if not self._extension_origin():
+                    self._error(
+                        HTTPStatus.FORBIDDEN,
+                        "不允许这个扩展来源",
+                        extension_cors=True,
+                    )
+                    return
+                pairing_code = str(body.get("pairing_code", ""))
+                if not SESSION.pairing_matches(pairing_code):
+                    self._error(
+                        HTTPStatus.FORBIDDEN,
+                        "配对码不正确，请从 sakamichimsg 页面复制最新配对码",
+                        extension_cors=True,
+                    )
+                    return
+                service_id = str(body.get("service_id", "nogizaka"))
+                result = get_token_maintenance().submit_extension_token(
+                    service_id,
+                    str(body.get("token", "")),
+                    job_id=str(body.get("job_id", "")),
+                )
+                service = get_service_profile(service_id)
+                self._json(
+                    HTTPStatus.OK,
+                    {
+                        "connected": True,
+                        "service_id": service.service_id,
+                        "service_name": service.name,
+                        "group_count": int(result.get("group_count", 0) or 0),
+                        "token_expires_at": str(result.get("token_expires_at", "")),
+                        "capture_reason": str(result.get("capture_reason", "")),
+                        "session_revision": SESSION.status()["session_revision"],
+                    },
+                    extension_cors=True,
+                )
+            elif parsed.path == "/api/media-bundle":
+                token, service_id, groups = SESSION.snapshot()
+                if not token:
+                    self._error(HTTPStatus.UNAUTHORIZED, "请先连接 Message 账号")
+                    return
+                group_id = int(body.get("group_id", 0))
+                group = next(
+                    (item for item in visible_groups(groups) if item.get("id") == group_id),
+                    None,
+                )
+                if group is None:
+                    raise DownloadError("找不到这个成员分组")
+                message_ids = body.get("message_ids", [])
+                if not isinstance(message_ids, list):
+                    raise DownloadError("媒体消息 ID 必须是数组")
+                data, file_count = build_media_bundle(
+                    group_id,
+                    message_ids,
+                    service_id,
+                )
+                self._send_attachment(
+                    data,
+                    f"{service_id}-group-{group_id}-media.zip",
+                    "application/zip",
+                    file_count,
+                )
+            elif parsed.path == "/api/messages":
+                token, service_id, groups = SESSION.snapshot()
+                if not token:
+                    self._error(HTTPStatus.UNAUTHORIZED, "请先连接 Message 账号")
+                    return
+                group_id = int(body.get("group_id", 0))
+                group = next(
+                    (item for item in visible_groups(groups) if item.get("id") == group_id),
+                    None,
+                )
+                if group is None:
+                    raise DownloadError("找不到这个成员分组")
+                updated_from = str(body.get("updated_from", "")).strip()
+                if not updated_from:
+                    raise DownloadError("请选择抓取起始时间")
+                until = str(body.get("until", "")).strip() or None
+                max_messages = int(body.get("max_messages", 10))
+                if not 1 <= max_messages <= MAX_IMPORT_MESSAGES:
+                    raise DownloadError(
+                        f"最大消息数必须在 1 到 {MAX_IMPORT_MESSAGES} 之间"
+                    )
+                result = fetch_messages(
+                    token=token,
+                    group=group,
+                    updated_from=updated_from,
+                    until=until,
+                    max_messages=max_messages,
+                    archive_media=bool(body.get("archive_media", True)),
+                    service_id=service_id,
+                )
+                self._json(HTTPStatus.OK, result)
+            else:
+                self._error(HTTPStatus.NOT_FOUND, "接口不存在")
+        except (
+            DownloadError,
+            TokenMaintenanceError,
+            BlogRssError,
+            ValueError,
+            OSError,
+            json.JSONDecodeError,
+        ) as exc:
+            self._error(
+                HTTPStatus.BAD_REQUEST,
+                str(exc),
+                extension_cors=extension_request,
+            )
+        except HTTPError as exc:
+            self._error(
+                exc.code,
+                f"上游请求失败：HTTP {exc.code}",
+                extension_cors=extension_request,
+            )
+        except URLError as exc:
+            self._error(
+                HTTPStatus.BAD_GATEWAY,
+                f"无法连接 Message API：{exc.reason}",
+                extension_cors=extension_request,
+            )
+
+    def _send_file(self, path: Path) -> None:
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        if content_type.startswith("text/") or content_type in {
+            "application/javascript",
+            "application/json",
+        }:
+            content_type += "; charset=utf-8"
+        data = path.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        if path.suffix.lower() in {".ttf", ".otf", ".ttc", ".woff", ".woff2"}:
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+        else:
+            self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _handle_blog_manual_upload(self, parsed: Any) -> None:
+        content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        if content_type != "image/png":
+            raise DownloadError("Blog 手动上传只接受 PNG 图片")
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError as exc:
+            raise DownloadError("Blog PNG 请求长度无效") from exc
+        if not 1 <= length <= MAX_MANUAL_BLOG_PNG_BYTES:
+            raise DownloadError("Blog PNG 为空或超过 45 MB 限制")
+        params = parse_qs(parsed.query)
+        batch_id = validate_manual_blog_batch_id(params.get("batch_id", [""])[0])
+        try:
+            index = int(params.get("index", ["0"])[0])
+            total = int(params.get("total", ["0"])[0])
+        except (TypeError, ValueError) as exc:
+            raise DownloadError("Blog PNG 页码无效") from exc
+        if not 1 <= total <= MAX_MANUAL_BLOG_PAGES or not 1 <= index <= total:
+            raise DownloadError("Blog PNG 页码超出允许范围")
+        payload = self.rfile.read(length)
+        if len(payload) != length or not payload.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise DownloadError("Blog PNG 文件无效或上传不完整")
+        cleanup_manual_blog_uploads()
+        batch = manual_blog_upload_root() / batch_id
+        batch.mkdir(parents=True, exist_ok=True)
+        destination = batch / f"page-{index:03d}.png"
+        temporary = destination.with_suffix(".png.tmp")
+        temporary.write_bytes(payload)
+        temporary.replace(destination)
+        self._json(
+            HTTPStatus.OK,
+            {
+                "uploaded": True,
+                "batch_id": batch_id,
+                "index": index,
+                "total": total,
+                "bytes": length,
+            },
+        )
+
+    def _handle_blog_manual_download(self, parsed: Any) -> None:
+        params = parse_qs(parsed.query)
+        batch_id = validate_manual_blog_batch_id(params.get("batch_id", [""])[0])
+        try:
+            index = int(params.get("index", ["0"])[0])
+        except (TypeError, ValueError) as exc:
+            raise DownloadError("Blog PNG 页码无效") from exc
+        if not 1 <= index <= MAX_MANUAL_BLOG_PAGES:
+            raise DownloadError("Blog PNG 页码超出允许范围")
+        page = manual_blog_upload_root() / batch_id / f"page-{index:03d}.png"
+        if not page.is_file():
+            raise DownloadError("Blog PNG 下载文件不存在，请重新生成")
+        data = page.read_bytes()
+        if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise DownloadError("Blog PNG 下载文件无效")
+
+        raw_filename = str(params.get("filename", ["nogizaka-blog.png"])[0]).strip()
+        safe_stem = re.sub(
+            r'[\x00-\x1f\x7f"\\/:*?<>|]+',
+            "",
+            Path(raw_filename).stem,
+        ).strip(" .")[:120]
+        filename = f"{safe_stem or 'nogizaka-blog'}.png"
+        encoded_filename = quote(filename, safe="")
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header(
+            "Content-Disposition",
+            f"attachment; filename=\"nogizaka-blog.png\"; filename*=UTF-8''{encoded_filename}",
+        )
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _send_attachment(
+        self,
+        data: bytes,
+        filename: str,
+        content_type: str,
+        file_count: int,
+    ) -> None:
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.send_header("X-Media-File-Count", str(file_count))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _proxy_media(self, url: str) -> None:
+        parsed = urlparse(url)
+        referer = MEDIA_HOST_REFERERS.get(parsed.hostname or "")
+        if parsed.scheme != "https" or not referer:
+            raise DownloadError("不允许代理这个媒体地址")
+        request = Request(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "Referer": referer,
+            },
+        )
+        try:
+            with urlopen(request, timeout=45) as response:
+                data = response.read()
+                content_type = response.headers.get(
+                    "Content-Type", "application/octet-stream"
+                )
+        except HTTPError as exc:
+            raise DownloadError(f"媒体地址已失效：HTTP {exc.code}") from exc
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "private, max-age=300")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _proxy_blog_image(self, url: str) -> None:
+        try:
+            data, content_type = fetch_blog_remote_image(url)
+        except BlogRssError as exc:
+            raise DownloadError(str(exc)) from exc
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "private, max-age=86400")
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="启动 sakamichimsg 本地网页和后台监控")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=5173)
+    parser.add_argument("--open", action="store_true", help="启动后打开浏览器")
+    parser.add_argument("--watch", action="store_true", help="启动持续抓取后台线程")
+    return parser
+
+
+def main() -> int:
+    args = build_parser().parse_args()
+    migrate_translation_secrets()
+    url = f"http://{args.host}:{args.port}/"
+    try:
+        server = ThreadingHTTPServer((args.host, args.port), Handler)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 10048 or getattr(exc, "errno", None) in {48, 98, 10048}:
+            print(f"无法启动：端口 {args.port} 已被占用。")
+            print(f"如果 sakamichimsg 已经在运行，请直接打开 {url}")
+            return 2
+        print(f"无法启动本地服务：{exc}")
+        return 2
+    watcher = get_background_watcher()
+    blog_manager = get_blog_manager()
+    console = get_telegram_console()
+    token_maintenance = get_token_maintenance()
+    console.management_url = url
+    console.start()
+    token_maintenance.start()
+    if args.watch:
+        watcher.start()
+        blog_manager.start()
+    print(f"sakamichimsg 已启动：{url}")
+    print("Message Token 使用 Windows DPAPI 加密保存在本机。按 Ctrl+C 停止。")
+    if args.watch:
+        print("后台持续抓取已启动。")
+    if args.open:
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n正在停止...")
+    finally:
+        console.stop()
+        token_maintenance.stop()
+        blog_manager.stop()
+        watcher.stop()
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

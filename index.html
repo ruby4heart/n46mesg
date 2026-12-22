@@ -3,8 +3,32 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>消息图片排版工具</title>
+  <title>sakamichimsg 实验版</title>
   <style>
+    @font-face {
+      font-family: "Bundled Noto Sans SC";
+      src: url("assets/fonts/nogizaka-message/NotoSansSC-VF.ttf") format("truetype");
+      font-style: normal;
+      font-weight: 100 900;
+      font-display: swap;
+    }
+
+    @font-face {
+      font-family: "Nogizaka Message Noto Sans JP";
+      src: url("assets/fonts/nogizaka-message/NotoSansJP-Regular.ttf") format("truetype");
+      font-style: normal;
+      font-weight: 400;
+      font-display: swap;
+    }
+
+    @font-face {
+      font-family: "Nogizaka Message Noto Sans JP";
+      src: url("assets/fonts/nogizaka-message/NotoSansJP-SemiBold.ttf") format("truetype");
+      font-style: normal;
+      font-weight: 600;
+      font-display: swap;
+    }
+
     :root {
       --app-bg: #eef1f4;
       --panel: #ffffff;
@@ -24,6 +48,11 @@
         "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK JP", "Noto Sans JP",
         "Source Han Sans JP", "Hiragino Sans", "Yu Gothic UI", "Yu Gothic",
         Meiryo, "Segoe UI", Arial, sans-serif;
+      --official-preview-font-stack: "Nogizaka Message Noto Sans JP",
+        "Bundled Noto Sans SC", "Noto Sans CJK SC", "Noto Sans SC",
+        "Source Han Sans SC", "Microsoft YaHei UI", "Microsoft YaHei",
+        "Noto Sans CJK JP", "Noto Sans JP", "Source Han Sans JP",
+        "Hiragino Sans", "Yu Gothic UI", "Yu Gothic", Meiryo, sans-serif;
       color-scheme: light;
       font-family: var(--font-stack);
     }
@@ -53,10 +82,14 @@
 
     .app {
       display: grid;
-      grid-template-columns: minmax(320px, 430px) minmax(560px, 1fr);
-      gap: 20px;
+      grid-template-columns:
+        minmax(300px, 380px)
+        minmax(560px, 720px)
+        minmax(300px, 380px);
+      justify-content: center;
+      gap: 18px;
       min-height: 100vh;
-      padding: 20px;
+      padding: 18px;
     }
 
     .workspace,
@@ -75,6 +108,19 @@
       display: flex;
       flex-direction: column;
       gap: 14px;
+      align-self: start;
+    }
+
+    .workspace .key-row {
+      grid-template-columns: 1fr 1fr;
+    }
+
+    .workspace .key-row > input {
+      grid-column: 1 / -1;
+    }
+
+    .workspace .key-row > .btn {
+      width: 100%;
     }
 
     .toolbar {
@@ -89,6 +135,13 @@
       font-size: 18px;
       font-weight: 700;
       letter-spacing: 0;
+    }
+
+    .column-intro {
+      margin: 0;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.6;
     }
 
     .section {
@@ -252,6 +305,7 @@
       color: #fff;
       background: var(--accent);
       font-weight: 700;
+      text-decoration: none;
       white-space: nowrap;
     }
 
@@ -282,6 +336,66 @@
       min-height: 34px;
       padding: 0;
       border-radius: 6px;
+    }
+
+    .btn:disabled {
+      cursor: wait;
+      opacity: 0.58;
+    }
+
+    .import-results {
+      display: none;
+      max-height: 360px;
+      margin-top: 12px;
+      overflow: auto;
+      border: 1px solid var(--panel-line);
+      border-radius: 8px;
+      background: #fbfcfd;
+    }
+
+    .import-results.visible {
+      display: block;
+    }
+
+    .import-message {
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      gap: 10px;
+      align-items: start;
+      padding: 10px;
+      border-bottom: 1px solid var(--panel-line);
+      font-size: 12px;
+    }
+
+    .import-message:last-child {
+      border-bottom: 0;
+    }
+
+    .import-message input {
+      width: 16px;
+      height: 16px;
+      margin-top: 2px;
+      accent-color: var(--accent);
+    }
+
+    .import-message p {
+      display: -webkit-box;
+      margin: 3px 0 0;
+      overflow: hidden;
+      color: var(--muted);
+      line-height: 1.5;
+      white-space: pre-wrap;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 3;
+    }
+
+    .import-message p.import-translation {
+      color: #2d7a46;
+    }
+
+    .import-message time {
+      color: var(--muted);
+      white-space: nowrap;
     }
 
     .message-list {
@@ -332,23 +446,171 @@
       font-size: 13px;
     }
 
+    .operations-grid {
+      display: grid;
+      gap: 12px;
+      margin-top: 12px;
+    }
+
+    .operation-pane {
+      min-width: 0;
+      border: 1px solid var(--panel-line);
+      border-radius: 8px;
+      background: #fbfcfd;
+    }
+
+    .operation-pane-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--panel-line);
+    }
+
+    .operation-pane-head h3 {
+      margin: 0;
+      font-size: 13px;
+    }
+
+    .operation-count {
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .operation-list {
+      display: flex;
+      max-height: 390px;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px;
+      overflow: auto;
+    }
+
+    .operation-card {
+      min-width: 0;
+      padding: 10px;
+      border: 1px solid var(--panel-line);
+      border-radius: 7px;
+      background: #ffffff;
+    }
+
+    .operation-card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .operation-card-title {
+      min-width: 0;
+      margin: 0;
+      overflow-wrap: anywhere;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .operation-badge {
+      flex: 0 0 auto;
+      border-radius: 999px;
+      padding: 2px 7px;
+      background: #e8edf3;
+      color: #52606d;
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    .operation-badge.ok {
+      background: #e2f3e8;
+      color: #2d7a46;
+    }
+
+    .operation-badge.warn {
+      background: #fff2d6;
+      color: #8a5a00;
+    }
+
+    .operation-badge.error {
+      background: #fae7e8;
+      color: var(--danger);
+    }
+
+    .operation-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 10px;
+      margin-top: 6px;
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 1.5;
+    }
+
+    .operation-copy {
+      margin: 7px 0 0;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.55;
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+    }
+
+    .operation-copy.error {
+      color: var(--danger);
+    }
+
+    .operation-card .actions {
+      margin-top: 9px;
+    }
+
+    .operation-card .btn {
+      min-height: 32px;
+      padding: 0 9px;
+      font-size: 12px;
+    }
+
+    .operation-list > .empty {
+      background: #ffffff;
+    }
+
     .preview-shell {
+      position: sticky;
+      top: 18px;
       display: flex;
       flex-direction: column;
       gap: 12px;
       align-items: center;
+      align-self: start;
+      max-height: calc(100vh - 36px);
       overflow: auto;
       padding-bottom: 24px;
     }
 
     .preview-top {
       position: sticky;
-      top: 20px;
+      top: 0;
       z-index: 2;
       display: flex;
-      justify-content: center;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
       width: min(100%, 720px);
       padding: 14px;
+    }
+
+    .preview-heading {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 92px;
+    }
+
+    .preview-heading strong {
+      font-size: 14px;
+    }
+
+    .preview-heading span {
+      color: var(--muted);
+      font-size: 11px;
     }
 
     .preview-actions {
@@ -369,6 +631,7 @@
       width: 560px;
       padding: 22px 23px 26px;
       background: #ffffff;
+      font-family: var(--official-preview-font-stack);
     }
 
     .msg {
@@ -433,16 +696,16 @@
 
     .bubble {
       position: relative;
-      margin-top: 12px;
+      margin-top: 4px;
       min-height: 58px;
       border-radius: 4px;
       background: var(--soft);
       color: #33363a;
-      font-family: var(--message-font-stack);
+      font-family: var(--official-preview-font-stack);
       font-size: 13px;
       font-weight: 400;
       letter-spacing: 0.025em;
-      line-height: 29px;
+      line-height: 23px;
       white-space: pre-wrap;
       word-break: normal;
       overflow-wrap: anywhere;
@@ -470,6 +733,101 @@
       align-items: center;
       gap: 20px;
       padding: 23px 17px 24px;
+    }
+
+    .bubble.audio {
+      width: 407px;
+      max-width: 100%;
+      height: 127px;
+      min-height: 127px;
+    }
+
+    .audio-player {
+      --audio-progress: 0;
+      position: relative;
+      width: 100%;
+      height: 100%;
+    }
+
+    .audio-progress {
+      position: absolute;
+      top: 34px;
+      right: 34px;
+      left: 34px;
+      height: 3px;
+      border-radius: 2px;
+      background: #dedede;
+    }
+
+    .audio-progress::before {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: calc(var(--audio-progress) * 100%);
+      border-radius: inherit;
+      background: #999999;
+      content: "";
+    }
+
+    .audio-progress::after {
+      position: absolute;
+      top: 50%;
+      left: calc(var(--audio-progress) * 100%);
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: #999999;
+      content: "";
+      transform: translate(-50%, -50%);
+    }
+
+    .audio-play {
+      position: absolute;
+      top: 65px;
+      left: 50%;
+      width: 62px;
+      height: 45px;
+      border: 0;
+      padding: 0;
+      background: transparent;
+      cursor: pointer;
+      transform: translateX(-50%);
+    }
+
+    .audio-play::before {
+      display: block;
+      width: 0;
+      height: 0;
+      margin: 5px auto 0;
+      border-top: 17px solid transparent;
+      border-bottom: 17px solid transparent;
+      border-left: 30px solid #8f2bac;
+      content: "";
+    }
+
+    .audio-play.playing::before {
+      width: 22px;
+      height: 32px;
+      border: 0;
+      border-right: 7px solid #8f2bac;
+      border-left: 7px solid #8f2bac;
+    }
+
+    .audio-time {
+      position: absolute;
+      right: 24px;
+      bottom: 20px;
+      color: #a4a4a4;
+      font-family: Arial, sans-serif;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0;
+      line-height: 1;
+    }
+
+    .audio-element {
+      display: none;
     }
 
     .media-img {
@@ -546,11 +904,11 @@
       align-self: stretch;
       margin: 0 8px;
       color: #33363a;
-      font-family: var(--message-font-stack);
+      font-family: var(--official-preview-font-stack);
       font-size: 13px;
       font-weight: 400;
       letter-spacing: 0.025em;
-      line-height: 29px;
+      line-height: 23px;
       white-space: pre-wrap;
       word-break: normal;
       overflow-wrap: anywhere;
@@ -618,14 +976,65 @@
       white-space: nowrap;
     }
 
+    @media (min-width: 1232px) {
+      html,
+      body {
+        height: 100%;
+        overflow: hidden;
+      }
+
+      .app {
+        height: 100vh;
+        min-height: 0;
+        overflow: hidden;
+      }
+
+      .workspace-left,
+      .workspace-right {
+        height: calc(100vh - 36px);
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scrollbar-gutter: stable;
+        padding-right: 4px;
+      }
+
+      .workspace .toolbar {
+        top: 0;
+      }
+
+      .preview-shell {
+        height: calc(100vh - 36px);
+      }
+    }
+
+    @media (max-width: 1231px) {
+      .app {
+        grid-template-columns: minmax(320px, 430px) minmax(560px, 1fr);
+      }
+
+      .workspace-right {
+        grid-column: 1 / -1;
+      }
+
+      .toolbar,
+      .preview-shell,
+      .preview-top {
+        position: static;
+      }
+
+      .preview-shell {
+        max-height: none;
+      }
+    }
+
     @media (max-width: 980px) {
       .app {
         grid-template-columns: 1fr;
       }
 
-      .toolbar,
-      .preview-top {
-        position: static;
+      .workspace-right {
+        grid-column: auto;
       }
     }
 
@@ -657,6 +1066,15 @@
         align-items: stretch;
       }
 
+      .preview-top {
+        align-items: stretch;
+        flex-direction: column;
+      }
+
+      .preview-actions {
+        justify-content: flex-start;
+      }
+
       .phone-frame {
         overflow-x: auto;
       }
@@ -665,14 +1083,10 @@
 </head>
 <body>
   <main class="app">
-    <section class="workspace">
+    <section class="workspace workspace-left" aria-label="获取与导入">
       <div class="panel toolbar">
-        <h1>消息图片排版工具</h1>
-        <div class="actions">
-          <button class="btn" id="downloadBtn" type="button">下载 PNG</button>
-          <button class="btn secondary" id="renderBtn" type="button">生成预览图</button>
-          <button class="btn secondary" id="clearBtn" type="button">清空消息</button>
-        </div>
+        <h1>获取与导入</h1>
+        <p class="column-intro">连接 Message、抓取或翻译内容，并整理要放入示例图的消息。</p>
       </div>
 
       <div class="panel">
@@ -697,6 +1111,105 @@
               <input id="defaultTime" value="5/26 18:03" placeholder="5/26 18:03">
             </div>
           </div>
+        </section>
+
+        <section class="section">
+          <div class="section-title">
+            <h2>Message 导入</h2>
+            <a
+              id="openMessageSiteBtn"
+              class="btn secondary"
+              href="https://message.nogizaka46.com/"
+              target="_blank"
+              rel="noopener noreferrer"
+            >打开乃木坂46 Message</a>
+          </div>
+
+          <div class="grid">
+            <div class="field full">
+              <label for="messageService">站点</label>
+              <select id="messageService">
+                <option value="nogizaka">乃木坂46 Message</option>
+                <option value="hinatazaka">日向坂46 Message</option>
+              </select>
+            </div>
+            <div class="field full">
+              <label for="messageToken">Bearer Token</label>
+              <div class="key-row">
+                <input id="messageToken" type="password" autocomplete="off" placeholder="粘贴 Bearer 后面的 Token">
+                <button class="btn" id="connectMessageBtn" type="button">连接账号</button>
+                <button class="btn secondary" id="refreshGroupsBtn" type="button" disabled>刷新成员</button>
+              </div>
+            </div>
+            <div class="field full">
+              <label for="extensionPairingCode">当前 Chrome 扩展持久配对码（只需配置一次）</label>
+              <div class="key-row">
+                <input id="extensionPairingCode" type="text" readonly placeholder="启动本地服务后生成">
+                <button class="btn secondary" id="copyPairingCodeBtn" type="button" disabled>复制配对码</button>
+              </div>
+            </div>
+            <label class="checkline">
+              <input id="rememberMessageToken" type="checkbox">
+              <span>在当前浏览器保存 Token（仅限个人设备）</span>
+            </label>
+            <div class="field">
+              <button class="btn danger" id="forgetMessageTokenBtn" type="button" disabled>删除已保存 Token</button>
+            </div>
+            <div class="field full">
+              <label for="messageGroup">成员</label>
+              <select id="messageGroup" disabled>
+                <option value="">请先连接账号</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="messageFrom">起始时间</label>
+              <input id="messageFrom" type="datetime-local">
+            </div>
+            <div class="field">
+              <label for="messageUntil">结束时间（可选）</label>
+              <input id="messageUntil" type="datetime-local">
+            </div>
+            <div class="field">
+              <label for="messageMax">最多抓取</label>
+              <input id="messageMax" type="number" min="1" max="2000" value="10">
+            </div>
+            <label class="checkline">
+              <input id="archiveMedia" type="checkbox" checked>
+              <span>保存原始媒体到本地归档</span>
+            </label>
+            <div class="field">
+              <label for="importTranslationProvider">翻译服务</label>
+              <select id="importTranslationProvider">
+                <option value="none">不翻译</option>
+                <option value="openai">OpenAI（ChatGPT 系列 API）</option>
+                <option value="deepseek" selected>DeepSeek API</option>
+              </select>
+            </div>
+            <label class="checkline">
+              <input id="autoTranslateImports" type="checkbox" checked>
+              <span>抓取后自动翻译正文</span>
+            </label>
+            <div class="field">
+              <label for="importPreviewTextMode">预览文字</label>
+              <select id="importPreviewTextMode">
+                <option value="both">日文原文 + 中文译文</option>
+                <option value="translation" selected>仅中文译文</option>
+                <option value="original">仅日文原文</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="actions" style="margin-top: 12px;">
+            <button class="btn" id="fetchMessagesBtn" type="button" disabled>抓取消息</button>
+            <button class="btn secondary" id="translateImportsBtn" type="button" disabled>翻译已勾选</button>
+            <button class="btn secondary" id="downloadImportMediaBtn" type="button" disabled>下载已勾选媒体 ZIP</button>
+            <button class="btn secondary" id="selectAllImportsBtn" type="button" disabled>全选/取消</button>
+            <button class="btn secondary" id="replaceImportsBtn" type="button" disabled>替换预览</button>
+            <button class="btn secondary" id="appendImportsBtn" type="button" disabled>追加到预览</button>
+          </div>
+
+          <div class="ai-status" id="messageImportStatus">请通过 start.bat 启动本地服务后连接账号。</div>
+          <div class="import-results" id="messageImportResults"></div>
         </section>
 
         <section class="section">
@@ -771,6 +1284,7 @@
               <button class="active" data-type="text" type="button">文字</button>
               <button data-type="photo" type="button">照片</button>
               <button data-type="video" type="button">视频</button>
+              <button data-type="audio" type="button">音频</button>
             </div>
           </div>
 
@@ -780,8 +1294,8 @@
               <input id="messageTime" placeholder="5/26 20:17">
             </div>
             <div class="field media-only">
-              <label for="mediaInput">图片/视频封面</label>
-              <input id="mediaInput" type="file" accept="image/*,video/*">
+              <label for="mediaInput">图片、视频或音频文件</label>
+              <input id="mediaInput" type="file" accept="image/*,video/*,audio/*">
             </div>
             <div class="field full">
               <label for="messageText">内容</label>
@@ -808,10 +1322,16 @@
       </div>
     </section>
 
-    <section class="preview-shell">
+    <section class="preview-shell" aria-label="示例图预览">
       <div class="panel preview-top">
+        <div class="preview-heading">
+          <strong>示例图</strong>
+          <span>居中实时预览</span>
+        </div>
         <div class="preview-actions">
-          <button class="btn" id="downloadBtnTop" type="button">下载 PNG</button>
+          <button class="btn" id="downloadBtn" type="button">下载 PNG</button>
+          <button class="btn secondary" id="renderBtn" type="button">生成预览图</button>
+          <button class="btn secondary" id="clearBtn" type="button">清空消息</button>
           <button class="btn secondary" id="addSampleBtn" type="button">加入示例</button>
         </div>
       </div>
@@ -820,6 +1340,322 @@
       </div>
       <div class="panel export-result" id="exportResult">
         <img id="exportImage" alt="导出的消息图片">
+      </div>
+    </section>
+
+    <section class="workspace workspace-right" aria-label="Telegram 同步与后台">
+      <div class="panel toolbar">
+        <h1>Telegram 同步与后台</h1>
+        <p class="column-intro">配置频道或私聊目标，启动自动同步，并处理失败与去重记录。</p>
+      </div>
+
+      <div class="panel">
+        <section class="section">
+          <div class="section-title">
+            <h2>Telegram Bot 同步</h2>
+          </div>
+
+          <div class="grid">
+            <div class="field full">
+              <label for="telegramBotToken">Bot Token（可留空使用本地配置）</label>
+              <div class="key-row">
+                <input id="telegramBotToken" type="password" autocomplete="off" placeholder="留空则使用 config.local.json">
+                <button class="btn secondary" id="testTelegramBtn" type="button">测试连接</button>
+                <button class="btn danger" id="forgetTelegramBtn" type="button">删除浏览器配置</button>
+              </div>
+            </div>
+            <div class="field full">
+              <label for="telegramChatId">Chat ID 或频道用户名（可填写多个）</label>
+              <div class="key-row">
+                <input id="telegramChatId" type="text" autocomplete="off" list="telegramChatOptions" placeholder="例如 @channelname, 123456789（用逗号分隔）">
+                <button class="btn secondary" id="loadTelegramChatsBtn" type="button">读取最近会话</button>
+              </div>
+              <datalist id="telegramChatOptions"></datalist>
+              <div class="hint">频道和私聊可使用同一个 Bot；多个目标请用逗号、分号或空格分隔。</div>
+            </div>
+            <label class="checkline">
+              <input id="rememberTelegramConfig" type="checkbox">
+              <span>在当前浏览器保存 Bot Token 和目标列表（仅限个人设备）</span>
+            </label>
+            <label class="checkline">
+              <input id="autoSyncTelegram" type="checkbox">
+              <span>抓取并完成翻译后自动同步</span>
+            </label>
+            <label class="checkline">
+              <input id="protectTelegramContent" type="checkbox" checked>
+              <span>保护 Telegram 内容（禁止转发和保存）</span>
+            </label>
+          </div>
+
+          <div class="actions" style="margin-top: 12px;">
+            <button class="btn" id="syncTelegramBtn" type="button" disabled>同步已勾选到 Telegram</button>
+          </div>
+
+          <div class="ai-status" id="telegramStatus">填写 Bot Token 和至少一个目标后测试连接。测试不会发送消息。</div>
+        </section>
+
+        <section class="section" aria-labelledby="telegramRoutingHeading">
+          <div class="section-title">
+            <h2 id="telegramRoutingHeading">Telegram 分流与每日报告</h2>
+          </div>
+          <p class="hint">
+            抓取内容、后台通知、Token 提醒和每日报告使用独立目标。设置保存在本机配置中，后台重启后仍然有效。
+          </p>
+          <div class="grid" style="margin-top: 12px;">
+            <div class="field full">
+              <label for="telegramContentTargets">抓取内容目标</label>
+              <input id="telegramContentTargets" type="text" autocomplete="off" placeholder="例如 @example_channel">
+              <div class="hint">成员文字、图片、视频和译文只发送到这里。</div>
+            </div>
+            <div class="field full">
+              <label for="telegramNotificationTargets">后台系统通知目标</label>
+              <input id="telegramNotificationTargets" type="text" autocomplete="off" placeholder="例如 123456789">
+              <div class="hint">启动状态、Token 失效、连续失败等通知发送到这里。</div>
+            </div>
+            <div class="field full">
+              <label for="telegramTokenWarningTargets">Token 即将过期提醒目标</label>
+              <input id="telegramTokenWarningTargets" type="text" autocomplete="off" placeholder="例如 123456789">
+            </div>
+            <div class="field full">
+              <label for="telegramReportTargets">每日报告目标</label>
+              <input id="telegramReportTargets" type="text" autocomplete="off" placeholder="例如 123456789">
+            </div>
+            <label class="checkline">
+              <input id="telegramDailyReportEnabled" type="checkbox" checked>
+              <span>启用每日运行报告</span>
+            </label>
+            <div class="field">
+              <label for="telegramDailyReportTime">发送时间</label>
+              <input id="telegramDailyReportTime" type="time" value="12:00" disabled>
+              <div class="hint">北京时间；统计前一日 12:00 至当日 12:00。</div>
+            </div>
+          </div>
+          <div class="actions" style="margin-top: 12px;">
+            <button class="btn" id="saveTelegramRoutingBtn" type="button">保存分流设置</button>
+            <button class="btn secondary" id="sendDueDailyReportBtn" type="button">检查并补发日报</button>
+            <button class="btn secondary" id="refreshTelegramRoutingBtn" type="button">刷新状态</button>
+          </div>
+          <div class="ai-status" id="telegramRoutingStatus" style="white-space: pre-wrap;">正在读取分流和日报状态...</div>
+        </section>
+
+        <section class="section" aria-labelledby="telegramTemplateHeading">
+          <div class="section-title">
+            <h2 id="telegramTemplateHeading">Telegram 推送格式模板</h2>
+          </div>
+          <p class="hint">
+            模板只替换允许的变量，不执行代码。文字消息和图片/视频可以使用不同格式，保存后后台立即使用。
+          </p>
+          <div class="grid" style="margin-top: 12px;">
+            <label class="checkline">
+              <input id="telegramTemplateEnabled" type="checkbox" checked>
+              <span>启用自定义推送模板</span>
+            </label>
+            <label class="checkline">
+              <input id="telegramTemplateShowTimestamp" type="checkbox" checked>
+              <span>显示发布时间</span>
+            </label>
+            <label class="checkline">
+              <input id="telegramTemplateShowTranslation" type="checkbox" checked>
+              <span>显示中文译文</span>
+            </label>
+            <label class="checkline">
+              <input id="telegramTemplateShowOriginal" type="checkbox" checked>
+              <span>保留日文原文</span>
+            </label>
+            <div class="field full">
+              <label for="telegramTextTemplate">文字消息模板</label>
+              <textarea id="telegramTextTemplate" spellcheck="false"></textarea>
+            </div>
+            <div class="field full">
+              <label for="telegramMediaTemplate">图片 / 视频模板</label>
+              <textarea id="telegramMediaTemplate" spellcheck="false"></textarea>
+            </div>
+            <div class="field full">
+              <label for="telegramTemplatePreviewType">预览类型</label>
+              <select id="telegramTemplatePreviewType">
+                <option value="text">文字</option>
+                <option value="photo">图片</option>
+                <option value="video">视频</option>
+              </select>
+            </div>
+          </div>
+          <p class="hint" style="margin-top: 10px; white-space: pre-wrap;">变量：{member_name} {published_at} {translated_text} {original_text} {message_type} {service_name} {media_count} {message_id}
+条件区块示例：{{#translation}}只有存在译文时显示{{/translation}}</p>
+          <div class="actions" style="margin-top: 12px;">
+            <button class="btn" id="saveTelegramTemplateBtn" type="button">保存模板</button>
+            <button class="btn secondary" id="restoreTelegramTemplateBtn" type="button">恢复默认</button>
+            <button class="btn secondary" id="testTelegramTemplateBtn" type="button">发送测试到个人目标</button>
+            <button class="btn secondary" id="refreshTelegramTemplateBtn" type="button">重新读取</button>
+          </div>
+          <div class="ai-status" id="telegramTemplateStatus">正在读取推送模板...</div>
+          <div class="operation-card" style="margin-top: 12px;">
+            <h3 class="operation-card-title">实时预览</h3>
+            <p class="operation-copy" id="telegramTemplatePreview" aria-live="polite">正在生成预览...</p>
+          </div>
+        </section>
+
+        <section class="section" aria-labelledby="telegramConsoleHeading">
+          <div class="section-title">
+            <h2 id="telegramConsoleHeading">Telegram Bot 按钮控制台</h2>
+          </div>
+          <p class="hint">
+            只允许管理员在 Bot 私聊中使用。发送 /panel 打开按钮菜单；群组、频道和其他用户不能执行控制操作。
+          </p>
+          <div class="field full" style="margin-top: 12px;">
+            <label for="telegramConsoleBotToken">控制台专用 Bot Token（可选）</label>
+            <input id="telegramConsoleBotToken" type="password" autocomplete="off" placeholder="留空则使用当前推送 Bot">
+            <p class="hint">仅当当前 Bot 已被其他程序轮询时需要。保存到本机配置，状态接口不会返回 Token。</p>
+          </div>
+          <div class="actions" style="margin-top: 12px;">
+            <button class="btn" id="saveTelegramConsoleBotBtn" type="button">保存专用控制 Bot</button>
+            <button class="btn secondary" id="clearTelegramConsoleBotBtn" type="button">改回推送 Bot</button>
+            <button class="btn secondary" id="refreshTelegramConsoleBtn" type="button">刷新控制台状态</button>
+          </div>
+          <div class="ai-status" id="telegramConsoleStatus" style="white-space: pre-wrap;">正在读取 Bot 控制台状态...</div>
+        </section>
+
+        <section class="section" aria-labelledby="tokenMaintenanceHeading">
+          <div class="section-title">
+            <h2 id="tokenMaintenanceHeading">Message Token 自动维护</h2>
+            <button class="btn secondary" id="refreshTokenMaintenanceBtn" type="button">刷新状态</button>
+          </div>
+          <p class="hint">
+            复用你日常 Chrome 中唯一的 Message 登录。扩展在 Chrome 启动时检查一次，到期前只打开不激活的临时标签页自动续期；不会启动第二个浏览器或切换前台页面。
+          </p>
+          <div class="settings-grid" style="margin-top: 12px;">
+            <label class="checkline">
+              <input id="tokenMaintenanceEnabled" type="checkbox">
+              <span>启用 Token 自动维护总开关</span>
+            </label>
+            <label class="checkline">
+              <input id="tokenMaintenanceNotifySuccess" type="checkbox" checked>
+              <span>刷新成功后发送私人通知</span>
+            </label>
+            <label class="checkline">
+              <input id="tokenMaintenanceNogizakaEnabled" type="checkbox" checked>
+              <span>维护乃木坂46 Token</span>
+            </label>
+            <label class="checkline">
+              <input id="tokenMaintenanceHinatazakaEnabled" type="checkbox" checked>
+              <span>维护日向坂46 Token</span>
+            </label>
+            <div class="field full">
+              <label for="tokenMaintenanceMinutes">到期前多少分钟开始刷新（5–60）</label>
+              <input id="tokenMaintenanceMinutes" type="number" min="5" max="60" step="1" value="15">
+            </div>
+          </div>
+          <div class="actions" style="margin-top: 12px;">
+            <button class="btn" id="saveTokenMaintenanceBtn" type="button">保存自动维护设置</button>
+            <button class="btn secondary" id="refreshNogizakaTokenBtn" type="button">乃木坂后台刷新</button>
+            <button class="btn secondary" id="refreshHinatazakaTokenBtn" type="button">日向坂后台刷新</button>
+          </div>
+          <div class="actions" style="margin-top: 8px;">
+            <button class="btn secondary" id="loginNogizakaTokenBtn" type="button">当前 Chrome 打开乃木坂</button>
+            <button class="btn secondary" id="loginHinatazakaTokenBtn" type="button">当前 Chrome 打开日向坂</button>
+          </div>
+          <p class="hint" style="margin-top: 10px;">
+            请把上方持久配对码粘贴到 v1.3.0 扩展并点击“保存并启用”。Chrome 完全关闭时会暂停；下次启动后自动补查。完整 Token 不会显示在网页或 Telegram。
+          </p>
+          <div class="ai-status" id="tokenMaintenanceStatus" style="white-space: pre-wrap;">正在读取 Token 自动维护状态...</div>
+        </section>
+
+        <section class="section" aria-labelledby="blogRssHeading">
+          <div class="section-title">
+            <h2 id="blogRssHeading">乃木坂46 Blog RSS</h2>
+            <button class="btn secondary" id="refreshBlogRssBtn" type="button">刷新状态</button>
+          </div>
+          <p class="hint">
+            定时抓取成员博客 RSS，自动翻译、生成分页 PNG、保存本地留档并发送到内容频道。首次启用只建立历史基线，不会把旧博客全部灌入 Telegram。
+          </p>
+          <div class="settings-grid" style="margin-top: 12px;">
+            <label class="checkline">
+              <input id="blogRssEnabled" type="checkbox">
+              <span>启用 Blog RSS 自动监控</span>
+            </label>
+            <label class="checkline">
+              <input id="blogRssAutoSend" type="checkbox" checked>
+              <span>翻译排版后自动发送 Telegram</span>
+            </label>
+            <label class="checkline">
+              <input id="blogRssRenderPng" type="checkbox" checked>
+              <span>自动生成并留档分页 PNG</span>
+            </label>
+            <div class="field full">
+              <label for="blogRssUrls">RSS 地址（每行一个）</label>
+              <textarea id="blogRssUrls" rows="3">https://rsshub.yuk15n0w.asia/nogizaka46/blog</textarea>
+            </div>
+            <div class="field">
+              <label for="blogRssInterval">检查间隔（秒）</label>
+              <input id="blogRssInterval" type="number" min="60" max="86400" step="30" value="300">
+            </div>
+            <div class="field">
+              <label for="blogRssTheme">自动图片模板</label>
+              <select id="blogRssTheme">
+                <option value="official">官网风格</option>
+                <option value="violet">Nogizaka</option>
+                <option value="sakura">Sakura</option>
+                <option value="ink">Ink</option>
+              </select>
+            </div>
+          </div>
+          <div class="actions" style="margin-top: 12px;">
+            <button class="btn" id="saveBlogRssBtn" type="button">保存 Blog 设置</button>
+            <button class="btn" id="startBlogRssBtn" type="button">启动 Blog 监控</button>
+            <button class="btn secondary" id="runBlogRssBtn" type="button">立即检查</button>
+            <button class="btn danger" id="stopBlogRssBtn" type="button">停止 Blog 监控</button>
+            <a class="btn secondary" href="/blog-studio/" target="_blank" rel="noopener">打开 Blog 排版与 PNG 工作台</a>
+          </div>
+          <div class="ai-status" id="blogRssStatus" style="white-space: pre-wrap;">正在读取 Blog RSS 状态...</div>
+          <div class="operation-list" id="blogRssEntries" aria-live="polite" style="margin-top: 12px;"></div>
+        </section>
+
+        <section class="section">
+          <div class="section-title">
+            <h2>后台持续抓取（实验）</h2>
+          </div>
+          <p class="hint">
+            一键模式会自动发现两个站点全部付费且有效的订阅，新订阅自动加入、
+            取消订阅自动停止；抓取后保存媒体、翻译并发送到全部 Telegram 目标。
+            官网 Token 捕获成功后会使用 Windows DPAPI 加密保存。
+          </p>
+          <div class="actions" style="margin-top: 12px;">
+            <button class="btn" id="enableAutoSubscribedBtn" type="button">一键启用全部付费订阅自动同步</button>
+            <button class="btn" id="startWatchBtn" type="button">启动后台监控</button>
+            <button class="btn secondary" id="runWatchNowBtn" type="button">立即检查一次</button>
+            <button class="btn secondary" id="saveWatchTranslationBtn" type="button">将当前翻译设置用于后台</button>
+            <button class="btn danger" id="stopWatchBtn" type="button">停止后台监控</button>
+            <button class="btn secondary" id="refreshWatchBtn" type="button">刷新状态</button>
+          </div>
+          <div class="ai-status" id="watchStatus" style="white-space: pre-wrap;">正在读取后台状态...</div>
+        </section>
+
+        <section class="section">
+          <div class="section-title">
+            <h2>失败队列与 Telegram 投递记录</h2>
+            <button class="btn secondary" id="refreshOperationsBtn" type="button">刷新记录</button>
+          </div>
+          <p class="hint">
+            后台失败会自动重试；“状态不明”表示 Telegram 可能已经收到，强制重试前请先到目标会话确认。
+            投递账本用于去重，移除记录后同一消息才允许再次发送。
+          </p>
+          <div class="ai-status" id="operationsStatus">正在读取失败队列和投递记录...</div>
+          <div class="operations-grid">
+            <section class="operation-pane" aria-labelledby="failureQueueHeading">
+              <div class="operation-pane-head">
+                <h3 id="failureQueueHeading">失败队列</h3>
+                <span class="operation-count" id="failureQueueCount">读取中</span>
+              </div>
+              <div class="operation-list" id="failureQueue" aria-live="polite"></div>
+            </section>
+            <section class="operation-pane" aria-labelledby="deliveryLedgerHeading">
+              <div class="operation-pane-head">
+                <h3 id="deliveryLedgerHeading">Telegram 投递账本</h3>
+                <span class="operation-count" id="deliveryLedgerCount">读取中</span>
+              </div>
+              <div class="operation-list" id="deliveryLedger" aria-live="polite"></div>
+            </section>
+          </div>
+        </section>
       </div>
     </section>
   </main>
@@ -836,6 +1672,15 @@
       mediaDraft: null,
       ocrImageDataUrl: "",
       ocrImageName: "",
+      importedMessages: [],
+      importedMember: null,
+      importedGroup: null,
+      importedAvatarUrl: "",
+      messageSessionRevision: 0,
+      extensionStatusPolling: false,
+      telegramServerConfigured: false,
+      telegramServerChatIds: [],
+      telegramTemplateDefaults: null,
       messages: [
         {
           id: crypto.randomUUID(),
@@ -851,6 +1696,108 @@
       defaultTime: document.querySelector("#defaultTime"),
       avatarInput: document.querySelector("#avatarInput"),
       avatarPreview: document.querySelector("#avatarPreview"),
+      messageService: document.querySelector("#messageService"),
+      openMessageSiteBtn: document.querySelector("#openMessageSiteBtn"),
+      messageToken: document.querySelector("#messageToken"),
+      extensionPairingCode: document.querySelector("#extensionPairingCode"),
+      copyPairingCodeBtn: document.querySelector("#copyPairingCodeBtn"),
+      rememberMessageToken: document.querySelector("#rememberMessageToken"),
+      forgetMessageTokenBtn: document.querySelector("#forgetMessageTokenBtn"),
+      connectMessageBtn: document.querySelector("#connectMessageBtn"),
+      refreshGroupsBtn: document.querySelector("#refreshGroupsBtn"),
+      messageGroup: document.querySelector("#messageGroup"),
+      messageFrom: document.querySelector("#messageFrom"),
+      messageUntil: document.querySelector("#messageUntil"),
+      messageMax: document.querySelector("#messageMax"),
+      archiveMedia: document.querySelector("#archiveMedia"),
+      importTranslationProvider: document.querySelector("#importTranslationProvider"),
+      autoTranslateImports: document.querySelector("#autoTranslateImports"),
+      importPreviewTextMode: document.querySelector("#importPreviewTextMode"),
+      fetchMessagesBtn: document.querySelector("#fetchMessagesBtn"),
+      translateImportsBtn: document.querySelector("#translateImportsBtn"),
+      downloadImportMediaBtn: document.querySelector("#downloadImportMediaBtn"),
+      selectAllImportsBtn: document.querySelector("#selectAllImportsBtn"),
+      replaceImportsBtn: document.querySelector("#replaceImportsBtn"),
+      appendImportsBtn: document.querySelector("#appendImportsBtn"),
+      messageImportStatus: document.querySelector("#messageImportStatus"),
+      messageImportResults: document.querySelector("#messageImportResults"),
+      startWatchBtn: document.querySelector("#startWatchBtn"),
+      enableAutoSubscribedBtn: document.querySelector("#enableAutoSubscribedBtn"),
+      runWatchNowBtn: document.querySelector("#runWatchNowBtn"),
+      saveWatchTranslationBtn: document.querySelector("#saveWatchTranslationBtn"),
+      stopWatchBtn: document.querySelector("#stopWatchBtn"),
+      refreshWatchBtn: document.querySelector("#refreshWatchBtn"),
+      watchStatus: document.querySelector("#watchStatus"),
+      refreshOperationsBtn: document.querySelector("#refreshOperationsBtn"),
+      operationsStatus: document.querySelector("#operationsStatus"),
+      failureQueue: document.querySelector("#failureQueue"),
+      failureQueueCount: document.querySelector("#failureQueueCount"),
+      deliveryLedger: document.querySelector("#deliveryLedger"),
+      deliveryLedgerCount: document.querySelector("#deliveryLedgerCount"),
+      telegramBotToken: document.querySelector("#telegramBotToken"),
+      telegramChatId: document.querySelector("#telegramChatId"),
+      rememberTelegramConfig: document.querySelector("#rememberTelegramConfig"),
+      autoSyncTelegram: document.querySelector("#autoSyncTelegram"),
+      protectTelegramContent: document.querySelector("#protectTelegramContent"),
+      testTelegramBtn: document.querySelector("#testTelegramBtn"),
+      loadTelegramChatsBtn: document.querySelector("#loadTelegramChatsBtn"),
+      telegramChatOptions: document.querySelector("#telegramChatOptions"),
+      forgetTelegramBtn: document.querySelector("#forgetTelegramBtn"),
+      syncTelegramBtn: document.querySelector("#syncTelegramBtn"),
+      telegramStatus: document.querySelector("#telegramStatus"),
+      telegramContentTargets: document.querySelector("#telegramContentTargets"),
+      telegramNotificationTargets: document.querySelector("#telegramNotificationTargets"),
+      telegramTokenWarningTargets: document.querySelector("#telegramTokenWarningTargets"),
+      telegramReportTargets: document.querySelector("#telegramReportTargets"),
+      telegramDailyReportEnabled: document.querySelector("#telegramDailyReportEnabled"),
+      telegramDailyReportTime: document.querySelector("#telegramDailyReportTime"),
+      saveTelegramRoutingBtn: document.querySelector("#saveTelegramRoutingBtn"),
+      sendDueDailyReportBtn: document.querySelector("#sendDueDailyReportBtn"),
+      refreshTelegramRoutingBtn: document.querySelector("#refreshTelegramRoutingBtn"),
+      telegramRoutingStatus: document.querySelector("#telegramRoutingStatus"),
+      telegramTemplateEnabled: document.querySelector("#telegramTemplateEnabled"),
+      telegramTemplateShowTimestamp: document.querySelector("#telegramTemplateShowTimestamp"),
+      telegramTemplateShowTranslation: document.querySelector("#telegramTemplateShowTranslation"),
+      telegramTemplateShowOriginal: document.querySelector("#telegramTemplateShowOriginal"),
+      telegramTextTemplate: document.querySelector("#telegramTextTemplate"),
+      telegramMediaTemplate: document.querySelector("#telegramMediaTemplate"),
+      telegramTemplatePreviewType: document.querySelector("#telegramTemplatePreviewType"),
+      saveTelegramTemplateBtn: document.querySelector("#saveTelegramTemplateBtn"),
+      restoreTelegramTemplateBtn: document.querySelector("#restoreTelegramTemplateBtn"),
+      testTelegramTemplateBtn: document.querySelector("#testTelegramTemplateBtn"),
+      refreshTelegramTemplateBtn: document.querySelector("#refreshTelegramTemplateBtn"),
+      telegramTemplateStatus: document.querySelector("#telegramTemplateStatus"),
+      telegramTemplatePreview: document.querySelector("#telegramTemplatePreview"),
+      refreshTelegramConsoleBtn: document.querySelector("#refreshTelegramConsoleBtn"),
+      telegramConsoleBotToken: document.querySelector("#telegramConsoleBotToken"),
+      saveTelegramConsoleBotBtn: document.querySelector("#saveTelegramConsoleBotBtn"),
+      clearTelegramConsoleBotBtn: document.querySelector("#clearTelegramConsoleBotBtn"),
+      telegramConsoleStatus: document.querySelector("#telegramConsoleStatus"),
+      tokenMaintenanceEnabled: document.querySelector("#tokenMaintenanceEnabled"),
+      tokenMaintenanceNotifySuccess: document.querySelector("#tokenMaintenanceNotifySuccess"),
+      tokenMaintenanceNogizakaEnabled: document.querySelector("#tokenMaintenanceNogizakaEnabled"),
+      tokenMaintenanceHinatazakaEnabled: document.querySelector("#tokenMaintenanceHinatazakaEnabled"),
+      tokenMaintenanceMinutes: document.querySelector("#tokenMaintenanceMinutes"),
+      saveTokenMaintenanceBtn: document.querySelector("#saveTokenMaintenanceBtn"),
+      refreshTokenMaintenanceBtn: document.querySelector("#refreshTokenMaintenanceBtn"),
+      refreshNogizakaTokenBtn: document.querySelector("#refreshNogizakaTokenBtn"),
+      refreshHinatazakaTokenBtn: document.querySelector("#refreshHinatazakaTokenBtn"),
+      loginNogizakaTokenBtn: document.querySelector("#loginNogizakaTokenBtn"),
+      loginHinatazakaTokenBtn: document.querySelector("#loginHinatazakaTokenBtn"),
+      tokenMaintenanceStatus: document.querySelector("#tokenMaintenanceStatus"),
+      blogRssEnabled: document.querySelector("#blogRssEnabled"),
+      blogRssAutoSend: document.querySelector("#blogRssAutoSend"),
+      blogRssRenderPng: document.querySelector("#blogRssRenderPng"),
+      blogRssUrls: document.querySelector("#blogRssUrls"),
+      blogRssInterval: document.querySelector("#blogRssInterval"),
+      blogRssTheme: document.querySelector("#blogRssTheme"),
+      saveBlogRssBtn: document.querySelector("#saveBlogRssBtn"),
+      startBlogRssBtn: document.querySelector("#startBlogRssBtn"),
+      runBlogRssBtn: document.querySelector("#runBlogRssBtn"),
+      stopBlogRssBtn: document.querySelector("#stopBlogRssBtn"),
+      refreshBlogRssBtn: document.querySelector("#refreshBlogRssBtn"),
+      blogRssStatus: document.querySelector("#blogRssStatus"),
+      blogRssEntries: document.querySelector("#blogRssEntries"),
       apiProvider: document.querySelector("#apiProvider"),
       apiKeyLabel: document.querySelector("#apiKeyLabel"),
       openaiKey: document.querySelector("#openaiKey"),
@@ -878,7 +1825,6 @@
       clearBtn: document.querySelector("#clearBtn"),
       renderBtn: document.querySelector("#renderBtn"),
       downloadBtn: document.querySelector("#downloadBtn"),
-      downloadBtnTop: document.querySelector("#downloadBtnTop"),
       addSampleBtn: document.querySelector("#addSampleBtn"),
       preview: document.querySelector("#preview"),
       messageList: document.querySelector("#messageList"),
@@ -891,7 +1837,8 @@
     const typeLabel = {
       text: "文字",
       photo: "照片",
-      video: "视频"
+      video: "视频",
+      audio: "音频"
     };
 
     const OPENAI_KEY_STORAGE = "n46mesg-openai-api-key";
@@ -900,8 +1847,32 @@
     const AI_PROVIDER_STORAGE = "n46mesg-api-provider";
     const DEEPSEEK_KEY_STORAGE = "n46mesg-deepseek-api-key";
     const DEEPSEEK_MODEL_STORAGE = "n46mesg-deepseek-model";
-    const DEFAULT_DEEPSEEK_MODEL = "deepseek-v4-flash";
+    const DEFAULT_DEEPSEEK_MODEL = "deepseek-v4-pro";
+    const IMPORT_TRANSLATION_PROVIDER_STORAGE = "n46mesg-import-translation-provider";
+    const AUTO_TRANSLATE_IMPORTS_STORAGE = "n46mesg-auto-translate-imports";
+    const IMPORT_PREVIEW_TEXT_MODE_STORAGE = "n46mesg-import-preview-text-mode";
+    const IMPORT_DEFAULTS_VERSION_STORAGE = "n46mesg-import-defaults-version";
+    const IMPORT_DEFAULTS_VERSION = "2";
+    const MESSAGE_TOKEN_STORAGE = "n46mesg-message-token";
+    const MESSAGE_SERVICE_STORAGE = "n46mesg-message-service";
+    const TELEGRAM_BOT_TOKEN_STORAGE = "n46mesg-telegram-bot-token";
+    const TELEGRAM_CHAT_ID_STORAGE = "n46mesg-telegram-chat-id";
+    const AUTO_SYNC_TELEGRAM_STORAGE = "n46mesg-auto-sync-telegram";
+    const PROTECT_TELEGRAM_CONTENT_STORAGE = "n46mesg-protect-telegram-content";
+    const MAX_TRANSLATION_MESSAGES = 200;
+    const TRANSLATION_BATCH_SIZE = 8;
     const LEGACY_DEFAULT_OPENAI_MODELS = new Set(["gpt-4.1-mini", "gpt-5-mini"]);
+    const LEGACY_DEFAULT_DEEPSEEK_MODELS = new Set(["deepseek-v4-flash"]);
+    const MESSAGE_SERVICES = {
+      nogizaka: {
+        label: "乃木坂46",
+        url: "https://message.nogizaka46.com/"
+      },
+      hinatazaka: {
+        label: "日向坂46",
+        url: "https://message.hinatazaka46.com/"
+      }
+    };
     const AI_PROVIDERS = {
       openai: {
         label: "OpenAI",
@@ -923,25 +1894,8 @@
       }
     };
     const EXPORT_FONT_STACK = [
-      "-apple-system",
-      "BlinkMacSystemFont",
-      "\"Segoe UI\"",
-      "\"Noto Sans CJK JP\"",
-      "\"Noto Sans JP\"",
-      "\"Noto Sans CJK SC\"",
-      "\"Noto Sans SC\"",
-      "\"Source Han Sans JP\"",
-      "\"Source Han Sans SC\"",
-      "\"Hiragino Sans\"",
-      "\"Yu Gothic UI\"",
-      "\"Yu Gothic\"",
-      "Meiryo",
-      "\"Microsoft YaHei UI\"",
-      "\"Microsoft YaHei\"",
-      "Arial",
-      "sans-serif"
-    ].join(", ");
-    const EXPORT_MESSAGE_FONT_STACK = [
+      "\"Nogizaka Message Noto Sans JP\"",
+      "\"Bundled Noto Sans SC\"",
       "\"Noto Sans CJK SC\"",
       "\"Noto Sans SC\"",
       "\"Source Han Sans SC\"",
@@ -954,17 +1908,18 @@
       "\"Yu Gothic UI\"",
       "\"Yu Gothic\"",
       "Meiryo",
-      "\"Segoe UI\"",
-      "Arial",
       "sans-serif"
     ].join(", ");
+    const EXPORT_MESSAGE_FONT_STACK = EXPORT_FONT_STACK;
     const MESSAGE_FONT_SIZE = 13;
-    const MESSAGE_LINE_HEIGHT = 29;
+    const MESSAGE_LINE_HEIGHT = 23;
     const MESSAGE_LETTER_SPACING = 0.33;
     const PHOTO_MAX_WIDTH = 268;
     const PHOTO_MAX_HEIGHT = 360;
     const VIDEO_WIDTH = 202;
     const VIDEO_HEIGHT = 360;
+    const AUDIO_HEIGHT = 127;
+    const AUDIO_MESSAGE_TYPES = new Set(["audio", "voice", "sound"]);
 
     const defaultAvatarSvg = encodeURIComponent(`
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
@@ -1021,6 +1976,2146 @@
       els.ocrStatus.className = `ai-status ${tone}`.trim();
     }
 
+    function setImportStatus(text, tone = "") {
+      els.messageImportStatus.textContent = text;
+      els.messageImportStatus.className = `ai-status ${tone}`.trim();
+    }
+
+    function setTelegramStatus(text, tone = "") {
+      els.telegramStatus.textContent = text;
+      els.telegramStatus.className = `ai-status ${tone}`.trim();
+    }
+
+    function setTelegramRoutingStatus(text, tone = "") {
+      els.telegramRoutingStatus.textContent = text;
+      els.telegramRoutingStatus.className = `ai-status ${tone}`.trim();
+    }
+
+    function routingTargets(value, fallback = []) {
+      const targets = Array.isArray(value) ? value.map(String).filter(Boolean) : [];
+      return targets.length ? targets : fallback;
+    }
+
+    function reportRunLabel(value) {
+      return {
+        sent: "发送成功",
+        sending: "正在发送",
+        retrying: "等待重试",
+        failed: "重试已停止",
+        uncertain: "发送结果不确定"
+      }[value] || value || "尚未发送";
+    }
+
+    function renderTelegramRouting(data, fillInputs = true) {
+      const contentTargets = routingTargets(data.content_targets);
+      const notificationTargets = routingTargets(data.notification_targets);
+      const tokenTargets = routingTargets(
+        data.token_expiry_warning_targets,
+        notificationTargets
+      );
+      const reportTargets = routingTargets(data.report_targets, notificationTargets);
+      const report = data.daily_report || {};
+      const reportStatus = report.status || {};
+      const lastRun = reportStatus.last_run || null;
+      const totals = reportStatus.current_period_totals || {};
+      if (fillInputs) {
+        els.telegramContentTargets.value = contentTargets.join(", ");
+        els.telegramNotificationTargets.value = notificationTargets.join(", ");
+        els.telegramTokenWarningTargets.value = tokenTargets.join(", ");
+        els.telegramReportTargets.value = reportTargets.join(", ");
+        els.telegramDailyReportEnabled.checked = report.enabled !== false;
+        els.telegramDailyReportTime.value = report.time || "12:00";
+      }
+      const lines = [
+        `抓取内容 → ${contentTargets.join("、")}`,
+        `后台通知 → ${notificationTargets.join("、")}`,
+        `Token 提醒 → ${tokenTargets.join("、")}`,
+        `每日报告 → ${reportTargets.join("、")}（${report.enabled === false ? "已关闭" : "每天 12:00"}）`,
+        `统计窗口：前一日 12:00 至当日 12:00（北京时间）`,
+        `下一次计划：${reportStatus.next_report_at || "—"}`,
+        `当前周期：成功 ${totals.sent || 0}、文字 ${totals.text || 0}、图片 ${totals.photo || 0}、视频 ${totals.video || 0}、失败 ${totals.failed || 0}、重复 ${totals.duplicate || 0}`,
+        lastRun
+          ? `上次日报：${lastRun.period_key} · ${reportRunLabel(lastRun.status)} · 尝试 ${lastRun.attempts || 0} 次${lastRun.sent_at ? ` · ${lastRun.sent_at}` : ""}`
+          : "上次日报：尚未发送"
+      ];
+      if (lastRun?.error) lines.push(`上次错误：${lastRun.error}`);
+      if (!data.bot_configured) lines.push("提示：本机尚未保存 Bot Token，分流可先保存，但后台暂时不能发送。");
+      const failed = lastRun && ["failed", "uncertain"].includes(lastRun.status);
+      setTelegramRoutingStatus(lines.join("\n"), failed ? "error" : "ok");
+      state.telegramServerChatIds = contentTargets;
+      if (!localStorage.getItem(TELEGRAM_CHAT_ID_STORAGE)) {
+        els.telegramChatId.value = contentTargets.join(", ");
+      }
+    }
+
+    async function refreshTelegramRouting(fillInputs = true) {
+      try {
+        const data = await localApi("/api/telegram/routing");
+        renderTelegramRouting(data, fillInputs);
+      } catch (error) {
+        setTelegramRoutingStatus(error.message || "无法读取 Telegram 分流设置。", "error");
+      }
+    }
+
+    async function saveTelegramRouting() {
+      const contentTargets = splitTelegramChatIds(els.telegramContentTargets.value);
+      const notificationTargets = splitTelegramChatIds(els.telegramNotificationTargets.value);
+      const tokenTargets = splitTelegramChatIds(els.telegramTokenWarningTargets.value);
+      const reportTargets = splitTelegramChatIds(els.telegramReportTargets.value);
+      if (!contentTargets.length || !notificationTargets.length || !tokenTargets.length || !reportTargets.length) {
+        setTelegramRoutingStatus("四类 Telegram 目标都至少需要填写一个 Chat ID 或 @频道用户名。", "error");
+        return;
+      }
+      setButtonBusy(els.saveTelegramRoutingBtn, true, "保存中...");
+      try {
+        const data = await localApi("/api/telegram/routing", {
+          method: "POST",
+          body: JSON.stringify({
+            content_targets: contentTargets,
+            notification_targets: notificationTargets,
+            token_expiry_warning_targets: tokenTargets,
+            report_targets: reportTargets,
+            protect_content: els.protectTelegramContent.checked,
+            report_enabled: els.telegramDailyReportEnabled.checked
+          })
+        });
+        renderTelegramRouting(data, true);
+        setTelegramRoutingStatus(`${els.telegramRoutingStatus.textContent}\n分流设置已保存并通知后台重新加载。`, "ok");
+      } catch (error) {
+        setTelegramRoutingStatus(error.message || "Telegram 分流设置保存失败。", "error");
+      } finally {
+        setButtonBusy(els.saveTelegramRoutingBtn, false, "保存中...");
+      }
+    }
+
+    async function sendDueDailyReport() {
+      setButtonBusy(els.sendDueDailyReportBtn, true, "检查中...");
+      try {
+        const status = await localApi("/api/reports/daily/send-due", {
+          method: "POST",
+          body: JSON.stringify({ check: true })
+        });
+        await refreshTelegramRouting(false);
+        const lastRun = status.last_run;
+        if (lastRun?.status === "sent") {
+          setTelegramRoutingStatus(
+            `${els.telegramRoutingStatus.textContent}\n已完成检查：最近一期日报已发送，不会重复发送。`,
+            "ok"
+          );
+        }
+      } catch (error) {
+        setTelegramRoutingStatus(error.message || "检查补发日报失败。", "error");
+      } finally {
+        setButtonBusy(els.sendDueDailyReportBtn, false, "检查中...");
+      }
+    }
+
+    let telegramTemplatePreviewTimer = null;
+    let telegramTemplatePreviewRevision = 0;
+
+    function setTelegramTemplateStatus(text, tone = "") {
+      els.telegramTemplateStatus.textContent = text;
+      els.telegramTemplateStatus.className = `ai-status ${tone}`.trim();
+    }
+
+    function telegramTemplateSettingsFromInputs() {
+      return {
+        enabled: els.telegramTemplateEnabled.checked,
+        text_template: els.telegramTextTemplate.value,
+        media_template: els.telegramMediaTemplate.value,
+        show_original: els.telegramTemplateShowOriginal.checked,
+        show_translation: els.telegramTemplateShowTranslation.checked,
+        show_timestamp: els.telegramTemplateShowTimestamp.checked
+      };
+    }
+
+    function fillTelegramTemplateInputs(settings) {
+      els.telegramTemplateEnabled.checked = settings.enabled !== false;
+      els.telegramTextTemplate.value = settings.text_template || "";
+      els.telegramMediaTemplate.value = settings.media_template || "";
+      els.telegramTemplateShowOriginal.checked = settings.show_original !== false;
+      els.telegramTemplateShowTranslation.checked = settings.show_translation !== false;
+      els.telegramTemplateShowTimestamp.checked = settings.show_timestamp !== false;
+    }
+
+    async function requestTelegramTemplatePreview() {
+      const revision = ++telegramTemplatePreviewRevision;
+      try {
+        const data = await localApi("/api/telegram/template/preview", {
+          method: "POST",
+          body: JSON.stringify({
+            settings: telegramTemplateSettingsFromInputs(),
+            preview_type: els.telegramTemplatePreviewType.value
+          })
+        });
+        if (revision !== telegramTemplatePreviewRevision) return;
+        els.telegramTemplatePreview.textContent = data.rendered || "（模板没有生成内容）";
+        setTelegramTemplateStatus(
+          els.telegramTemplateEnabled.checked
+            ? "预览有效；点击“保存模板”后，后台后续推送立即使用。"
+            : "预览有效；自定义模板目前已关闭，实际推送会使用原有格式。",
+          "ok"
+        );
+      } catch (error) {
+        if (revision !== telegramTemplatePreviewRevision) return;
+        els.telegramTemplatePreview.textContent = "模板暂时无法预览。";
+        setTelegramTemplateStatus(error.message || "模板格式无效。", "error");
+      }
+    }
+
+    function scheduleTelegramTemplatePreview() {
+      window.clearTimeout(telegramTemplatePreviewTimer);
+      telegramTemplatePreviewTimer = window.setTimeout(
+        () => void requestTelegramTemplatePreview(),
+        250
+      );
+    }
+
+    async function refreshTelegramTemplate() {
+      setButtonBusy(els.refreshTelegramTemplateBtn, true, "读取中...");
+      try {
+        const data = await localApi("/api/telegram/template");
+        state.telegramTemplateDefaults = data.defaults || null;
+        fillTelegramTemplateInputs(data);
+        els.telegramTemplatePreview.textContent = data.preview || "（模板没有生成内容）";
+        const target = data.test_target ? `；测试消息发送目标：${data.test_target}` : "；尚未配置个人测试目标";
+        setTelegramTemplateStatus(`模板已读取${target}`, "ok");
+      } catch (error) {
+        setTelegramTemplateStatus(error.message || "无法读取 Telegram 推送模板。", "error");
+      } finally {
+        setButtonBusy(els.refreshTelegramTemplateBtn, false, "读取中...");
+      }
+    }
+
+    async function saveTelegramTemplate() {
+      setButtonBusy(els.saveTelegramTemplateBtn, true, "保存中...");
+      try {
+        const data = await localApi("/api/telegram/template", {
+          method: "POST",
+          body: JSON.stringify({ settings: telegramTemplateSettingsFromInputs() })
+        });
+        state.telegramTemplateDefaults = data.defaults || state.telegramTemplateDefaults;
+        fillTelegramTemplateInputs(data);
+        els.telegramTemplatePreview.textContent = data.preview || "（模板没有生成内容）";
+        setTelegramTemplateStatus("模板已保存，后台后续推送立即使用。", "ok");
+      } catch (error) {
+        setTelegramTemplateStatus(error.message || "Telegram 推送模板保存失败。", "error");
+      } finally {
+        setButtonBusy(els.saveTelegramTemplateBtn, false, "保存中...");
+      }
+    }
+
+    function restoreTelegramTemplateDefaults() {
+      if (!state.telegramTemplateDefaults) {
+        setTelegramTemplateStatus("默认模板还没有读取成功，请先点击“重新读取”。", "error");
+        return;
+      }
+      fillTelegramTemplateInputs(state.telegramTemplateDefaults);
+      setTelegramTemplateStatus("已恢复默认内容；点击“保存模板”后才会生效。", "ok");
+      void requestTelegramTemplatePreview();
+    }
+
+    async function testTelegramTemplate() {
+      const targetHint = "当前未保存的编辑内容也会用于这次测试。是否发送到个人通知目标？";
+      if (!window.confirm(targetHint)) return;
+      setButtonBusy(els.testTelegramTemplateBtn, true, "发送中...");
+      try {
+        const data = await localApi("/api/telegram/template/test", {
+          method: "POST",
+          body: JSON.stringify({
+            settings: telegramTemplateSettingsFromInputs(),
+            preview_type: els.telegramTemplatePreviewType.value
+          })
+        });
+        setTelegramTemplateStatus(`测试消息已发送到 ${data.target}。`, "ok");
+      } catch (error) {
+        setTelegramTemplateStatus(error.message || "模板测试消息发送失败。", "error");
+      } finally {
+        setButtonBusy(els.testTelegramTemplateBtn, false, "发送中...");
+      }
+    }
+
+    async function saveTelegramConsoleBot() {
+      const botToken = els.telegramConsoleBotToken.value.trim();
+      if (!botToken) {
+        els.telegramConsoleStatus.textContent = "请填写控制台专用 Bot Token。";
+        els.telegramConsoleStatus.className = "ai-status error";
+        return;
+      }
+      setButtonBusy(els.saveTelegramConsoleBotBtn, true, "验证并保存中...");
+      try {
+        const data = await localApi("/api/telegram/console/config", {
+          method: "POST",
+          body: JSON.stringify({ bot_token: botToken })
+        });
+        els.telegramConsoleBotToken.value = "";
+        els.telegramConsoleStatus.textContent = `专用控制 Bot 已保存${data.bot_username ? `：@${data.bot_username}` : ""}，正在重新连接。`;
+        els.telegramConsoleStatus.className = "ai-status ok";
+        window.setTimeout(() => void refreshTelegramConsole(), 1500);
+      } catch (error) {
+        els.telegramConsoleStatus.textContent = error.message || "控制台专用 Bot 保存失败。";
+        els.telegramConsoleStatus.className = "ai-status error";
+      } finally {
+        setButtonBusy(els.saveTelegramConsoleBotBtn, false, "验证并保存中...");
+      }
+    }
+
+    async function clearTelegramConsoleBot() {
+      if (!window.confirm("确定改回当前推送 Bot？如果该 Bot 被其他程序轮询，按钮控制台会再次冲突。")) return;
+      setButtonBusy(els.clearTelegramConsoleBotBtn, true, "切换中...");
+      try {
+        await localApi("/api/telegram/console/config", {
+          method: "POST",
+          body: JSON.stringify({ clear: true })
+        });
+        els.telegramConsoleBotToken.value = "";
+        await refreshTelegramConsole();
+      } catch (error) {
+        els.telegramConsoleStatus.textContent = error.message || "无法改回推送 Bot。";
+        els.telegramConsoleStatus.className = "ai-status error";
+      } finally {
+        setButtonBusy(els.clearTelegramConsoleBotBtn, false, "切换中...");
+      }
+    }
+
+    async function refreshTelegramConsole() {
+      setButtonBusy(els.refreshTelegramConsoleBtn, true, "读取中...");
+      try {
+        const data = await localApi("/api/telegram/console");
+        const audit = data.audit || {};
+        const last = audit.last || null;
+        const lines = [
+          `功能：${data.enabled === false ? "已关闭" : "已启用"}`,
+          `控制线程：${data.running ? "运行中" : "未运行"}`,
+          `Telegram 连接：${data.connected ? "正常" : "未连接"}`,
+          `Bot：${data.bot_username ? `@${data.bot_username}` : "尚未读取"}`,
+          `Token 来源：${data.dedicated_bot_configured ? "控制台专用 Bot" : "当前推送 Bot"}`,
+          `管理员私聊：${(data.admin_chat_ids || []).join("、") || "未配置"}`,
+          `最近轮询：${data.last_poll_at || "—"}`,
+          `最近操作：${data.last_update_at || "—"}`,
+          `已处理：${data.processed_updates || 0}；拒绝未授权：${data.unauthorized_updates || 0}`,
+          `本地审计记录：${audit.count || 0}`
+        ];
+        if (last) {
+          lines.push(`最后审计：${last.action || "—"} · ${last.status || "—"} · ${last.occurred_at || "—"}`);
+        }
+        if (data.last_error) lines.push(`最近错误：${data.last_error}`);
+        if (data.bot_username && data.connected) {
+          lines.push(`使用方法：在 Telegram 私聊 @${data.bot_username}，发送 /panel。`);
+        }
+        els.telegramConsoleStatus.textContent = lines.join("\n");
+        els.telegramConsoleStatus.className = `ai-status ${data.connected ? "ok" : data.last_error ? "error" : ""}`.trim();
+      } catch (error) {
+        els.telegramConsoleStatus.textContent = error.message || "无法读取 Telegram Bot 控制台状态。";
+        els.telegramConsoleStatus.className = "ai-status error";
+      } finally {
+        setButtonBusy(els.refreshTelegramConsoleBtn, false, "读取中...");
+      }
+    }
+
+    function tokenMaintenanceStateLabel(value) {
+      return {
+        disabled: "已关闭",
+        setup_required: "需要首次登录",
+        queued: "已排队",
+        waiting_extension: "等待当前 Chrome 扩展",
+        refreshing: "后台刷新中",
+        waiting_login: "等待当前 Chrome",
+        ready: "就绪",
+        expired: "Token 已过期",
+        needs_login: "需要重新登录",
+        setup_failed: "登录建立失败"
+      }[value] || value || "尚未检查";
+    }
+
+    function renderTokenMaintenance(data, fillInputs = false) {
+      const settings = data.settings || {};
+      const services = data.services || {};
+      if (fillInputs) {
+        els.tokenMaintenanceEnabled.checked = Boolean(settings.enabled);
+        els.tokenMaintenanceNotifySuccess.checked = settings.notify_success !== false;
+        els.tokenMaintenanceNogizakaEnabled.checked = settings.services?.nogizaka?.enabled !== false;
+        els.tokenMaintenanceHinatazakaEnabled.checked = settings.services?.hinatazaka?.enabled !== false;
+        els.tokenMaintenanceMinutes.value = settings.refresh_before_minutes || 15;
+      }
+      const lines = [
+        `自动维护线程：${data.running ? "运行中" : "未运行"}`,
+        `总开关：${settings.enabled ? "已启用" : "已关闭"}；提前 ${settings.refresh_before_minutes || 15} 分钟刷新`,
+        `当前 Chrome 扩展：${data.extension_connected ? "在线" : "离线"}${data.extension_version ? ` · v${data.extension_version}` : ""}`,
+        `扩展最近连接：${operationTime(data.extension_last_seen_at)}`
+      ];
+      [
+        ["nogizaka", "乃木坂46"],
+        ["hinatazaka", "日向坂46"]
+      ].forEach(([serviceId, label]) => {
+        const item = services[serviceId] || {};
+        lines.push("");
+        lines.push(`【${label}】${item.enabled ? "站点开启" : "站点关闭"}`);
+        lines.push(`状态：${tokenMaintenanceStateLabel(item.state)}；当前 Chrome 捕获：${item.extension_enrolled || item.profile_enrolled ? "已建立" : "未建立"}`);
+        lines.push(`Token 到期：${operationTime(item.token_expires_at)}；下次刷新：${operationTime(item.next_refresh_at)}`);
+        if (item.last_success_at) lines.push(`最近成功：${operationTime(item.last_success_at)}`);
+        if (item.last_attempt_at) lines.push(`最近尝试：${operationTime(item.last_attempt_at)}`);
+        if (item.next_retry_at) lines.push(`下次重试：${operationTime(item.next_retry_at)}`);
+        if (item.last_error) lines.push(`最近错误：${item.last_error}`);
+      });
+      const history = Array.isArray(data.history) ? data.history.slice(0, 5) : [];
+      if (history.length) {
+        lines.push("", "最近维护记录：");
+        history.forEach((item) => {
+          const label = item.service_id === "nogizaka" ? "乃木坂" : "日向坂";
+          lines.push(`${operationTime(item.occurred_at)} · ${label} · ${item.action} · ${item.status}${item.detail ? ` · ${item.detail}` : ""}`);
+        });
+      }
+      els.tokenMaintenanceStatus.textContent = lines.join("\n");
+      const hasError = Object.values(services).some((item) =>
+        ["expired", "needs_login", "setup_failed"].includes(item?.state)
+      );
+      els.tokenMaintenanceStatus.className = `ai-status ${hasError ? "error" : settings.enabled ? "ok" : ""}`.trim();
+    }
+
+    async function refreshTokenMaintenance(fillInputs = false) {
+      setButtonBusy(els.refreshTokenMaintenanceBtn, true, "读取中...");
+      try {
+        const data = await localApi("/api/token-maintenance/status");
+        renderTokenMaintenance(data, fillInputs);
+      } catch (error) {
+        els.tokenMaintenanceStatus.textContent = error.message || "无法读取 Token 自动维护状态。";
+        els.tokenMaintenanceStatus.className = "ai-status error";
+      } finally {
+        setButtonBusy(els.refreshTokenMaintenanceBtn, false, "读取中...");
+      }
+    }
+
+    async function saveTokenMaintenance() {
+      const minutes = Number(els.tokenMaintenanceMinutes.value);
+      if (!Number.isInteger(minutes) || minutes < 5 || minutes > 60) {
+        els.tokenMaintenanceStatus.textContent = "提前刷新时间必须是 5 到 60 分钟之间的整数。";
+        els.tokenMaintenanceStatus.className = "ai-status error";
+        return;
+      }
+      setButtonBusy(els.saveTokenMaintenanceBtn, true, "保存中...");
+      try {
+        const data = await localApi("/api/token-maintenance/config", {
+          method: "POST",
+          body: JSON.stringify({
+            enabled: els.tokenMaintenanceEnabled.checked,
+            refresh_before_minutes: minutes,
+            notify_success: els.tokenMaintenanceNotifySuccess.checked,
+            services: {
+              nogizaka: { enabled: els.tokenMaintenanceNogizakaEnabled.checked },
+              hinatazaka: { enabled: els.tokenMaintenanceHinatazakaEnabled.checked }
+            }
+          })
+        });
+        renderTokenMaintenance(data, true);
+      } catch (error) {
+        els.tokenMaintenanceStatus.textContent = error.message || "Token 自动维护设置保存失败。";
+        els.tokenMaintenanceStatus.className = "ai-status error";
+      } finally {
+        setButtonBusy(els.saveTokenMaintenanceBtn, false, "保存中...");
+      }
+    }
+
+    async function requestTokenMaintenance(serviceId, button) {
+      const label = serviceId === "nogizaka" ? "乃木坂46" : "日向坂46";
+      setButtonBusy(button, true, "正在排队...");
+      try {
+        const data = await localApi(
+          "/api/token-maintenance/refresh",
+          {
+            method: "POST",
+            body: JSON.stringify({ service_id: serviceId })
+          }
+        );
+        renderTokenMaintenance(data, false);
+        window.setTimeout(() => void refreshTokenMaintenance(false), 1500);
+      } catch (error) {
+        els.tokenMaintenanceStatus.textContent = error.message || `${label} Token 维护请求失败。`;
+        els.tokenMaintenanceStatus.className = "ai-status error";
+      } finally {
+        setButtonBusy(button, false, "正在排队...");
+      }
+    }
+
+    function openMaintenanceMessageSite(serviceId) {
+      const service = MESSAGE_SERVICES[serviceId];
+      if (!service) return;
+      window.open(service.url, "_blank", "noopener,noreferrer");
+      setImportStatus(`已使用当前 Chrome 打开${service.label} Message；扩展会自动捕获页面生成的 Token。`, "ok");
+    }
+
+    function setButtonBusy(button, busy, busyLabel) {
+      if (!button.dataset.label) button.dataset.label = button.textContent;
+      button.disabled = busy;
+      button.textContent = busy ? busyLabel : button.dataset.label;
+    }
+
+    async function localApi(path, options = {}) {
+      if (location.protocol === "file:") {
+        throw new Error("当前是直接打开的静态文件，请双击 start.bat 后从 http://127.0.0.1:5173 打开。");
+      }
+      const response = await fetch(path, {
+        ...options,
+        headers: {
+          "Content-Type": "application/json",
+          ...(options.headers || {})
+        }
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || `本地服务请求失败：${response.status}`);
+      }
+      return data;
+    }
+
+    function watchStateLabel(value) {
+      return {
+        ok: "运行正常",
+        disabled: "已禁用",
+        waiting_token: "等待 Token",
+        token_expired: "Token 已过期",
+        error: "发生错误"
+      }[value] || value || "尚未检查";
+    }
+
+    function blogStateLabel(value) {
+      return {
+        baseline: "历史基线（不会发送）",
+        pending: "等待处理",
+        processing: "翻译/排版中",
+        archived: "已生成本地留档",
+        sent: "已发送",
+        failed: "等待自动重试",
+        uncertain: "Telegram 接收状态不明"
+      }[value] || value || "未知";
+    }
+
+    function renderBlogEntries(entries = []) {
+      els.blogRssEntries.replaceChildren();
+      if (!entries.length) {
+        els.blogRssEntries.append(operationEmpty("暂无 Blog 记录；首次检查会建立历史基线。"));
+        return;
+      }
+      entries.slice(0, 10).forEach((entry) => {
+        const card = operationElement("article", "operation-card");
+        const head = operationElement("div", "operation-card-head");
+        const titleWrap = operationElement("div");
+        titleWrap.append(
+          operationElement("h3", "operation-card-title", entry.title || "未命名 Blog"),
+          operationElement(
+            "div",
+            "operation-meta",
+            `${entry.member_name || "乃木坂46"} · ${blogStateLabel(entry.status)} · PNG ${entry.page_count || 0} 张`
+          )
+        );
+        head.append(titleWrap);
+        card.append(head);
+        if (entry.published) {
+          card.append(operationElement("p", "operation-copy", `发布时间：${entry.published}`));
+        }
+        if (entry.last_error) {
+          card.append(operationElement("p", "operation-copy error", entry.last_error));
+        }
+        const actions = operationElement("div", "actions");
+        if (entry.link) {
+          const source = operationElement("a", "btn secondary", "打开原文");
+          source.href = entry.link;
+          source.target = "_blank";
+          source.rel = "noopener";
+          actions.append(source);
+        }
+        if (["failed", "uncertain"].includes(entry.status)) {
+          const retry = operationElement(
+            "button",
+            entry.status === "uncertain" ? "btn danger" : "btn secondary",
+            entry.status === "uncertain" ? "确认后强制重试" : "立即重试"
+          );
+          retry.type = "button";
+          retry.addEventListener("click", async () => {
+            const force = entry.status === "uncertain";
+            if (force && !window.confirm("Telegram 可能已经收到这篇 Blog。确认频道中没有后再强制重试，否则可能重复发送。仍要继续吗？")) return;
+            setButtonBusy(retry, true, "排队中...");
+            try {
+              await localApi("/api/blog/retry", {
+                method: "POST",
+                body: JSON.stringify({ entry_id: entry.entry_id, force_uncertain: force })
+              });
+              await refreshBlogRss(false);
+            } catch (error) {
+              els.blogRssStatus.textContent = error.message || "Blog 重试排队失败。";
+              els.blogRssStatus.className = "ai-status error";
+            } finally {
+              setButtonBusy(retry, false, "排队中...");
+            }
+          });
+          actions.append(retry);
+        }
+        if (actions.childElementCount) card.append(actions);
+        els.blogRssEntries.append(card);
+      });
+    }
+
+    function renderBlogRssStatus(data, fillInputs = false) {
+      const settings = data.settings || {};
+      const store = data.store || {};
+      if (fillInputs) {
+        els.blogRssEnabled.checked = settings.enabled === true;
+        els.blogRssAutoSend.checked = settings.auto_send !== false;
+        els.blogRssRenderPng.checked = settings.render_png !== false;
+        els.blogRssUrls.value = Array.isArray(settings.rss_urls)
+          ? settings.rss_urls.join("\n")
+          : "https://rsshub.yuk15n0w.asia/nogizaka46/blog";
+        els.blogRssInterval.value = String(settings.poll_interval_seconds || 300);
+        els.blogRssTheme.value = settings.theme || "official";
+      }
+      const lines = [
+        `线程：${data.running ? "运行中" : "未运行"}${data.cycle_running ? "（正在抓取/翻译/排版）" : ""}`,
+        `自动监控：${settings.enabled ? "已启用" : "已关闭"}；检查间隔：${settings.poll_interval_seconds || "-"} 秒`,
+        `流程：RSS → ${settings.translation?.enabled ? `${settings.translation.provider} 翻译` : "不翻译"} → ${settings.render_png ? `${settings.theme || "official"} 分页 PNG` : "不生成 PNG"} → ${settings.auto_send ? "Telegram 内容目标" : "只留档"}`,
+        `翻译 Key：${settings.translation?.api_key_configured ? "已配置" : "未配置"}；首次基线：${store.baseline || 0} 篇`,
+        `记录：总计 ${store.total || 0} · 已发送 ${store.sent || 0} · 已留档 ${store.archived || 0} · 待处理 ${store.active || 0}`,
+        `上次完成：${data.last_cycle_finished || "尚未运行"}；下次检查：${data.next_cycle || "—"}`
+      ];
+      if (data.last_error) lines.push(`错误：${data.last_error}`);
+      if (settings.error) lines.push(`配置错误：${settings.error}`);
+      els.blogRssStatus.textContent = lines.join("\n");
+      els.blogRssStatus.className = `ai-status ${data.last_error || settings.error ? "error" : data.running ? "ok" : ""}`.trim();
+      els.startBlogRssBtn.disabled = Boolean(data.running);
+      els.stopBlogRssBtn.disabled = !data.running;
+      renderBlogEntries(Array.isArray(data.entries) ? data.entries : []);
+    }
+
+    async function refreshBlogRss(fillInputs = false) {
+      try {
+        renderBlogRssStatus(await localApi("/api/blog/status"), fillInputs);
+      } catch (error) {
+        els.blogRssStatus.textContent = error.message || "无法读取 Blog RSS 状态。";
+        els.blogRssStatus.className = "ai-status error";
+      }
+    }
+
+    async function saveBlogRss() {
+      setButtonBusy(els.saveBlogRssBtn, true, "保存中...");
+      try {
+        const data = await localApi("/api/blog/config", {
+          method: "POST",
+          body: JSON.stringify({
+            enabled: els.blogRssEnabled.checked,
+            rss_urls: els.blogRssUrls.value,
+            poll_interval_seconds: Number(els.blogRssInterval.value || 300),
+            auto_send: els.blogRssAutoSend.checked,
+            render_png: els.blogRssRenderPng.checked,
+            theme: els.blogRssTheme.value,
+            page_width: 1080,
+            page_height: 1440
+          })
+        });
+        renderBlogRssStatus(data, true);
+      } catch (error) {
+        els.blogRssStatus.textContent = error.message || "Blog RSS 设置保存失败。";
+        els.blogRssStatus.className = "ai-status error";
+      } finally {
+        setButtonBusy(els.saveBlogRssBtn, false, "保存中...");
+      }
+    }
+
+    async function blogAction(path, button, busyText) {
+      setButtonBusy(button, true, busyText);
+      try {
+        const data = await localApi(path, { method: "POST", body: "{}" });
+        renderBlogRssStatus(data, false);
+        window.setTimeout(() => void refreshBlogRss(false), 1200);
+      } catch (error) {
+        els.blogRssStatus.textContent = error.message || "Blog RSS 操作失败。";
+        els.blogRssStatus.className = "ai-status error";
+      } finally {
+        setButtonBusy(button, false, busyText);
+      }
+    }
+
+    function renderWatchStatus(data) {
+      const settings = data.settings || {};
+      const savedTokens = new Set(data.saved_token_services || []);
+      const failureQueue = data.failure_queue || {};
+      const subscriptionModeLabel = settings.subscription_mode === "all_paid_active"
+        ? "全部付费且有效的订阅（自动发现）"
+        : settings.subscription_mode === "all_active"
+          ? "全部有效订阅（自动发现）"
+          : "尚未配置";
+      const lines = [
+        `后台线程：${data.running ? "运行中" : "未运行"}${data.cycle_running ? "（正在检查）" : ""}`,
+        `订阅范围：${subscriptionModeLabel}`,
+        `轮询间隔：${settings.poll_interval_seconds || "-"} 秒；首次回看：${settings.initial_lookback_hours ?? "-"} 小时`,
+        `后台翻译：${settings.translation?.enabled ? `${settings.translation.provider} / ${settings.translation.model}` : "关闭"}`,
+        `翻译 Key：${settings.translation?.api_key_configured ? "已配置" : "未配置"}`,
+        `累计发送：${data.messages_sent || 0} 条；上次完成：${data.last_cycle_finished || "尚未运行"}`,
+        `失败队列：活动 ${failureQueue.active || 0} 条（等待 ${failureQueue.pending || 0}、重试中 ${failureQueue.retrying || 0}、需处理 ${failureQueue.failed || 0}、状态不明 ${failureQueue.uncertain || 0}）`
+      ];
+      ["nogizaka", "hinatazaka"].forEach((serviceId) => {
+        const service = data.services?.[serviceId] || {};
+        const label = MESSAGE_SERVICES[serviceId]?.label || serviceId;
+        const details = [
+          watchStateLabel(service.state),
+          `Token ${savedTokens.has(serviceId) ? "已加密保存" : "未保存"}`
+        ];
+        if (service.token_expires_at) details.push(`到期 ${service.token_expires_at}`);
+        if (service.groups_discovered !== undefined) details.push(`发现 ${service.groups_discovered} 个成员`);
+        if (service.subscriptions_found !== undefined) {
+          details.push(`${settings.subscription_mode === "all_active" ? "有效订阅" : "有效付费订阅"} ${service.subscriptions_found} 个`);
+        }
+        if (service.groups_checked !== undefined) details.push(`检查 ${service.groups_checked} 个成员`);
+        if (service.last_messages_sent !== undefined) details.push(`本轮发送 ${service.last_messages_sent} 条`);
+        lines.push(`${label}：${details.join("；")}`);
+        if (service.last_error) lines.push(`  错误：${service.last_error}`);
+      });
+      if (data.settings_error) lines.push(`配置错误：${data.settings_error}`);
+      if (data.failure_queue_error) lines.push(`失败队列错误：${data.failure_queue_error}`);
+      els.watchStatus.textContent = lines.join("\n");
+      els.watchStatus.className = `ai-status ${data.settings_error ? "error" : data.running ? "ok" : ""}`.trim();
+      els.startWatchBtn.disabled = Boolean(data.running);
+      els.stopWatchBtn.disabled = !data.running;
+    }
+
+    async function refreshWatchStatus() {
+      try {
+        renderWatchStatus(await localApi("/api/watch/status"));
+      } catch (error) {
+        els.watchStatus.textContent = error.message || "无法读取后台监控状态。";
+        els.watchStatus.className = "ai-status error";
+      }
+    }
+
+    function operationElement(tagName, className = "", text = "") {
+      const element = document.createElement(tagName);
+      if (className) element.className = className;
+      if (text !== "") element.textContent = String(text);
+      return element;
+    }
+
+    function operationTime(value) {
+      if (!value) return "—";
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return String(value);
+      return date.toLocaleString("zh-CN", { hour12: false });
+    }
+
+    function appendOperationMeta(container, entries) {
+      const meta = operationElement("div", "operation-meta");
+      entries.filter(Boolean).forEach((entry) => {
+        meta.append(operationElement("span", "", entry));
+      });
+      container.append(meta);
+    }
+
+    function operationEmpty(text) {
+      return operationElement("div", "empty", text);
+    }
+
+    function failureStatusDetails(status) {
+      return {
+        pending: ["等待自动重试", "warn"],
+        retrying: ["正在重试", "warn"],
+        failed: ["需要处理", "error"],
+        uncertain: ["状态不明", "warn"],
+        resolved: ["已解决", "ok"],
+        dismissed: ["已忽略", ""]
+      }[status] || [status || "未知状态", ""];
+    }
+
+    function failureStageLabel(stage) {
+      return {
+        archive: "本地归档",
+        media: "媒体下载",
+        translation: "自动翻译",
+        telegram: "Telegram 发送"
+      }[stage] || stage || "未知阶段";
+    }
+
+    function renderFailureQueue(data) {
+      const items = Array.isArray(data?.items) ? data.items : [];
+      const counts = data?.counts || {};
+      els.failureQueue.replaceChildren();
+      els.failureQueueCount.textContent = `活动 ${counts.active || 0} / 共 ${items.length}`;
+      if (!items.length) {
+        els.failureQueue.append(operationEmpty("暂无失败记录。"));
+        return;
+      }
+
+      items.forEach((item) => {
+        const status = String(item.status || "");
+        const [statusLabel, badgeTone] = failureStatusDetails(status);
+        const card = operationElement("article", "operation-card");
+        const head = operationElement("div", "operation-card-head");
+        const serviceLabel = MESSAGE_SERVICES[item.service_id]?.label || item.service_id || "未知站点";
+        const memberLabel = item.member_name || `成员 ${item.group_id ?? "—"}`;
+        head.append(
+          operationElement(
+            "h4",
+            "operation-card-title",
+            `${serviceLabel} · ${memberLabel} · 消息 #${item.message_id ?? "—"}`
+          ),
+          operationElement("span", `operation-badge ${badgeTone}`.trim(), statusLabel)
+        );
+        card.append(head);
+        appendOperationMeta(card, [
+          `阶段：${failureStageLabel(String(item.stage || ""))}`,
+          `尝试次数：${item.attempts ?? 0}`,
+          item.next_retry_at ? `下次重试：${operationTime(item.next_retry_at)}` : "下次重试：—",
+          item.last_failed_at ? `最近失败：${operationTime(item.last_failed_at)}` : ""
+        ]);
+        if (item.error) {
+          card.append(operationElement("p", "operation-copy error", `错误：${item.error}`));
+        }
+        if (item.message_preview) {
+          card.append(operationElement("p", "operation-copy", `消息预览：${item.message_preview}`));
+        }
+
+        if (["pending", "failed", "uncertain"].includes(status)) {
+          const actions = operationElement("div", "actions");
+          const retryButton = operationElement(
+            "button",
+            status === "uncertain" ? "btn danger" : "btn secondary",
+            status === "uncertain" ? "强制重试（可能重复）" : "立即重试"
+          );
+          retryButton.type = "button";
+          retryButton.addEventListener("click", () => void retryFailureRecord(item, retryButton));
+          const dismissButton = operationElement("button", "btn secondary", "忽略");
+          dismissButton.type = "button";
+          dismissButton.addEventListener("click", () => void dismissFailureRecord(item, dismissButton));
+          actions.append(retryButton, dismissButton);
+          card.append(actions);
+        }
+        els.failureQueue.append(card);
+      });
+    }
+
+    function deliveryRecordStatus(item) {
+      if (item?.uncertain === true) return "uncertain";
+      const status = String(item?.status || item?.delivery_status || "delivered").toLowerCase();
+      return status === "sent" ? "delivered" : status;
+    }
+
+    function deliveryIdentity(item) {
+      return {
+        service_id: String(item.service_id || ""),
+        group_id: Number(item.group_id || 0),
+        message_id: Number(item.message_id || 0),
+        chat_id: String(item.chat_id || "")
+      };
+    }
+
+    function renderDeliveryLedger(data) {
+      const items = Array.isArray(data?.items) ? data.items : [];
+      const uncertainCount = items.filter((item) => deliveryRecordStatus(item) === "uncertain").length;
+      els.deliveryLedger.replaceChildren();
+      els.deliveryLedgerCount.textContent = uncertainCount
+        ? `共 ${items.length} / 状态不明 ${uncertainCount}`
+        : `共 ${items.length}`;
+      if (!items.length) {
+        els.deliveryLedger.append(operationEmpty("暂无 Telegram 投递记录。"));
+        return;
+      }
+
+      items.forEach((item) => {
+        const status = deliveryRecordStatus(item);
+        const isUncertain = status === "uncertain";
+        const card = operationElement("article", "operation-card");
+        const head = operationElement("div", "operation-card-head");
+        const serviceLabel = item.service_name || MESSAGE_SERVICES[item.service_id]?.label || item.service_id || "未知站点";
+        const memberLabel = item.member_name || `成员 ${item.group_id ?? "—"}`;
+        head.append(
+          operationElement(
+            "h4",
+            "operation-card-title",
+            `${serviceLabel} · ${memberLabel} · 消息 #${item.message_id ?? "—"}`
+          ),
+          operationElement(
+            "span",
+            `operation-badge ${isUncertain ? "warn" : status === "delivered" ? "ok" : ""}`.trim(),
+            isUncertain ? "状态不明" : status === "delivered" ? "已确认发送" : status || "未知状态"
+          )
+        );
+        card.append(head);
+        appendOperationMeta(card, [
+          `目标：${item.chat_id || "—"}`,
+          item.delivered_at ? `发送时间：${operationTime(item.delivered_at)}` : "",
+          !item.delivered_at && item.updated_at ? `更新时间：${operationTime(item.updated_at)}` : ""
+        ]);
+        if (item.error) {
+          card.append(operationElement("p", "operation-copy error", `说明：${item.error}`));
+        }
+
+        if (status === "delivered") {
+          const actions = operationElement("div", "actions");
+          const forgetButton = operationElement("button", "btn secondary", "允许重新发送");
+          forgetButton.type = "button";
+          forgetButton.addEventListener("click", () => void forgetDeliveryRecord(item, forgetButton, false));
+          actions.append(forgetButton);
+          card.append(actions);
+        } else if (isUncertain) {
+          const actions = operationElement("div", "actions");
+          const assumeButton = operationElement("button", "btn secondary", "视为已发送");
+          assumeButton.type = "button";
+          assumeButton.addEventListener("click", () => void assumeDeliveryRecord(item, assumeButton));
+          const forceButton = operationElement("button", "btn danger", "强制允许重发");
+          forceButton.type = "button";
+          forceButton.addEventListener("click", () => void forgetDeliveryRecord(item, forceButton, true));
+          actions.append(assumeButton, forceButton);
+          card.append(actions);
+        }
+        els.deliveryLedger.append(card);
+      });
+    }
+
+    function setOperationsStatus(text, tone = "") {
+      els.operationsStatus.textContent = text;
+      els.operationsStatus.className = `ai-status ${tone}`.trim();
+    }
+
+    let operationsRefreshPromise = null;
+
+    async function performOperationsRefresh(showBusy = false) {
+      if (showBusy) setButtonBusy(els.refreshOperationsBtn, true, "刷新中...");
+      try {
+        const [failureResult, deliveryResult] = await Promise.allSettled([
+          localApi("/api/watch/failures?limit=100"),
+          localApi("/api/telegram/deliveries?limit=100")
+        ]);
+        const errors = [];
+        if (failureResult.status === "fulfilled") {
+          renderFailureQueue(failureResult.value);
+        } else {
+          els.failureQueue.replaceChildren(operationEmpty("失败队列读取失败。"));
+          els.failureQueueCount.textContent = "读取失败";
+          errors.push(failureResult.reason?.message || "失败队列读取失败");
+        }
+        if (deliveryResult.status === "fulfilled") {
+          renderDeliveryLedger(deliveryResult.value);
+        } else {
+          els.deliveryLedger.replaceChildren(operationEmpty("Telegram 投递账本读取失败。"));
+          els.deliveryLedgerCount.textContent = "读取失败";
+          errors.push(deliveryResult.reason?.message || "Telegram 投递账本读取失败");
+        }
+        if (errors.length) {
+          setOperationsStatus(errors.join("；"), "error");
+          return;
+        }
+        const counts = failureResult.value?.counts || {};
+        const deliveries = Array.isArray(deliveryResult.value?.items) ? deliveryResult.value.items : [];
+        const uncertainDeliveries = deliveries.filter(
+          (item) => deliveryRecordStatus(item) === "uncertain"
+        ).length;
+        setOperationsStatus(
+          `失败队列活动 ${counts.active || 0} 条；Telegram 投递记录 ${deliveries.length} 条${uncertainDeliveries ? `，其中状态不明 ${uncertainDeliveries} 条` : ""}。每 15 秒自动刷新。`,
+          (counts.failed || counts.uncertain || uncertainDeliveries) ? "error" : "ok"
+        );
+      } finally {
+        if (showBusy) setButtonBusy(els.refreshOperationsBtn, false, "刷新中...");
+      }
+    }
+
+    function refreshOperations(showBusy = false) {
+      if (operationsRefreshPromise) return operationsRefreshPromise;
+      operationsRefreshPromise = performOperationsRefresh(showBusy)
+        .catch((error) => {
+          setOperationsStatus(error.message || "记录刷新失败。", "error");
+        })
+        .finally(() => {
+          operationsRefreshPromise = null;
+        });
+      return operationsRefreshPromise;
+    }
+
+    async function refreshOperationsAfterAction() {
+      const previousRefresh = operationsRefreshPromise;
+      if (previousRefresh) await previousRefresh;
+      await refreshOperations();
+    }
+
+    async function runOperationsAction(path, payload, button, busyLabel, successLabel) {
+      setButtonBusy(button, true, busyLabel);
+      setOperationsStatus(busyLabel);
+      try {
+        await localApi(path, {
+          method: "POST",
+          body: JSON.stringify(payload)
+        });
+        setOperationsStatus(successLabel, "ok");
+        await refreshOperationsAfterAction();
+      } catch (error) {
+        setOperationsStatus(error.message || "记录操作失败。", "error");
+      } finally {
+        setButtonBusy(button, false, busyLabel);
+      }
+    }
+
+    async function retryFailureRecord(item, button) {
+      const uncertain = String(item.status || "") === "uncertain";
+      if (uncertain && !window.confirm(
+        "这条消息的 Telegram 发送结果不明，目标可能已经收到。仍要强制重试吗？这可能产生重复消息。"
+      )) return;
+      await runOperationsAction(
+        "/api/watch/failures/retry",
+        uncertain ? { id: item.id, force: true } : { id: item.id },
+        button,
+        "提交重试中...",
+        uncertain ? "已提交强制重试，请留意是否出现重复消息。" : "已提交立即重试。"
+      );
+    }
+
+    async function dismissFailureRecord(item, button) {
+      const uncertain = String(item.status || "") === "uncertain";
+      const prompt = uncertain
+        ? "这条消息的发送结果不明。忽略后，系统会把原目标视为已发送并继续阻止重复投递。确定忽略吗？"
+        : "忽略后，此消息会被标记为已处理且不再自动重试。确定忽略吗？";
+      if (!window.confirm(prompt)) return;
+      await runOperationsAction(
+        "/api/watch/failures/dismiss",
+        { id: item.id },
+        button,
+        "忽略中...",
+        "已忽略这条失败记录。"
+      );
+    }
+
+    async function forgetDeliveryRecord(item, button, uncertain = false) {
+      const confirmed = uncertain
+        ? window.confirm(
+          "发送结果不明，Telegram 可能已经收到。强制允许重发会解除去重保护，之后重试可能产生重复消息。确定继续吗？"
+        )
+        : window.confirm("移除这条去重记录后，同一消息可再次发送到这个目标。确定继续吗？");
+      if (!confirmed) return;
+      await runOperationsAction(
+        "/api/telegram/deliveries/forget",
+        uncertain ? { ...deliveryIdentity(item), force: true } : deliveryIdentity(item),
+        button,
+        "处理中...",
+        "已允许这条消息重新发送。"
+      );
+    }
+
+    async function assumeDeliveryRecord(item, button) {
+      if (!window.confirm(
+        "确定 Telegram 已收到这条消息吗？确认后系统会把它记为已发送，并继续阻止重复投递。"
+      )) return;
+      await runOperationsAction(
+        "/api/telegram/deliveries/assume",
+        deliveryIdentity(item),
+        button,
+        "确认中...",
+        "已将这条记录视为发送成功。"
+      );
+    }
+
+    async function watchAction(path, button, busyLabel) {
+      setButtonBusy(button, true, busyLabel);
+      try {
+        const data = await localApi(path, {
+          method: "POST",
+          body: JSON.stringify({})
+        });
+        renderWatchStatus(data);
+        window.setTimeout(refreshWatchStatus, 800);
+      } catch (error) {
+        els.watchStatus.textContent = error.message || "后台监控操作失败。";
+        els.watchStatus.className = "ai-status error";
+      } finally {
+        setButtonBusy(button, false, busyLabel);
+      }
+    }
+
+    async function saveCurrentTranslationForWatch() {
+      const selected = getImportTranslationProviderId();
+      const providerId = selected === "none" ? getActiveProviderId() : selected;
+      const provider = AI_PROVIDERS[providerId];
+      const visibleKey = els.apiProvider.value === providerId ? els.openaiKey.value.trim() : "";
+      const apiKey = visibleKey || localStorage.getItem(provider.keyStorage) || "";
+      const model = localStorage.getItem(provider.modelStorage) || provider.defaultModel;
+      if (!apiKey) {
+        els.watchStatus.textContent = `请先在“图片识别翻译”区域保存 ${provider.label} API Key。`;
+        els.watchStatus.className = "ai-status error";
+        return;
+      }
+      setButtonBusy(els.saveWatchTranslationBtn, true, "保存中...");
+      try {
+        const data = await localApi("/api/watch/translation", {
+          method: "POST",
+          body: JSON.stringify({ provider: providerId, api_key: apiKey, model })
+        });
+        renderWatchStatus(data);
+        els.watchStatus.textContent += "\n已把当前翻译设置写入本机 config.local.json，供后台进程使用。";
+      } catch (error) {
+        els.watchStatus.textContent = error.message || "后台翻译设置保存失败。";
+        els.watchStatus.className = "ai-status error";
+      } finally {
+        setButtonBusy(els.saveWatchTranslationBtn, false, "保存中...");
+      }
+    }
+
+    async function enableAutoSubscribedWatch() {
+      const selected = getImportTranslationProviderId();
+      const providerId = selected === "none" ? getActiveProviderId() : selected;
+      const provider = AI_PROVIDERS[providerId];
+      const visibleKey = els.apiProvider.value === providerId ? els.openaiKey.value.trim() : "";
+      const apiKey = visibleKey || localStorage.getItem(provider.keyStorage) || "";
+      const model = localStorage.getItem(provider.modelStorage) || provider.defaultModel;
+      if (!apiKey) {
+        els.watchStatus.textContent = `请先在“图片识别翻译”区域保存 ${provider.label} API Key。`;
+        els.watchStatus.className = "ai-status error";
+        return;
+      }
+      let telegram;
+      try {
+        telegram = telegramCredentials();
+      } catch (error) {
+        els.watchStatus.textContent = error.message || "请先配置 Telegram。";
+        els.watchStatus.className = "ai-status error";
+        return;
+      }
+      setButtonBusy(els.enableAutoSubscribedBtn, true, "启用中...");
+      try {
+        const data = await localApi("/api/watch/enable-auto-subscribed", {
+          method: "POST",
+          body: JSON.stringify({
+            provider: providerId,
+            api_key: apiKey,
+            model,
+            bot_token: telegram.botToken,
+            chat_ids: telegram.chatIds,
+            protect_content: els.protectTelegramContent.checked
+          })
+        });
+        saveTelegramSettings();
+        renderWatchStatus(data);
+        els.watchStatus.textContent +=
+          "\n已启用：自动发现全部付费有效订阅 → 抓取并归档 → 自动翻译 → 发送到全部 Telegram 目标。";
+        window.setTimeout(refreshWatchStatus, 800);
+      } catch (error) {
+        els.watchStatus.textContent = error.message || "全部订阅自动同步启用失败。";
+        els.watchStatus.className = "ai-status error";
+      } finally {
+        setButtonBusy(els.enableAutoSubscribedBtn, false, "启用中...");
+      }
+    }
+
+    function splitTelegramChatIds(value) {
+      return [...new Set(
+        String(value || "")
+          .split(/[\s,;，；]+/)
+          .map((item) => item.trim())
+          .filter(Boolean)
+      )];
+    }
+
+    function telegramCredentials() {
+      const botToken = els.telegramBotToken.value.trim();
+      const enteredChatIds = splitTelegramChatIds(els.telegramChatId.value);
+      const chatIds = enteredChatIds.length ? enteredChatIds : state.telegramServerChatIds;
+      if (!botToken && !state.telegramServerConfigured) {
+        els.telegramBotToken.focus();
+        throw new Error("请填写 Telegram Bot Token，或在本地配置文件中设置。");
+      }
+      if (!chatIds.length) {
+        els.telegramChatId.focus();
+        throw new Error("请至少填写一个 Telegram Chat ID 或 @频道用户名。");
+      }
+      return { botToken, chatIds };
+    }
+
+    function saveTelegramSettings() {
+      localStorage.setItem(
+        AUTO_SYNC_TELEGRAM_STORAGE,
+        els.autoSyncTelegram.checked ? "true" : "false"
+      );
+      localStorage.setItem(
+        PROTECT_TELEGRAM_CONTENT_STORAGE,
+        els.protectTelegramContent.checked ? "true" : "false"
+      );
+      if (els.rememberTelegramConfig.checked) {
+        const botToken = els.telegramBotToken.value.trim();
+        if (botToken) {
+          localStorage.setItem(TELEGRAM_BOT_TOKEN_STORAGE, botToken);
+        } else {
+          localStorage.removeItem(TELEGRAM_BOT_TOKEN_STORAGE);
+        }
+        localStorage.setItem(TELEGRAM_CHAT_ID_STORAGE, els.telegramChatId.value.trim());
+      } else {
+        localStorage.removeItem(TELEGRAM_BOT_TOKEN_STORAGE);
+        localStorage.removeItem(TELEGRAM_CHAT_ID_STORAGE);
+      }
+    }
+
+    function forgetTelegramSettings() {
+      localStorage.removeItem(TELEGRAM_BOT_TOKEN_STORAGE);
+      localStorage.removeItem(TELEGRAM_CHAT_ID_STORAGE);
+      localStorage.removeItem(AUTO_SYNC_TELEGRAM_STORAGE);
+      localStorage.removeItem(PROTECT_TELEGRAM_CONTENT_STORAGE);
+      els.telegramBotToken.value = "";
+      els.telegramChatId.value = "";
+      els.rememberTelegramConfig.checked = false;
+      els.autoSyncTelegram.checked = false;
+      els.protectTelegramContent.checked = true;
+      if (state.telegramServerConfigured) {
+        els.telegramChatId.value = state.telegramServerChatIds.join(", ");
+        setTelegramStatus("已删除浏览器配置，仍会使用本机 config.local.json。", "ok");
+      } else {
+        setTelegramStatus("已删除当前浏览器保存的 Telegram 配置。", "ok");
+      }
+    }
+
+    async function testTelegramConnection() {
+      setButtonBusy(els.testTelegramBtn, true, "测试中...");
+      try {
+        const { botToken, chatIds } = telegramCredentials();
+        const data = await localApi("/api/telegram/test", {
+          method: "POST",
+          body: JSON.stringify({ bot_token: botToken, chat_ids: chatIds })
+        });
+        saveTelegramSettings();
+        const username = data.bot_username ? `@${data.bot_username}` : data.bot_name;
+        const targetNames = (data.targets || []).map((target) => target.chat_name || target.chat_id);
+        setTelegramStatus(
+          `连接成功：${username || "Telegram Bot"} → ${targetNames.join("、") || chatIds.join("、")}（${data.target_count || chatIds.length} 个目标）。`,
+          "ok"
+        );
+      } catch (error) {
+        setTelegramStatus(error.message || "Telegram 连接测试失败。", "error");
+      } finally {
+        setButtonBusy(els.testTelegramBtn, false, "测试中...");
+      }
+    }
+
+    async function loadTelegramChats() {
+      setButtonBusy(els.loadTelegramChatsBtn, true, "读取中...");
+      try {
+        const botToken = els.telegramBotToken.value.trim();
+        if (!botToken && !state.telegramServerConfigured) {
+          els.telegramBotToken.focus();
+          throw new Error("请先填写 Telegram Bot Token，或配置 config.local.json。");
+        }
+        const data = await localApi("/api/telegram/chats", {
+          method: "POST",
+          body: JSON.stringify({ bot_token: botToken })
+        });
+        const chats = Array.isArray(data.chats) ? data.chats : [];
+        els.telegramChatOptions.replaceChildren();
+        chats.forEach((chat) => {
+          const option = document.createElement("option");
+          option.value = String(chat.id);
+          option.label = `${chat.name || chat.id}${chat.type ? ` · ${chat.type}` : ""}`;
+          els.telegramChatOptions.append(option);
+        });
+        if (!els.telegramChatId.value.trim() && chats.length === 1) {
+          els.telegramChatId.value = String(chats[0].id);
+        }
+        setTelegramStatus(
+          chats.length
+            ? `读取到 ${chats.length} 个最近会话；需要多个时，请把 Chat ID 用逗号连接。`
+            : "没有读取到会话。请先在 Telegram 中给机器人发送 /start，再重试。",
+          chats.length ? "ok" : ""
+        );
+      } catch (error) {
+        setTelegramStatus(error.message || "无法读取 Telegram 最近会话。", "error");
+      } finally {
+        setButtonBusy(els.loadTelegramChatsBtn, false, "读取中...");
+      }
+    }
+
+    function telegramMessagePayload(message) {
+      return {
+        id: message.id,
+        type: message.type,
+        text: message.text || "",
+        translation_zh: message.translation_zh || "",
+        published_at: message.published_at || ""
+      };
+    }
+
+    async function syncMessagesToTelegram(messages, automatic = false) {
+      if (!messages.length) {
+        throw new Error("请至少勾选一条消息。");
+      }
+      const groupId = Number(state.importedGroup?.id || els.messageGroup.value);
+      if (!groupId) {
+        throw new Error("无法确定消息所属成员，请先抓取消息。");
+      }
+      const { botToken, chatIds } = telegramCredentials();
+      saveTelegramSettings();
+      setButtonBusy(els.syncTelegramBtn, true, automatic ? "自动同步中..." : "同步中...");
+      setTelegramStatus(
+        automatic ? `正在自动同步 ${messages.length} 条消息...` : `正在同步 ${messages.length} 条消息...`
+      );
+      try {
+        const data = await localApi("/api/telegram/sync", {
+          method: "POST",
+          body: JSON.stringify({
+            bot_token: botToken,
+            chat_ids: chatIds,
+            group_id: groupId,
+            protect_content: els.protectTelegramContent.checked,
+            messages: messages.map(telegramMessagePayload)
+          })
+        });
+        const failed = Number(data.failed_count || 0);
+        const skipped = Number(data.skipped_count || 0);
+        const firstFailure = data.failures?.[0]?.error;
+        const targetCount = Number(data.target_count || chatIds.length);
+        setTelegramStatus(
+          `已检查 ${data.complete_count || 0} 条消息；向 ${targetCount} 个目标新增投递 ${data.delivery_count || 0} 次${skipped ? `，跳过重复 ${skipped} 次` : ""}${failed ? `，失败 ${failed} 次${firstFailure ? `：${firstFailure}` : ""}` : ""}。`,
+          failed ? "error" : "ok"
+        );
+        const failedIds = new Set((data.failures || []).map((item) => String(item.id)));
+        messages.forEach((message) => {
+          if (!failedIds.has(String(message.id))) message.telegram_synced = true;
+        });
+        renderImportedMessages();
+        return data;
+      } finally {
+        setButtonBusy(els.syncTelegramBtn, false, "同步中...");
+        els.syncTelegramBtn.disabled = state.importedMessages.length === 0;
+      }
+    }
+
+    async function syncSelectedTelegramMessages() {
+      try {
+        await syncMessagesToTelegram(selectedImportedMessages());
+      } catch (error) {
+        setTelegramStatus(error.message || "Telegram 同步失败。", "error");
+      }
+    }
+
+    async function initializeTelegramSettings() {
+      const savedToken = localStorage.getItem(TELEGRAM_BOT_TOKEN_STORAGE) || "";
+      const savedChatId = localStorage.getItem(TELEGRAM_CHAT_ID_STORAGE) || "";
+      els.telegramBotToken.value = savedToken;
+      els.telegramChatId.value = savedChatId;
+      els.rememberTelegramConfig.checked = Boolean(savedToken || savedChatId);
+      els.autoSyncTelegram.checked =
+        localStorage.getItem(AUTO_SYNC_TELEGRAM_STORAGE) === "true";
+      els.protectTelegramContent.checked =
+        localStorage.getItem(PROTECT_TELEGRAM_CONTENT_STORAGE) !== "false";
+      if (savedToken && savedChatId) {
+        setTelegramStatus("已从当前浏览器载入 Telegram 配置，可测试连接或直接同步。", "ok");
+      }
+      if (location.protocol === "file:") return;
+      try {
+        const config = await localApi("/api/telegram/config");
+        state.telegramServerConfigured = Boolean(config.configured);
+        state.telegramServerChatIds = Array.isArray(config.chat_ids)
+          ? config.chat_ids.map(String)
+          : splitTelegramChatIds(config.chat_id || "");
+        if (!savedChatId && state.telegramServerChatIds.length) {
+          els.telegramChatId.value = state.telegramServerChatIds.join(", ");
+        }
+        if (localStorage.getItem(PROTECT_TELEGRAM_CONTENT_STORAGE) === null) {
+          els.protectTelegramContent.checked = config.protect_content !== false;
+        }
+        if (state.telegramServerConfigured && !savedToken) {
+          setTelegramStatus(
+            "已加载本机 config.local.json，可直接测试连接或同步。",
+            "ok"
+          );
+        }
+      } catch (error) {
+        setTelegramStatus(error.message || "无法读取本机 Telegram 配置。", "error");
+      }
+    }
+
+    function selectedMessageServiceId() {
+      return MESSAGE_SERVICES[els.messageService.value]
+        ? els.messageService.value
+        : "nogizaka";
+    }
+
+    function messageTokenStorageKey(serviceId = selectedMessageServiceId()) {
+      return `${MESSAGE_TOKEN_STORAGE}-${serviceId}`;
+    }
+
+    function getSavedMessageToken(serviceId = selectedMessageServiceId()) {
+      const scoped = localStorage.getItem(messageTokenStorageKey(serviceId)) || "";
+      if (scoped) return scoped;
+      return serviceId === "nogizaka"
+        ? localStorage.getItem(MESSAGE_TOKEN_STORAGE) || ""
+        : "";
+    }
+
+    function updateMessageServiceUi({ loadToken = true, resetGroups = false } = {}) {
+      const serviceId = selectedMessageServiceId();
+      const service = MESSAGE_SERVICES[serviceId];
+      localStorage.setItem(MESSAGE_SERVICE_STORAGE, serviceId);
+      els.openMessageSiteBtn.href = service.url;
+      els.openMessageSiteBtn.textContent = `打开${service.label} Message`;
+      if (loadToken) {
+        const token = getSavedMessageToken(serviceId);
+        els.messageToken.value = token;
+        els.rememberMessageToken.checked = Boolean(token);
+      }
+      if (resetGroups) {
+        populateMessageGroups([]);
+        els.refreshGroupsBtn.disabled = true;
+        state.importedMessages = [];
+        state.importedMember = null;
+        state.importedGroup = null;
+        state.importedAvatarUrl = "";
+        renderImportedMessages();
+      }
+      updateSavedMessageTokenControls();
+    }
+
+    function applySessionService(status) {
+      if (!status?.connected) return;
+      const serviceId = String(status?.service_id || "");
+      if (!MESSAGE_SERVICES[serviceId] || els.messageService.value === serviceId) return;
+      els.messageService.value = serviceId;
+      updateMessageServiceUi({ loadToken: true, resetGroups: false });
+    }
+
+    function groupSubscriptionLabel(group) {
+      const subscription = group.subscription;
+      if (!subscription) return "未订阅";
+      const type = subscription.type === "paid" ? "付费" : "免费";
+      const state = subscription.state === "active" ? "有效" : subscription.state || "未知";
+      return `${type}/${state}`;
+    }
+
+    function populateMessageGroups(groups) {
+      els.messageGroup.replaceChildren();
+      groups.forEach((group) => {
+        const option = document.createElement("option");
+        option.value = String(group.id);
+        option.textContent = `${group.name} · ${groupSubscriptionLabel(group)} · ID ${group.id}`;
+        els.messageGroup.append(option);
+      });
+      els.messageGroup.disabled = groups.length === 0;
+      els.fetchMessagesBtn.disabled = groups.length === 0;
+      els.refreshGroupsBtn.disabled = false;
+      if (!groups.length) {
+        const option = document.createElement("option");
+        option.value = "";
+        option.textContent = "没有可用成员";
+        els.messageGroup.append(option);
+      }
+    }
+
+    function updateSavedMessageTokenControls() {
+      els.forgetMessageTokenBtn.disabled =
+        !getSavedMessageToken();
+    }
+
+    function updateExtensionPairingCode(status) {
+      const pairingCode = String(status?.pairing_code || "");
+      els.extensionPairingCode.value = pairingCode;
+      els.copyPairingCodeBtn.disabled = !pairingCode;
+      state.messageSessionRevision = Number(
+        status?.session_revision ?? state.messageSessionRevision
+      );
+    }
+
+    async function copyExtensionPairingCode() {
+      const pairingCode = els.extensionPairingCode.value.trim();
+      if (!pairingCode) return;
+      try {
+        await navigator.clipboard.writeText(pairingCode);
+      } catch {
+        els.extensionPairingCode.select();
+        document.execCommand("copy");
+        els.extensionPairingCode.setSelectionRange(0, 0);
+      }
+      setImportStatus("持久配对码已复制。请粘贴到 v1.3.0 扩展并点击“保存并启用”；以后重启服务无需重新配对。", "ok");
+    }
+
+    function startExtensionStatusPolling() {
+      if (state.extensionStatusPolling || location.protocol === "file:") return;
+      state.extensionStatusPolling = true;
+      window.setInterval(async () => {
+        try {
+          const status = await localApi("/api/status");
+          const revision = Number(status.session_revision || 0);
+          const changed = revision > state.messageSessionRevision;
+          updateExtensionPairingCode(status);
+          if (status.connected && changed) {
+            applySessionService(status);
+            await refreshMessageGroups();
+            setImportStatus(
+              `Chrome 扩展已提交 Token，读取到 ${status.group_count || 0} 个可见分组。`,
+              "ok"
+            );
+          }
+        } catch {
+          // The local service may be restarting; the normal status area already explains it.
+        }
+      }, 2000);
+    }
+
+    function forgetSavedMessageToken() {
+      const serviceId = selectedMessageServiceId();
+      const savedToken = getSavedMessageToken(serviceId);
+      localStorage.removeItem(messageTokenStorageKey(serviceId));
+      if (serviceId === "nogizaka") {
+        localStorage.removeItem(MESSAGE_TOKEN_STORAGE);
+      }
+      els.rememberMessageToken.checked = false;
+      if (els.messageToken.value.trim() === savedToken) {
+        els.messageToken.value = "";
+      }
+      updateSavedMessageTokenControls();
+      setImportStatus("已从当前浏览器删除保存的 Token。", "ok");
+    }
+
+    async function connectMessageAccount() {
+      const token = els.messageToken.value
+        .trim()
+        .replace(/^Bearer\s+/i, "")
+        .trim();
+      if (!token) {
+        els.messageToken.focus();
+        setImportStatus("请粘贴最新 Bearer Token。", "error");
+        return;
+      }
+      setButtonBusy(els.connectMessageBtn, true, "连接中...");
+      const serviceId = selectedMessageServiceId();
+      const service = MESSAGE_SERVICES[serviceId];
+      setImportStatus(`正在验证${service.label}账号并读取成员列表...`);
+      try {
+        const data = await localApi("/api/connect", {
+          method: "POST",
+          body: JSON.stringify({ token, service_id: serviceId })
+        });
+        populateMessageGroups(data.groups || []);
+        if (els.rememberMessageToken.checked) {
+          localStorage.setItem(messageTokenStorageKey(serviceId), token);
+          if (serviceId === "nogizaka") {
+            localStorage.removeItem(MESSAGE_TOKEN_STORAGE);
+          }
+          els.messageToken.value = token;
+        } else {
+          localStorage.removeItem(messageTokenStorageKey(serviceId));
+          els.messageToken.value = "";
+        }
+        updateSavedMessageTokenControls();
+        setImportStatus(
+          `连接成功，读取到 ${data.groups?.length || 0} 个可见分组。${
+            els.rememberMessageToken.checked ? " Token 已保存在当前浏览器。" : ""
+          }`,
+          "ok"
+        );
+      } catch (error) {
+        setImportStatus(error.message || "连接失败。", "error");
+      } finally {
+        setButtonBusy(els.connectMessageBtn, false, "连接中...");
+      }
+    }
+
+    async function refreshMessageGroups() {
+      setButtonBusy(els.refreshGroupsBtn, true, "刷新中...");
+      try {
+        const data = await localApi("/api/groups");
+        populateMessageGroups(data.groups || []);
+        setImportStatus(`成员列表已刷新，共 ${data.groups?.length || 0} 项。`, "ok");
+      } catch (error) {
+        setImportStatus(error.message || "刷新失败。", "error");
+      } finally {
+        setButtonBusy(els.refreshGroupsBtn, false, "刷新中...");
+      }
+    }
+
+    function formatMessageTime(value) {
+      if (!value) return "";
+      const parts = new Intl.DateTimeFormat("zh-CN", {
+        timeZone: "Asia/Tokyo",
+        month: "numeric",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false
+      }).formatToParts(new Date(value));
+      const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+      return `${values.month}/${values.day} ${values.hour}:${values.minute}`;
+    }
+
+    function importedTypeLabel(message) {
+      const type = String(message.type || "").toLowerCase();
+      if (type === "text") return "文字";
+      if (type === "video") return "视频";
+      if (message.file_url) return "照片/媒体";
+      return type || "未知";
+    }
+
+    function getImportTranslationProviderId() {
+      const providerId = els.importTranslationProvider.value;
+      return AI_PROVIDERS[providerId] ? providerId : "none";
+    }
+
+    function updateImportTranslationControls(syncApiFields = false) {
+      const providerId = getImportTranslationProviderId();
+      const enabled = providerId !== "none";
+      els.autoTranslateImports.disabled = !enabled;
+      if (!enabled) els.autoTranslateImports.checked = false;
+      els.translateImportsBtn.disabled = !enabled || state.importedMessages.length === 0;
+      localStorage.setItem(IMPORT_TRANSLATION_PROVIDER_STORAGE, providerId);
+      localStorage.setItem(
+        AUTO_TRANSLATE_IMPORTS_STORAGE,
+        els.autoTranslateImports.checked ? "true" : "false"
+      );
+      if (syncApiFields && enabled) {
+        els.apiProvider.value = providerId;
+        updateProviderFields(false);
+        const provider = AI_PROVIDERS[providerId];
+        const hasKey = Boolean(
+          els.openaiKey.value.trim() || localStorage.getItem(provider.keyStorage)
+        );
+        setImportStatus(
+          hasKey
+            ? `将使用 ${provider.label} 翻译。API Key 已在当前浏览器中配置。`
+            : `将使用 ${provider.label} 翻译。请在下方“图片识别翻译”中填写并保存 API Key。`,
+          hasKey ? "ok" : ""
+        );
+      }
+    }
+
+    function defaultImportTranslationProvider(savedProvider) {
+      if (AI_PROVIDERS[savedProvider] && savedProvider !== "none") {
+        return savedProvider;
+      }
+      if (localStorage.getItem(DEEPSEEK_KEY_STORAGE)) return "deepseek";
+      if (localStorage.getItem(OPENAI_KEY_STORAGE)) return "openai";
+      return "deepseek";
+    }
+
+    function renderImportedMessages() {
+      els.messageImportResults.replaceChildren();
+      const hasMessages = state.importedMessages.length > 0;
+      els.messageImportResults.classList.toggle("visible", hasMessages);
+      els.translateImportsBtn.disabled =
+        !hasMessages || getImportTranslationProviderId() === "none";
+      els.downloadImportMediaBtn.disabled =
+        !state.importedMessages.some((message) => message.file_archived);
+      els.selectAllImportsBtn.disabled = !hasMessages;
+      els.replaceImportsBtn.disabled = !hasMessages;
+      els.appendImportsBtn.disabled = !hasMessages;
+      els.syncTelegramBtn.disabled = !hasMessages;
+      state.importedMessages.forEach((message, index) => {
+        const row = document.createElement("label");
+        row.className = "import-message";
+
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = true;
+        checkbox.dataset.importIndex = String(index);
+
+        const body = document.createElement("div");
+        const title = document.createElement("strong");
+        title.textContent = `${importedTypeLabel(message)} · #${message.id}${message.translation_zh ? " · 已翻译" : ""}${message.telegram_synced ? " · 已同步 TG" : ""}`;
+        const text = document.createElement("p");
+        text.textContent = message.text || (message.file_url || message.thumbnail_url ? "媒体消息" : "无文字内容");
+        body.append(title, text);
+        if (message.translation_zh) {
+          const translation = document.createElement("p");
+          translation.className = "import-translation";
+          translation.textContent = `译：${message.translation_zh}`;
+          body.append(translation);
+        }
+
+        const time = document.createElement("time");
+        time.textContent = formatMessageTime(message.published_at);
+        row.append(checkbox, body, time);
+        els.messageImportResults.append(row);
+      });
+    }
+
+    function getTranslationCredentials(providerId) {
+      const provider = AI_PROVIDERS[providerId];
+      if (!provider) throw new Error("请选择 OpenAI 或 DeepSeek 翻译服务。");
+      const isActive = getActiveProviderId() === providerId;
+      const typedKey = isActive ? els.openaiKey.value.trim() : "";
+      const typedModel = isActive ? els.ocrModel.value.trim() : "";
+      const key = typedKey || localStorage.getItem(provider.keyStorage) || "";
+      const model = typedModel || getSavedModel(providerId);
+      if (!key) {
+        throw new Error(
+          `请先在下方“图片识别翻译”中填写并保存 ${provider.label} API Key。`
+        );
+      }
+      localStorage.setItem(provider.keyStorage, key);
+      localStorage.setItem(provider.modelStorage, model);
+      return { provider, key, model };
+    }
+
+    function createTranslationBatches(messages) {
+      const batches = [];
+      let current = [];
+      let currentCharacters = 0;
+      messages.forEach((message) => {
+        const text = String(message.text || "").trim();
+        if (!text) return;
+        const characters = text.length;
+        if (
+          current.length > 0 &&
+          (current.length >= TRANSLATION_BATCH_SIZE || currentCharacters + characters > 3000)
+        ) {
+          batches.push(current);
+          current = [];
+          currentCharacters = 0;
+        }
+        current.push({ id: String(message.id), text });
+        currentCharacters += characters;
+      });
+      if (current.length) batches.push(current);
+      return batches;
+    }
+
+    async function requestTranslationBatch(providerId, credentials, batch) {
+      const prompt = [
+        "把下面每条日文偶像消息分别翻译成自然简体中文。",
+        "保留原文语气、称呼、表情符号和换行，不要合并不同消息，不要补充解释。",
+        "返回严格 JSON，不要使用 Markdown。",
+        "输出格式：{\"translations\":[{\"id\":\"消息ID\",\"translation_zh\":\"中文译文\"}]}",
+        "输入：",
+        JSON.stringify(batch)
+      ].join("\n");
+
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const retryPrompt = attempt
+          ? `${prompt}\n请直接从 { 开始输出一个非空、完整的 JSON 对象，以 } 结束。`
+          : prompt;
+        let response;
+        if (providerId === "deepseek") {
+          response = await fetch("https://api.deepseek.com/chat/completions", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Authorization": `Bearer ${credentials.key}`
+            },
+            body: JSON.stringify({
+              model: credentials.model,
+              messages: [
+                {
+                  role: "system",
+                  content: "你是日文到简体中文的消息翻译助手，只输出严格 JSON。"
+                },
+                { role: "user", content: retryPrompt }
+              ],
+              response_format: { type: "json_object" },
+              max_tokens: attempt ? 10000 : 5000,
+              stream: false
+            })
+          });
+        } else {
+          response = await fetch("https://api.openai.com/v1/responses", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Authorization": `Bearer ${credentials.key}`
+            },
+            body: JSON.stringify({
+              model: credentials.model,
+              store: false,
+              input: [
+                {
+                  role: "user",
+                  content: [{ type: "input_text", text: retryPrompt }]
+                }
+              ],
+              max_output_tokens: attempt ? 10000 : 5000
+            })
+          });
+        }
+
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(data.error?.message || `翻译请求失败：${response.status}`);
+        }
+        try {
+          return parseTranslationBatchResult(providerId, data, batch);
+        } catch (error) {
+          if (!error.retryable || attempt) throw error;
+        }
+      }
+      throw new Error("翻译 API 连续返回无效内容，请稍后重试。");
+    }
+
+    async function translateImportedMessages(messages, providerId) {
+      const candidates = messages.filter((message) => String(message.text || "").trim());
+      if (!candidates.length) {
+        throw new Error("选中的消息没有可翻译的正文。");
+      }
+      if (candidates.length > MAX_TRANSLATION_MESSAGES) {
+        throw new Error(`一次最多翻译 ${MAX_TRANSLATION_MESSAGES} 条有正文消息。`);
+      }
+
+      const credentials = getTranslationCredentials(providerId);
+      const batches = createTranslationBatches(candidates);
+      const messageById = new Map(
+        state.importedMessages.map((message) => [String(message.id), message])
+      );
+      let translatedCount = 0;
+
+      for (let index = 0; index < batches.length; index += 1) {
+        setImportStatus(
+          `正在使用 ${credentials.provider.label} 翻译，第 ${index + 1}/${batches.length} 批...`
+        );
+        const translations = await requestTranslationBatch(
+          providerId,
+          credentials,
+          batches[index]
+        );
+        translations.forEach((item) => {
+          const message = messageById.get(String(item?.id || ""));
+          const translation = String(item?.translation_zh || "").trim();
+          if (!message || !translation) return;
+          message.translation_zh = translation;
+          message.translation_provider = providerId;
+          translatedCount += 1;
+        });
+        renderImportedMessages();
+      }
+      return translatedCount;
+    }
+
+    async function translateSelectedImports() {
+      const selected = selectedImportedMessages();
+      if (!selected.length) {
+        setImportStatus("请至少勾选一条消息。", "error");
+        return;
+      }
+      const providerId = getImportTranslationProviderId();
+      if (providerId === "none") {
+        setImportStatus("请先选择 OpenAI 或 DeepSeek 翻译服务。", "error");
+        return;
+      }
+      setButtonBusy(els.translateImportsBtn, true, "翻译中...");
+      try {
+        const translatedCount = await translateImportedMessages(selected, providerId);
+        setImportStatus(
+          `已使用 ${AI_PROVIDERS[providerId].label} 翻译 ${translatedCount} 条消息。`,
+          "ok"
+        );
+      } catch (error) {
+        setImportStatus(error.message || "翻译失败。", "error");
+      } finally {
+        setButtonBusy(els.translateImportsBtn, false, "翻译中...");
+        updateImportTranslationControls(false);
+      }
+    }
+
+    async function fetchMessageTimeline() {
+      if (!els.messageGroup.value) {
+        setImportStatus("请先连接账号并选择成员。", "error");
+        return;
+      }
+      if (!els.messageFrom.value) {
+        els.messageFrom.focus();
+        setImportStatus("请选择抓取起始时间。", "error");
+        return;
+      }
+      const from = new Date(els.messageFrom.value);
+      const until = els.messageUntil.value ? new Date(els.messageUntil.value) : null;
+      if (Number.isNaN(from.getTime()) || (until && Number.isNaN(until.getTime()))) {
+        setImportStatus("时间格式无效。", "error");
+        return;
+      }
+      if (until && until < from) {
+        setImportStatus("结束时间不能早于起始时间。", "error");
+        return;
+      }
+
+      setButtonBusy(els.fetchMessagesBtn, true, "抓取中...");
+      setImportStatus("正在抓取消息并保存媒体，视频较多时需要一些时间...");
+      try {
+        const data = await localApi("/api/messages", {
+          method: "POST",
+          body: JSON.stringify({
+            group_id: Number(els.messageGroup.value),
+            updated_from: from.toISOString(),
+            until: until ? until.toISOString() : "",
+            max_messages: Number(els.messageMax.value || 10),
+            archive_media: els.archiveMedia.checked
+          })
+        });
+        state.importedMessages = data.messages || [];
+        state.importedMember = data.member || null;
+        state.importedGroup = data.group || null;
+        state.importedAvatarUrl = data.avatar_url || "";
+        renderImportedMessages();
+        const failureText = data.media_failures?.length
+          ? `，${data.media_failures.length} 个媒体失败，可稍后重试`
+          : "";
+        const truncatedText = data.truncated ? "，已达到最多抓取数量" : "";
+        const fetchSummary =
+          `抓取到 ${state.importedMessages.length} 条消息，下载 ${data.media_downloaded || 0} 个媒体文件${failureText}${truncatedText}。归档：${data.archive_directory}`;
+        const providerId = getImportTranslationProviderId();
+        if (els.autoTranslateImports.checked && providerId !== "none") {
+          try {
+            const translatedCount = await translateImportedMessages(
+              state.importedMessages,
+              providerId
+            );
+            setImportStatus(
+              `${fetchSummary} 已使用 ${AI_PROVIDERS[providerId].label} 翻译 ${translatedCount} 条正文。`,
+              data.media_failures?.length ? "error" : "ok"
+            );
+          } catch (translationError) {
+            setImportStatus(
+              `${fetchSummary} 自动翻译失败：${translationError.message || "未知错误"}`,
+              "error"
+            );
+          }
+        } else {
+          setImportStatus(
+            fetchSummary,
+            data.media_failures?.length ? "error" : "ok"
+          );
+        }
+        if (els.autoSyncTelegram.checked && state.importedMessages.length) {
+          try {
+            await syncMessagesToTelegram(state.importedMessages, true);
+          } catch (telegramError) {
+            setTelegramStatus(
+              telegramError.message || "抓取完成，但 Telegram 自动同步失败。",
+              "error"
+            );
+          }
+        }
+      } catch (error) {
+        setImportStatus(error.message || "抓取失败。", "error");
+      } finally {
+        setButtonBusy(els.fetchMessagesBtn, false, "抓取中...");
+      }
+    }
+
+    function selectedImportedMessages() {
+      return [...els.messageImportResults.querySelectorAll("input[data-import-index]:checked")]
+        .map((checkbox) => state.importedMessages[Number(checkbox.dataset.importIndex)])
+        .filter(Boolean);
+    }
+
+    async function downloadSelectedImportedMedia() {
+      const selected = selectedImportedMessages().filter(
+        (message) => message.file_archived
+      );
+      if (!selected.length) {
+        setImportStatus(
+          "勾选的消息没有已归档原始媒体，请勾选“保存原始媒体到本地归档”后重新抓取。",
+          "error"
+        );
+        return;
+      }
+      const groupId = Number(state.importedGroup?.id || els.messageGroup.value);
+      if (!groupId) {
+        setImportStatus("无法确定媒体所属成员分组。", "error");
+        return;
+      }
+
+      setButtonBusy(els.downloadImportMediaBtn, true, "打包中...");
+      try {
+        const response = await fetch("/api/media-bundle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            group_id: groupId,
+            message_ids: selected.map((message) => message.id)
+          })
+        });
+        if (!response.ok) {
+          const data = await response.json().catch(() => ({}));
+          throw new Error(data.error || `媒体打包失败：${response.status}`);
+        }
+        const blob = await response.blob();
+        const objectUrl = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+        link.href = objectUrl;
+        link.download = `${selectedMessageServiceId()}-group-${groupId}-media-${stamp}.zip`;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+        const fileCount = response.headers.get("X-Media-File-Count") || selected.length;
+        setImportStatus(`已生成包含 ${fileCount} 个原始图片/视频的 ZIP。`, "ok");
+      } catch (error) {
+        setImportStatus(error.message || "媒体下载失败。", "error");
+      } finally {
+        setButtonBusy(els.downloadImportMediaBtn, false, "打包中...");
+        renderImportedMessages();
+      }
+    }
+
+    function importedPreviewText(message) {
+      const originalText = String(message.text || "").trim();
+      const translation = String(message.translation_zh || "").trim();
+      if (els.importPreviewTextMode.value === "translation") {
+        return translation;
+      }
+      if (els.importPreviewTextMode.value === "original") {
+        return originalText;
+      }
+      return [originalText, translation].filter(Boolean).join("\n\n");
+    }
+
+    function convertImportedMessage(message) {
+      const apiType = String(message.type || "").toLowerCase();
+      const previewText = importedPreviewText(message);
+      let type = "text";
+      let mediaUrl = "";
+      if (
+        AUDIO_MESSAGE_TYPES.has(apiType) ||
+        /\.(?:aac|flac|m4a|mp3|ogg|opus|wav)(?:[?#]|$)/i.test(String(message.file_url || ""))
+      ) {
+        type = "audio";
+        mediaUrl = message.file_url || "";
+      } else if (apiType === "video") {
+        type = "video";
+        mediaUrl = message.thumbnail_url || message.file_url || "";
+      } else if (message.file_url) {
+        type = "photo";
+        mediaUrl = message.file_url;
+      } else if (apiType !== "text" && !previewText) {
+        return null;
+      } else if (apiType === "text" && !previewText) {
+        return null;
+      }
+      return {
+        id: crypto.randomUUID(),
+        type,
+        time: formatMessageTime(message.published_at),
+        text: previewText,
+        mediaUrl,
+        mediaName: `${message.id}-${apiType || type}`,
+        noAudio: true,
+        duration: Number(message.duration || message.audio_duration || 0) || 0
+      };
+    }
+
+    function applyImportedMessages(mode) {
+      const selected = selectedImportedMessages();
+      if (!selected.length) {
+        setImportStatus("请至少勾选一条消息。", "error");
+        return;
+      }
+      const translationOnly = els.importPreviewTextMode.value === "translation";
+      const missingTranslations = translationOnly
+        ? selected.filter(
+          (message) =>
+            String(message.text || "").trim() &&
+            !String(message.translation_zh || "").trim()
+        ).length
+        : 0;
+      const converted = selected.map(convertImportedMessage).filter(Boolean);
+      const skipped = selected.length - converted.length;
+      if (!converted.length) {
+        setImportStatus(
+          missingTranslations
+            ? "当前选择仅显示中文译文，请先翻译已勾选消息。"
+            : "选中的消息类型暂时无法加入排版。",
+          "error"
+        );
+        return;
+      }
+
+      const memberName = state.importedMember?.name || state.importedGroup?.name;
+      if (memberName) {
+        state.memberName = memberName;
+        els.memberName.value = memberName;
+      }
+      if (state.importedAvatarUrl) {
+        state.avatarDataUrl = state.importedAvatarUrl;
+        els.avatarPreview.src = state.importedAvatarUrl;
+      }
+      state.messages = mode === "replace"
+        ? converted
+        : [...state.messages, ...converted];
+      resetEditor();
+      renderAll();
+      setImportStatus(
+        `已${mode === "replace" ? "替换" : "追加"} ${converted.length} 条消息${
+          skipped
+            ? `，跳过 ${skipped} 条${missingTranslations ? "未翻译或" : ""}无可用内容`
+            : ""
+        }。`,
+        "ok"
+      );
+    }
+
+    function toggleImportedSelection() {
+      const checkboxes = [...els.messageImportResults.querySelectorAll("input[data-import-index]")];
+      const shouldCheck = checkboxes.some((checkbox) => !checkbox.checked);
+      checkboxes.forEach((checkbox) => {
+        checkbox.checked = shouldCheck;
+      });
+    }
+
+    async function initializeMessageImport() {
+      const end = new Date();
+      const start = new Date(end.getTime() - 24 * 60 * 60 * 1000);
+      const toLocalDateTimeValue = (value) => new Date(
+        value.getTime() - value.getTimezoneOffset() * 60000
+      ).toISOString().slice(0, 16);
+      els.messageFrom.value = toLocalDateTimeValue(start);
+      els.messageUntil.value = toLocalDateTimeValue(end);
+      els.messageMax.value = "10";
+      const savedTranslationProvider = localStorage.getItem(
+        IMPORT_TRANSLATION_PROVIDER_STORAGE
+      );
+      const applyNewImportDefaults =
+        localStorage.getItem(IMPORT_DEFAULTS_VERSION_STORAGE) !== IMPORT_DEFAULTS_VERSION;
+      els.importTranslationProvider.value = applyNewImportDefaults
+        ? defaultImportTranslationProvider(savedTranslationProvider)
+        : AI_PROVIDERS[savedTranslationProvider]
+          ? savedTranslationProvider
+          : "deepseek";
+      els.autoTranslateImports.checked = applyNewImportDefaults
+        ? true
+        : localStorage.getItem(AUTO_TRANSLATE_IMPORTS_STORAGE) === "true" &&
+          els.importTranslationProvider.value !== "none";
+      const savedPreviewMode = localStorage.getItem(
+        IMPORT_PREVIEW_TEXT_MODE_STORAGE
+      );
+      els.importPreviewTextMode.value = applyNewImportDefaults
+        ? "translation"
+        : ["both", "translation", "original"].includes(savedPreviewMode)
+          ? savedPreviewMode
+          : "translation";
+      if (applyNewImportDefaults) {
+        localStorage.setItem(IMPORT_DEFAULTS_VERSION_STORAGE, IMPORT_DEFAULTS_VERSION);
+        localStorage.setItem(
+          IMPORT_PREVIEW_TEXT_MODE_STORAGE,
+          els.importPreviewTextMode.value
+        );
+      }
+      const savedService = localStorage.getItem(MESSAGE_SERVICE_STORAGE) || "nogizaka";
+      els.messageService.value = MESSAGE_SERVICES[savedService] ? savedService : "nogizaka";
+      updateMessageServiceUi({ loadToken: true, resetGroups: false });
+      const savedMessageToken = getSavedMessageToken();
+      if (savedMessageToken) {
+        els.messageToken.value = savedMessageToken;
+        els.rememberMessageToken.checked = true;
+      }
+      updateSavedMessageTokenControls();
+      updateImportTranslationControls(false);
+      if (location.protocol === "file:") {
+        setImportStatus("请双击 start.bat 启动，直接打开 index.html 无法安全调用 Message API。", "error");
+        return;
+      }
+      try {
+        const status = await localApi("/api/status");
+        updateExtensionPairingCode(status);
+        startExtensionStatusPolling();
+        if (status.connected) {
+          applySessionService(status);
+          await refreshMessageGroups();
+        } else {
+          setImportStatus(
+            savedMessageToken
+              ? "本地服务已就绪，已从当前浏览器载入保存的 Token，可直接连接账号。"
+              : "本地服务已就绪。可粘贴最新 Token，或复制配对码使用 Chrome 扩展自动获取。",
+            "ok"
+          );
+        }
+      } catch (error) {
+        setImportStatus(error.message || "无法连接本地服务。", "error");
+      }
+    }
+
     function getActiveProviderId() {
       return AI_PROVIDERS[els.apiProvider.value] ? els.apiProvider.value : "openai";
     }
@@ -1033,6 +4128,13 @@
       const provider = AI_PROVIDERS[providerId];
       let savedModel = localStorage.getItem(provider.modelStorage);
       if (providerId === "openai" && LEGACY_DEFAULT_OPENAI_MODELS.has(savedModel)) {
+        savedModel = provider.defaultModel;
+        localStorage.setItem(provider.modelStorage, savedModel);
+      }
+      if (
+        providerId === "deepseek" &&
+        LEGACY_DEFAULT_DEEPSEEK_MODELS.has(savedModel)
+      ) {
         savedModel = provider.defaultModel;
         localStorage.setItem(provider.modelStorage, savedModel);
       }
@@ -1107,11 +4209,16 @@
     }
 
     function extractResponseText(data) {
-      if (typeof data.output_text === "string") return data.output_text;
+      if (typeof data.output_text === "string" && data.output_text.trim()) {
+        return data.output_text;
+      }
       const chunks = [];
       (data.output || []).forEach((item) => {
+        if (item.type && item.type !== "message") return;
         (item.content || []).forEach((part) => {
-          if (typeof part.text === "string") chunks.push(part.text);
+          if (typeof part.text === "string" && (!part.type || part.type === "output_text")) {
+            chunks.push(part.text);
+          }
         });
       });
       return chunks.join("\n").trim();
@@ -1121,20 +4228,76 @@
       return String(data.choices?.[0]?.message?.content || "").trim();
     }
 
+    function retryableTranslationError(message) {
+      const error = new Error(message);
+      error.retryable = true;
+      return error;
+    }
+
+    function parseTranslationBatchResult(providerId, data, batch) {
+      const refusal = providerId === "deepseek"
+        ? data.choices?.[0]?.message?.refusal
+        : (data.output || []).flatMap((item) => item.content || [])
+          .find((part) => part.type === "refusal")?.refusal;
+      if (refusal) throw new Error("翻译模型拒绝处理这批内容，请检查消息内容或更换模型。");
+
+      const truncated = providerId === "deepseek"
+        ? data.choices?.[0]?.finish_reason === "length"
+        : data.status === "incomplete" &&
+          ["max_output_tokens", "max_tokens"].includes(data.incomplete_details?.reason);
+      if (truncated) {
+        throw retryableTranslationError("模型输出长度不足，无法得到完整译文；已尝试加大输出额度。请减少一次抓取的消息量后重试。");
+      }
+
+      const rawText = providerId === "deepseek"
+        ? extractChatCompletionText(data)
+        : extractResponseText(data);
+      if (!rawText) {
+        const reason = providerId === "deepseek"
+          ? "DeepSeek JSON 模式本次返回空内容"
+          : `OpenAI 未返回正文（状态：${data.status || "未知"}）`;
+        throw retryableTranslationError(`${reason}；已自动重试一次。请稍后重试或更换模型。`);
+      }
+
+      let parsed;
+      try {
+        parsed = parseOcrJson(rawText);
+      } catch {
+        throw retryableTranslationError("模型返回的译文 JSON 格式不完整；已自动重试一次。请减少一次抓取的消息量后重试。");
+      }
+      if (!Array.isArray(parsed?.translations)) {
+        throw retryableTranslationError("翻译 API 未返回 translations 列表；已自动重试一次。请稍后重试。");
+      }
+      const expectedIds = new Set(batch.map((item) => String(item.id)));
+      const translatedIds = new Set(parsed.translations
+        .filter((item) => expectedIds.has(String(item?.id || "")) &&
+          String(item?.translation_zh || "").trim())
+        .map((item) => String(item.id)));
+      if (translatedIds.size !== expectedIds.size) {
+        throw retryableTranslationError("模型遗漏了部分消息译文；已自动重试一次。请减少一次抓取的消息量后重试。");
+      }
+      return parsed.translations;
+    }
+
     function parseOcrJson(text) {
-      const cleaned = text
+      const cleaned = String(text || "")
         .trim()
         .replace(/^```(?:json)?\s*/i, "")
         .replace(/\s*```$/i, "");
+      if (!cleaned) throw new Error("模型返回空内容，请重试。");
       try {
         return JSON.parse(cleaned);
       } catch {
         const start = cleaned.indexOf("{");
         const end = cleaned.lastIndexOf("}");
         if (start >= 0 && end > start) {
-          return JSON.parse(cleaned.slice(start, end + 1));
+          try {
+            return JSON.parse(cleaned.slice(start, end + 1));
+          } catch {
+            // Continue to the consistent error below.
+          }
         }
-        throw new Error("模型返回的内容不是 JSON，请重试或手动复制结果。");
+        throw new Error("模型返回的内容不是完整 JSON，请重试或手动复制结果。");
       }
     }
 
@@ -1458,6 +4621,72 @@
       `)}`;
     }
 
+    function formatAudioTime(value) {
+      const seconds = Number(value);
+      if (!Number.isFinite(seconds) || seconds <= 0) return "--:--";
+      const rounded = Math.max(0, Math.floor(seconds));
+      return `${Math.floor(rounded / 60)}:${String(rounded % 60).padStart(2, "0")}`;
+    }
+
+    function appendAudioPlayer(bubble, msg) {
+      const player = document.createElement("div");
+      player.className = "audio-player";
+
+      const progress = document.createElement("span");
+      progress.className = "audio-progress";
+
+      const play = document.createElement("button");
+      play.className = "audio-play";
+      play.type = "button";
+      play.setAttribute("aria-label", "播放音频");
+
+      const time = document.createElement("span");
+      time.className = "audio-time";
+      time.textContent = formatAudioTime(msg.duration);
+
+      player.append(progress, play, time);
+
+      if (msg.mediaUrl) {
+        const audio = document.createElement("audio");
+        audio.className = "audio-element";
+        audio.preload = "metadata";
+        audio.src = msg.mediaUrl;
+        audio.addEventListener("loadedmetadata", () => {
+          if (Number.isFinite(audio.duration)) {
+            msg.duration = audio.duration;
+            time.textContent = formatAudioTime(audio.duration);
+          }
+        });
+        audio.addEventListener("timeupdate", () => {
+          const ratio = audio.duration > 0 ? audio.currentTime / audio.duration : 0;
+          player.style.setProperty("--audio-progress", String(Math.min(1, Math.max(0, ratio))));
+        });
+        audio.addEventListener("play", () => {
+          play.classList.add("playing");
+          play.setAttribute("aria-label", "暂停音频");
+        });
+        audio.addEventListener("pause", () => {
+          play.classList.remove("playing");
+          play.setAttribute("aria-label", "播放音频");
+        });
+        audio.addEventListener("ended", () => {
+          player.style.setProperty("--audio-progress", "0");
+        });
+        play.addEventListener("click", () => {
+          if (audio.paused) {
+            void audio.play().catch(() => {});
+          } else {
+            audio.pause();
+          }
+        });
+        player.append(audio);
+      } else {
+        play.disabled = true;
+      }
+
+      bubble.append(player);
+    }
+
     function messageNode(msg) {
       const article = document.createElement("article");
       article.className = "msg";
@@ -1487,7 +4716,9 @@
       head.append(meta, dots);
 
       const bubble = document.createElement("div");
-      bubble.className = `bubble ${msg.type === "text" ? "text" : "media"}`;
+      bubble.className = `bubble ${
+        msg.type === "text" ? "text" : msg.type === "audio" ? "audio" : "media"
+      }`;
 
       if (msg.type === "text") {
         bubble.textContent = msg.text;
@@ -1503,6 +4734,8 @@
           caption.textContent = msg.text;
           bubble.append(caption);
         }
+      } else if (msg.type === "audio") {
+        appendAudioPlayer(bubble, msg);
       } else {
         const wrap = document.createElement("div");
         wrap.className = "video-wrap";
@@ -1714,7 +4947,10 @@
       ctx.font = messageFont(MESSAGE_FONT_SIZE);
       if (msg.type === "text") {
         const lines = wrapText(ctx, msg.text, bubbleWidth - 48, MESSAGE_LETTER_SPACING);
-        return 27 + 12 + Math.max(58, 34 + lines.length * lineHeight);
+        return 27 + 4 + Math.max(58, 33 + lines.length * lineHeight);
+      }
+      if (msg.type === "audio") {
+        return 27 + 4 + AUDIO_HEIGHT;
       }
 
       const mediaSize = getMediaRenderSize(msg, mediaImage);
@@ -1723,7 +4959,7 @@
         const lines = wrapText(ctx, msg.text, bubbleWidth - 50, MESSAGE_LETTER_SPACING);
         captionHeight = 20 + lines.length * lineHeight;
       }
-      return 27 + 12 + 47 + mediaSize.height + captionHeight;
+      return 27 + 4 + 47 + mediaSize.height + captionHeight;
     }
 
     function font(size, weight = 400) {
@@ -1754,6 +4990,14 @@
     }
 
     async function renderCanvas() {
+      if (document.fonts) {
+        await Promise.all([
+          document.fonts.load('400 16px "Nogizaka Message Noto Sans JP"'),
+          document.fonts.load('600 16px "Nogizaka Message Noto Sans JP"'),
+          document.fonts.load('400 16px "Bundled Noto Sans SC"'),
+          document.fonts.load('600 16px "Bundled Noto Sans SC"')
+        ]);
+      }
       const scale = 2;
       const width = 560;
       const paddingTop = 22;
@@ -1766,7 +5010,7 @@
       }];
 
       const mediaImages = await Promise.all(messages.map((msg) => {
-        if (msg.type === "text") return Promise.resolve(null);
+        if (msg.type === "text" || msg.type === "audio") return Promise.resolve(null);
         return loadImage(msg.mediaUrl || placeholderMedia(msg.type));
       }));
 
@@ -1793,7 +5037,7 @@
         const xAvatar = 23;
         const xBody = 100;
         const bubbleX = 100;
-        const bubbleY = y + 39;
+        const bubbleY = y + 31;
         const bubbleWidth = 407;
         const messageHeight = heights[index];
 
@@ -1813,9 +5057,38 @@
         if (msg.type === "text") {
           ctx.font = messageFont(MESSAGE_FONT_SIZE);
           const lines = wrapText(ctx, msg.text, bubbleWidth - 48, MESSAGE_LETTER_SPACING);
-          const bubbleHeight = Math.max(58, 34 + lines.length * MESSAGE_LINE_HEIGHT);
+          const bubbleHeight = Math.max(58, 33 + lines.length * MESSAGE_LINE_HEIGHT);
           drawBubbleBase(ctx, bubbleX, bubbleY, bubbleWidth, bubbleHeight);
           drawMultiline(ctx, msg.text, bubbleX + 24, bubbleY + 17, bubbleWidth - 48, MESSAGE_LINE_HEIGHT);
+        } else if (msg.type === "audio") {
+          drawBubbleBase(ctx, bubbleX, bubbleY, bubbleWidth, AUDIO_HEIGHT);
+
+          const trackX = bubbleX + 34;
+          const trackY = bubbleY + 34;
+          const trackWidth = bubbleWidth - 68;
+          roundedFill(ctx, trackX, trackY, trackWidth, 3, 1.5, "#dedede");
+
+          ctx.beginPath();
+          ctx.arc(trackX, trackY + 1.5, 10, 0, Math.PI * 2);
+          ctx.fillStyle = "#999999";
+          ctx.fill();
+
+          const playX = bubbleX + bubbleWidth / 2;
+          const playY = bubbleY + 87;
+          ctx.beginPath();
+          ctx.moveTo(playX - 14, playY - 17);
+          ctx.lineTo(playX - 14, playY + 17);
+          ctx.lineTo(playX + 16, playY);
+          ctx.closePath();
+          ctx.fillStyle = "#8f2bac";
+          ctx.fill();
+
+          ctx.font = "11px Arial, sans-serif";
+          ctx.fillStyle = "#a4a4a4";
+          ctx.textAlign = "right";
+          ctx.textBaseline = "top";
+          ctx.fillText(formatAudioTime(msg.duration), bubbleX + bubbleWidth - 24, bubbleY + 96);
+          ctx.textAlign = "left";
         } else {
           const img = mediaImages[index];
           const mediaSize = getMediaRenderSize(msg, img);
@@ -1890,13 +5163,63 @@
       return dataUrl;
     }
 
+    function exportCanvasToBlob() {
+      return new Promise((resolve, reject) => {
+        els.canvas.toBlob((blob) => {
+          if (blob) {
+            resolve(blob);
+          } else {
+            reject(new Error("PNG 生成失败，请检查消息中的媒体文件。"));
+          }
+        }, "image/png");
+      });
+    }
+
     async function downloadImage() {
-      const dataUrl = await showExport();
-      const link = document.createElement("a");
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-      link.href = dataUrl;
-      link.download = `message-${stamp}.png`;
-      link.click();
+      let succeeded = false;
+      setButtonBusy(els.downloadBtn, true, "准备下载...");
+      try {
+        await showExport();
+        const blob = await exportCanvasToBlob();
+        const batchId = typeof globalThis.crypto?.randomUUID === "function"
+          ? `message-${globalThis.crypto.randomUUID()}`
+          : `message-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+        const uploadResponse = await fetch(
+          `/api/blog/manual-upload?batch_id=${encodeURIComponent(batchId)}&index=1&total=1`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "image/png" },
+            body: blob
+          }
+        );
+        const uploadResult = await uploadResponse.json().catch(() => ({}));
+        if (!uploadResponse.ok) {
+          throw new Error(uploadResult.error || `PNG 暂存失败：${uploadResponse.status}`);
+        }
+
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+        const filename = `message-${stamp}.png`;
+        const link = document.createElement("a");
+        link.href = `/api/blog/manual-download?batch_id=${encodeURIComponent(batchId)}&index=1&filename=${encodeURIComponent(filename)}`;
+        link.download = filename;
+        link.style.display = "none";
+        document.body.append(link);
+        try {
+          link.click();
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        } finally {
+          link.remove();
+        }
+        succeeded = true;
+      } catch (error) {
+        console.error(error);
+        els.downloadBtn.title = error.message || "PNG 下载失败";
+      } finally {
+        els.downloadBtn.disabled = false;
+        els.downloadBtn.textContent = succeeded
+          ? els.downloadBtn.dataset.label
+          : "下载失败，点击重试";
+      }
     }
 
     els.memberName.addEventListener("input", syncMember);
@@ -1908,6 +5231,113 @@
       els.avatarPreview.src = state.avatarDataUrl;
       renderAll();
     });
+    els.connectMessageBtn.addEventListener("click", connectMessageAccount);
+    els.messageService.addEventListener("change", () => {
+      updateMessageServiceUi({ loadToken: true, resetGroups: true });
+      const service = MESSAGE_SERVICES[selectedMessageServiceId()];
+      setImportStatus(`已切换到${service.label}，请连接该站点账号。`, "ok");
+    });
+    els.copyPairingCodeBtn.addEventListener("click", copyExtensionPairingCode);
+    els.rememberMessageToken.addEventListener("change", () => {
+      if (!els.rememberMessageToken.checked) {
+        const serviceId = selectedMessageServiceId();
+        localStorage.removeItem(messageTokenStorageKey(serviceId));
+        if (serviceId === "nogizaka") {
+          localStorage.removeItem(MESSAGE_TOKEN_STORAGE);
+        }
+        updateSavedMessageTokenControls();
+        setImportStatus("已关闭 Token 保存；本地服务内存中的当前登录不受影响。", "ok");
+      }
+    });
+    els.forgetMessageTokenBtn.addEventListener("click", forgetSavedMessageToken);
+    els.refreshGroupsBtn.addEventListener("click", refreshMessageGroups);
+    els.fetchMessagesBtn.addEventListener("click", fetchMessageTimeline);
+    els.translateImportsBtn.addEventListener("click", translateSelectedImports);
+    els.downloadImportMediaBtn.addEventListener("click", downloadSelectedImportedMedia);
+    els.testTelegramBtn.addEventListener("click", testTelegramConnection);
+    els.enableAutoSubscribedBtn.addEventListener("click", () => {
+      void enableAutoSubscribedWatch();
+    });
+    els.startWatchBtn.addEventListener("click", () => {
+      void watchAction("/api/watch/start", els.startWatchBtn, "启动中...");
+    });
+    els.runWatchNowBtn.addEventListener("click", () => {
+      void watchAction("/api/watch/run-once", els.runWatchNowBtn, "检查中...");
+    });
+    els.saveWatchTranslationBtn.addEventListener("click", () => {
+      void saveCurrentTranslationForWatch();
+    });
+    els.stopWatchBtn.addEventListener("click", () => {
+      void watchAction("/api/watch/stop", els.stopWatchBtn, "停止中...");
+    });
+    els.refreshWatchBtn.addEventListener("click", () => void refreshWatchStatus());
+    els.refreshOperationsBtn.addEventListener("click", () => void refreshOperations(true));
+    els.saveTelegramRoutingBtn.addEventListener("click", () => void saveTelegramRouting());
+    els.sendDueDailyReportBtn.addEventListener("click", () => void sendDueDailyReport());
+    els.refreshTelegramRoutingBtn.addEventListener("click", () => void refreshTelegramRouting(true));
+    els.saveTelegramTemplateBtn.addEventListener("click", () => void saveTelegramTemplate());
+    els.restoreTelegramTemplateBtn.addEventListener("click", restoreTelegramTemplateDefaults);
+    els.testTelegramTemplateBtn.addEventListener("click", () => void testTelegramTemplate());
+    els.refreshTelegramTemplateBtn.addEventListener("click", () => void refreshTelegramTemplate());
+    els.refreshTelegramConsoleBtn.addEventListener("click", () => void refreshTelegramConsole());
+    els.saveTelegramConsoleBotBtn.addEventListener("click", () => void saveTelegramConsoleBot());
+    els.clearTelegramConsoleBotBtn.addEventListener("click", () => void clearTelegramConsoleBot());
+    els.saveTokenMaintenanceBtn.addEventListener("click", () => void saveTokenMaintenance());
+    els.refreshTokenMaintenanceBtn.addEventListener("click", () => void refreshTokenMaintenance(true));
+    els.refreshNogizakaTokenBtn.addEventListener("click", () => {
+      void requestTokenMaintenance("nogizaka", els.refreshNogizakaTokenBtn);
+    });
+    els.refreshHinatazakaTokenBtn.addEventListener("click", () => {
+      void requestTokenMaintenance("hinatazaka", els.refreshHinatazakaTokenBtn);
+    });
+    els.loginNogizakaTokenBtn.addEventListener("click", () => {
+      openMaintenanceMessageSite("nogizaka");
+    });
+    els.loginHinatazakaTokenBtn.addEventListener("click", () => {
+      openMaintenanceMessageSite("hinatazaka");
+    });
+    els.saveBlogRssBtn.addEventListener("click", () => void saveBlogRss());
+    els.startBlogRssBtn.addEventListener("click", () => {
+      void blogAction("/api/blog/start", els.startBlogRssBtn, "启动中...");
+    });
+    els.runBlogRssBtn.addEventListener("click", () => {
+      void blogAction("/api/blog/run-once", els.runBlogRssBtn, "检查中...");
+    });
+    els.stopBlogRssBtn.addEventListener("click", () => {
+      void blogAction("/api/blog/stop", els.stopBlogRssBtn, "停止中...");
+    });
+    els.refreshBlogRssBtn.addEventListener("click", () => void refreshBlogRss(false));
+    [els.telegramTextTemplate, els.telegramMediaTemplate].forEach((input) => {
+      input.addEventListener("input", scheduleTelegramTemplatePreview);
+    });
+    [
+      els.telegramTemplateEnabled,
+      els.telegramTemplateShowTimestamp,
+      els.telegramTemplateShowTranslation,
+      els.telegramTemplateShowOriginal,
+      els.telegramTemplatePreviewType
+    ].forEach((input) => input.addEventListener("change", scheduleTelegramTemplatePreview));
+    els.loadTelegramChatsBtn.addEventListener("click", loadTelegramChats);
+    els.forgetTelegramBtn.addEventListener("click", forgetTelegramSettings);
+    els.syncTelegramBtn.addEventListener("click", syncSelectedTelegramMessages);
+    els.rememberTelegramConfig.addEventListener("change", saveTelegramSettings);
+    els.autoSyncTelegram.addEventListener("change", saveTelegramSettings);
+    els.protectTelegramContent.addEventListener("change", saveTelegramSettings);
+    els.importTranslationProvider.addEventListener("change", () => {
+      updateImportTranslationControls(true);
+    });
+    els.autoTranslateImports.addEventListener("change", () => {
+      updateImportTranslationControls(false);
+    });
+    els.importPreviewTextMode.addEventListener("change", () => {
+      localStorage.setItem(
+        IMPORT_PREVIEW_TEXT_MODE_STORAGE,
+        els.importPreviewTextMode.value
+      );
+    });
+    els.selectAllImportsBtn.addEventListener("click", toggleImportedSelection);
+    els.replaceImportsBtn.addEventListener("click", () => applyImportedMessages("replace"));
+    els.appendImportsBtn.addEventListener("click", () => applyImportedMessages("append"));
     els.saveKeyBtn.addEventListener("click", saveOpenAiKey);
     els.forgetKeyBtn.addEventListener("click", forgetOpenAiKey);
     els.apiProvider.addEventListener("change", () => updateProviderFields(true));
@@ -1957,9 +5387,22 @@
     });
     els.renderBtn.addEventListener("click", showExport);
     els.downloadBtn.addEventListener("click", downloadImage);
-    els.downloadBtnTop.addEventListener("click", downloadImage);
     els.addSampleBtn.addEventListener("click", addSample);
 
+    void initializeTelegramSettings();
+    void refreshTelegramRouting(true);
+    void refreshTelegramTemplate();
+    void refreshTelegramConsole();
+    window.setInterval(() => void refreshTelegramConsole(), 15000);
+    void refreshTokenMaintenance(true);
+    window.setInterval(() => void refreshTokenMaintenance(false), 10000);
+    void refreshBlogRss(true);
+    window.setInterval(() => void refreshBlogRss(false), 10000);
+    void refreshWatchStatus();
+    window.setInterval(refreshWatchStatus, 5000);
+    void refreshOperations();
+    window.setInterval(() => void refreshOperations(), 15000);
+    initializeMessageImport();
     loadLocalOpenAiSettings();
     setType("text");
     resetEditor();

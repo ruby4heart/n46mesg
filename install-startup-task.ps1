@@ -1,0 +1,39 @@
+﻿$ErrorActionPreference = "Stop"
+
+$startupName = "sakamichimsg-background-watcher"
+$root = (Resolve-Path -LiteralPath $PSScriptRoot).Path
+$exe = Join-Path $root "sakamichimsg.exe"
+$server = Join-Path $root "server.py"
+$startupDirectory = [Environment]::GetFolderPath("Startup")
+
+if (-not $startupDirectory) {
+    throw "无法定位当前用户的 Windows 启动文件夹"
+}
+if (-not (Test-Path -LiteralPath $exe) -and -not (Test-Path -LiteralPath $server)) {
+    throw "找不到 sakamichimsg.exe 或 server.py"
+}
+if (-not (Test-Path -LiteralPath $startupDirectory)) {
+    New-Item -ItemType Directory -Path $startupDirectory -Force | Out-Null
+}
+
+$shortcutPath = Join-Path $startupDirectory "$startupName.lnk"
+$shell = New-Object -ComObject WScript.Shell
+$shortcut = $shell.CreateShortcut($shortcutPath)
+if (Test-Path -LiteralPath $exe) {
+    $shortcut.TargetPath = $exe
+    $shortcut.Arguments = "--host 127.0.0.1 --port 5173 --watch"
+} else {
+    $shortcut.TargetPath = (Get-Command python -ErrorAction Stop).Source
+    $shortcut.Arguments = ('"{0}" --host 127.0.0.1 --port 5173 --watch' -f $server)
+}
+$shortcut.WorkingDirectory = $root
+$shortcut.WindowStyle = 7
+$shortcut.Description = "登录 Windows 后启动 sakamichimsg 后台抓取"
+$shortcut.Save()
+
+if (-not (Test-Path -LiteralPath $shortcutPath)) {
+    throw "Windows 登录自启动项创建失败"
+}
+
+Write-Host "已创建登录自启动项：$shortcutPath" -ForegroundColor Green
+Write-Host "任务会在当前用户下次登录 Windows 时自动启动。"

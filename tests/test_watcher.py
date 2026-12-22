@@ -1,0 +1,380 @@
+import base64
+import json
+import tempfile
+import time
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from secure_store import DPAPI_SECRET_MARKER, TokenVault
+from watcher import BackgroundWatcher, WatchSettings
+
+
+UTC = timezone.utc
+
+
+class MemoryVault:
+    def __init__(self, tokens):
+        self.tokens = tokens
+
+    def load(self, service_id):
+        return self.tokens.get(service_id, "")
+
+    def services(self):
+        return sorted(self.tokens)
+
+
+class FakeTranslator:
+    def __init__(self, settings):
+        self.settings = settings
+
+    def translate(self, text):
+        return "今天也辛苦了！"
+
+
+class FakeClient:
+    def __init__(self, config):
+        self.config = config
+
+    def groups(self):
+        return [
+            {
+                "id": 56,
+                "organization_id": 1,
+                "name": "测试成员",
+                "state": "open",
+                "priority": 1,
+                "subscription": {"type": "paid", "state": "active"},
+            }
+        ]
+
+    def members(self):
+        return [{"id": 56, "name": "测试成员"}]
+
+    def timeline(self, cursor):
+        return {
+            "queried_at": "2026-07-17T02:00:00Z",
+            "messages": [
+                {
+                    "id": 1001,
+                    "group_id": 56,
+                    "member_id": 56,
+                    "type": "text",
+                    "text": "今日もおつかれ！",
+                    "published_at": "2026-07-17T01:00:00Z",
+                    "updated_at": "2026-07-17T01:00:00Z",
+                }
+            ],
+        }
+
+
+class SubscriptionDiscoveryClient:
+    discovery_round = 0
+
+    def __init__(self, config):
+        self.config = config
+
+    @classmethod
+    def reset(cls):
+        cls.discovery_round = 0
+
+    def groups(self):
+        type(self).discovery_round += 1
+        second_cycle = type(self).discovery_round >= 2
+        return [
+            {
+                "id": 56,
+                "organization_id": 1,
+                "name": "持续订阅",
+                "state": "open",
+                "priority": 1,
+                "subscription": {"type": "paid", "state": "active"},
+            },
+            {
+                "id": 57,
+                "organization_id": 1,
+                "name": "新订阅",
+                "state": "open",
+                "priority": 2,
+                "subscription": {
+                    "type": "paid",
+                    "state": "active" if second_cycle else "inactive",
+                },
+            },
+            {
+                "id": 58,
+                "organization_id": 1,
+                "name": "免费分组",
+                "state": "open",
+                "priority": 3,
+                "subscription": {"type": "free", "state": "active"},
+            },
+        ]
+
+    def members(self):
+        return [{"id": self.config.group_id, "name": f"成员{self.config.group_id}"}]
+
+    def timeline(self, cursor):
+        group_id = self.config.group_id
+        return {
+            "queried_at": "2026-07-17T02:00:00Z",
+            "messages": [
+                {
+                    "id": 1000 + group_id,
+                    "group_id": group_id,
+                    "member_id": group_id,
+                    "type": "text",
+                    "text": f"message-{group_id}",
+                    "published_at": "2026-07-17T01:00:00Z",
+                    "updated_at": "2026-07-17T01:00:00Z",
+                }
+            ],
+        }
+
+
+def write_config(path, api_key="test-key"):
+    path.write_text(
+        json.dumps(
+            {
+                "watch": {
+                    "enabled": True,
+                    "poll_interval_seconds": 30,
+                    "initial_lookback_hours": 24,
+                    "download_media": True,
+                    "send_telegram": True,
+                    "translation": {
+                        "enabled": True,
+                        "provider": "deepseek",
+                        "api_key": api_key,
+                        "model": "deepseek-v4-pro",
+                        "require_translation": True,
+                    },
+                    "services": {
+                        "nogizaka": {"enabled": True, "group_ids": []},
+                        "hinatazaka": {"enabled": False, "group_ids": []},
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+class TokenVaultTests(unittest.TestCase):
+    def test_dpapi_round_trip_does_not_store_plaintext(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "tokens.json"
+            vault = TokenVault(path)
+            token = "header.payload.signature-sensitive"
+            vault.save("nogizaka", token)
+
+            self.assertEqual(vault.load("nogizaka"), token)
+            self.assertNotIn(token, path.read_text(encoding="utf-8"))
+            self.assertEqual(vault.services(), ["nogizaka"])
+
+
+class WatchSettingsTests(unittest.TestCase):
+    def test_missing_config_keeps_background_watcher_disabled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            settings = WatchSettings.load(Path(directory) / "config.local.json")
+
+        self.assertFalse(settings.enabled)
+        self.assertFalse(settings.translation.enabled)
+
+    def test_load_decrypts_dpapi_translation_secret(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "config.local.json"
+            secret = "secret-translation-key"
+            TokenVault(root / "state" / "translation-secrets.dpapi.json").save(
+                "watch_translation",
+                secret,
+            )
+            write_config(path, api_key=DPAPI_SECRET_MARKER)
+
+            settings = WatchSettings.load(path)
+
+        self.assertEqual(settings.translation.api_key, secret)
+
+    def test_public_settings_never_return_api_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.local.json"
+            write_config(path, api_key="secret-translation-key")
+            public = WatchSettings.load(path).public()
+
+        encoded = json.dumps(public)
+        self.assertTrue(public["translation"]["api_key_configured"])
+        self.assertEqual(public["subscription_mode"], "all_paid_active")
+        self.assertNotIn("secret-translation-key", encoded)
+
+
+class BackgroundWatcherTests(unittest.TestCase):
+    @staticmethod
+    def jwt_with_expiry(expiry):
+        payload = base64.urlsafe_b64encode(
+            json.dumps({"exp": int(expiry.timestamp())}).encode()
+        ).decode().rstrip("=")
+        return f"header.{payload}.signature"
+
+    def test_background_start_sends_one_telegram_notice(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_config(root / "config.local.json")
+            notifications = []
+            watcher = BackgroundWatcher(
+                root=root,
+                token_vault=MemoryVault({"nogizaka": "test-token"}),
+                delivery=lambda *_: None,
+                notification=notifications.append,
+                client_factory=FakeClient,
+                translator_factory=FakeTranslator,
+            )
+
+            watcher.start()
+            watcher.start()
+            deadline = time.monotonic() + 3
+            while not notifications and time.monotonic() < deadline:
+                time.sleep(0.01)
+            watcher.stop()
+
+            started = [message for message in notifications if "后台持续抓取已启动" in message]
+            self.assertEqual(len(started), 1)
+            self.assertIn("监控站点：乃木坂46", started[0])
+            self.assertIn("检查间隔：30 秒", started[0])
+
+    def test_pipeline_translates_delivers_and_deduplicates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_config(root / "config.local.json")
+            delivered = []
+            notifications = []
+            watcher = BackgroundWatcher(
+                root=root,
+                token_vault=MemoryVault({"nogizaka": "test-token"}),
+                delivery=lambda service, group, message: delivered.append(
+                    (service, group, dict(message))
+                ),
+                notification=notifications.append,
+                client_factory=FakeClient,
+                translator_factory=FakeTranslator,
+            )
+            settings = WatchSettings.load(root / "config.local.json")
+
+            watcher.run_once(settings)
+            watcher.run_once(settings)
+
+            self.assertEqual(len(delivered), 1)
+            self.assertEqual(delivered[0][0], "nogizaka")
+            self.assertEqual(delivered[0][2]["translation_zh"], "今天也辛苦了！")
+            self.assertEqual(notifications, [])
+            metadata = json.loads(
+                (root / "downloads" / "nogizaka" / "group-56" / "metadata" / "1001.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertEqual(metadata["translation_zh"], "今天也辛苦了！")
+
+    def test_paid_subscription_discovery_tracks_changes_each_cycle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_config(root / "config.local.json")
+            SubscriptionDiscoveryClient.reset()
+            delivered = []
+            watcher = BackgroundWatcher(
+                root=root,
+                token_vault=MemoryVault({"nogizaka": "test-token"}),
+                delivery=lambda service, group, message: delivered.append(
+                    (service, int(group["id"]), int(message["id"]))
+                ),
+                notification=lambda _: None,
+                client_factory=SubscriptionDiscoveryClient,
+                translator_factory=FakeTranslator,
+            )
+            settings = WatchSettings.load(root / "config.local.json")
+
+            watcher.run_once(settings)
+            watcher.run_once(settings)
+
+            self.assertEqual(
+                delivered,
+                [("nogizaka", 56, 1056), ("nogizaka", 57, 1057)],
+            )
+            service = watcher.status()["services"]["nogizaka"]
+            self.assertEqual(service["groups_discovered"], 3)
+            self.assertEqual(service["subscriptions_found"], 2)
+            self.assertFalse((root / "downloads" / "nogizaka" / "group-58").exists())
+
+    def test_expired_token_notifies_without_calling_api(self):
+        expired = self.jwt_with_expiry(datetime.now(tz=UTC) - timedelta(hours=1))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_config(root / "config.local.json")
+            notifications = []
+            watcher = BackgroundWatcher(
+                root=root,
+                token_vault=MemoryVault({"nogizaka": expired}),
+                delivery=lambda *_: self.fail("expired token must not deliver"),
+                notification=notifications.append,
+                client_factory=lambda _: self.fail("expired token must not call API"),
+            )
+            settings = WatchSettings.load(root / "config.local.json")
+            watcher.run_once(settings)
+            watcher.run_once(settings)
+
+            self.assertEqual(len(notifications), 1)
+            self.assertIn("Token 已过期", notifications[0])
+            self.assertIn("抓取已暂停", notifications[0])
+            self.assertIn("北京时间", notifications[0])
+            self.assertEqual(watcher.status()["services"]["nogizaka"]["state"], "token_expired")
+
+    def test_token_expiring_within_five_minutes_sends_one_notice(self):
+        expiring = self.jwt_with_expiry(datetime.now(tz=UTC) + timedelta(minutes=3))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_config(root / "config.local.json")
+            notifications = []
+            expiry_notifications = []
+            watcher = BackgroundWatcher(
+                root=root,
+                token_vault=MemoryVault({"nogizaka": expiring}),
+                delivery=lambda *_: None,
+                notification=notifications.append,
+                token_expiry_notification=expiry_notifications.append,
+                client_factory=FakeClient,
+                translator_factory=FakeTranslator,
+            )
+            settings = WatchSettings.load(root / "config.local.json")
+
+            watcher.run_once(settings)
+            watcher.run_once(settings)
+
+            self.assertEqual(notifications, [])
+            self.assertEqual(len(expiry_notifications), 1)
+            self.assertIn("Token 即将到期", expiry_notifications[0])
+            self.assertIn("不足 5 分钟", expiry_notifications[0])
+
+    def test_token_with_more_than_five_minutes_remaining_does_not_notify(self):
+        valid = self.jwt_with_expiry(datetime.now(tz=UTC) + timedelta(minutes=10))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_config(root / "config.local.json")
+            notifications = []
+            watcher = BackgroundWatcher(
+                root=root,
+                token_vault=MemoryVault({"nogizaka": valid}),
+                delivery=lambda *_: None,
+                notification=notifications.append,
+                client_factory=FakeClient,
+                translator_factory=FakeTranslator,
+            )
+
+            watcher.run_once(WatchSettings.load(root / "config.local.json"))
+
+            self.assertEqual(notifications, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
