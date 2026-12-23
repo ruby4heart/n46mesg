@@ -217,11 +217,14 @@ class BackgroundAppTests(unittest.TestCase):
             Menu=type("Menu", (), {"SEPARATOR": None, "__init__": lambda self, *args: None}),
             MenuItem=lambda *args, **options: None,
         )
-        with patch.dict("sys.modules", {"pystray": module}):
-            thread = threading.Thread(
-                target=self.app.run, kwargs={"start_hidden": start_hidden}, daemon=True
-            )
-            thread.start()
+        # The thread imports it, so it has to stay in place for the whole test.
+        modules = patch.dict("sys.modules", {"pystray": module})
+        modules.start()
+        self.addCleanup(modules.stop)
+        thread = threading.Thread(
+            target=self.app.run, kwargs={"start_hidden": start_hidden}, daemon=True
+        )
+        thread.start()
         return thread
 
     def test_starting_with_windows_shows_only_the_tray_icon(self):
