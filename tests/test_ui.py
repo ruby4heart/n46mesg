@@ -57,6 +57,42 @@ class DaysPageTests(unittest.TestCase):
         self.assertIn('class="timeline" id="dayLetters"', section("days"))
 
 
+class MemoriesPageTests(unittest.TestCase):
+    def script(self, name):
+        source = (ROOT / "ui" / f"{name}.js").read_text(encoding="utf-8")
+        self.assertLess(PAGE.index(f"/ui/{name}.js"), PAGE.index("/ui/app.js"))
+        return source
+
+    def test_every_element_the_scripts_use_is_on_the_page(self):
+        for name in ("memories", "player", "finder"):
+            used = set(re.findall(r'\$\("(\w+)"\)', self.script(name)))
+            self.assertEqual({item for item in used if f'id="{item}"' not in PAGE}, set())
+
+    def test_every_picture_a_script_asks_for_exists(self):
+        scripts = APP + DAYS + "".join(map(self.script, ("memories", "player", "finder")))
+        used = set(re.findall(r'\bicon\("(\w+)"\)', scripts)) | set(re.findall(r'#i-(\w+)"/>', PAGE))
+        used |= set(re.findall(r'\bplace\([^,]+, "(\w+)"', scripts))
+        self.assertEqual({name for name in used if f'id="i-{name}"' not in PAGE}, set())
+
+    def test_memories_show_messages_in_the_style_of_the_message_site(self):
+        source = self.script("memories")
+        for name in ("moreFavorites", "drawThen"):
+            self.assertIn("letterNode(message, ", function_body(source, name))
+        self.assertIn('class="timeline plain" id="thenLetters"', section("memories"))
+
+    def test_the_heart_does_not_change_the_look_of_a_message(self):
+        style = (ROOT / "ui" / "app.css").read_text(encoding="utf-8")
+        rule = re.search(r"\.letter \.heart \{([^}]*)\}", style)[1]
+        self.assertIn("opacity: 0", rule)
+
+    def test_wallpaper_button_is_only_shown_where_it_works(self):
+        self.assertRegex(PAGE, r'id="viewerWallpaper"[^>]* hidden>')
+        self.assertIn("app.wallpaper.supported", function_body(APP, "openViewer"))
+
+    def test_voices_go_on_when_the_page_changes(self):
+        self.assertIn("playing === player.audio", function_body(APP, "stopMedia"))
+
+
 class MessageServiceSelectionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

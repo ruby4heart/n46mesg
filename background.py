@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 from ctypes import wintypes
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 from urllib.request import ProxyHandler, Request, build_opener
@@ -235,10 +236,11 @@ class BackgroundApp:
             print(f"无法显示通知：{exc}")
 
     def announce(
-        self, _service_id: str, group: dict[str, Any], messages: list[dict[str, Any]]
+        self, service_id: str, group: dict[str, Any], messages: list[dict[str, Any]]
     ) -> None:
         """Called by the watcher when messages have arrived."""
-        if server.LIBRARY.reader.notifications:
+        key = f"{service_id}:{group.get('id')}"
+        if server.LIBRARY.reader.may_notify(key, datetime.now()):
             self.notify(notification_text(messages), str(group.get("name") or APP_NAME))
 
     def quit(self) -> None:

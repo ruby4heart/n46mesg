@@ -376,6 +376,14 @@ class MediaTests(PhotoCase):
         self.assertEqual(self.files(), ["media/1_file.jpg"])
         self.assertEqual(self.organizer.storage("nogizaka")["small"], 0)
 
+    def test_clearing_keeps_the_photos_of_favourites(self):
+        self.cache(photo="small")
+        self.library.set_favorite("nogizaka", 1, 1, True)
+        storage = self.organizer.storage("nogizaka")
+        self.assertTrue(0 < storage["small_kept"] < storage["small"])
+        self.assertEqual(self.organizer.clear_small("nogizaka"), storage["small"] - storage["small_kept"])
+        self.assertEqual(self.files(), ["small/1.jpg"])
+
     def test_failures_are_reported(self):
         self.site.valid = 10**6
         job = self.cache(photo="small")
@@ -476,6 +484,25 @@ class OrganizerEndpointTests(PhotoCase):
         self.assertEqual(self.json("/api/organizer/clear", {"service_id": "nogizaka"}), {"freed": size})
         self.json("/api/organizer/media", order | {"photo": "huge"}, status=400)
         self.assertFalse(self.json("/api/organizer", {"enabled": False})["enabled"])
+
+    def test_the_photo_of_a_favourite_stays_on_this_computer(self):
+        session = server.SessionState()
+        session.connect("token", [], "nogizaka")
+        body = {"service_id": "nogizaka", "group_id": 1, "message_id": 1, "favorite": True}
+        with patch.object(server, "SESSION", session):
+            self.assertEqual(self.json("/api/library/favorite", body), {"favorite": True, "keeping": True})
+            self.wait(lambda: self.message(1)["cached"] == "small")
+            self.assertFalse(self.json("/api/library/favorite", body)["keeping"])
+
+    def test_a_wallpaper_is_made_from_the_original(self):
+        self.cache(photo="small", ids=[1])
+        shown = []
+        paper = SimpleNamespace(show=lambda data: shown.append(data) or {"supported": True}, restore=dict)
+        body = {"service_id": "nogizaka", "group_id": 1, "message_id": 1}
+        with patch.object(server, "WALLPAPER", paper):
+            self.assertTrue(self.json("/api/app/wallpaper", body)["supported"])
+            self.assertEqual(self.json("/api/app/wallpaper", {"restore": True}), {})
+        self.assertEqual(shown, [PHOTO])
 
     def test_the_newest_message_for_qq_may_be_a_compact_one(self):
         with patch.object(server, "QQ_BOT", SimpleNamespace(send_media=True)):

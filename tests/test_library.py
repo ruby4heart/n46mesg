@@ -97,6 +97,82 @@ class MessageLibraryTests(LibraryCase):
         photo = self.library.messages(kinds=["photo"])["messages"][0]
         self.assertEqual(photo["file_url"], "/archive/nogizaka/group-2/media/11_file.jpg")
 
+    def test_favourites_of_all_members_or_one(self):
+        for group in (1, 2):
+            self.save(self.archive(group), group * 10, f"2026-05-0{group}T00:00:00Z", text="x")
+        self.assertFalse(self.library.messages(service_id="nogizaka")["messages"][0]["favorite"])
+        self.library.set_favorite("nogizaka", 1, 10, True)
+        self.library.set_favorite("nogizaka", 2, 20, True)
+        with self.assertRaisesRegex(DownloadError, "找不到"):
+            self.library.set_favorite("nogizaka", 1, 99, True)
+        found = self.library.favorite_messages("nogizaka")
+        self.assertEqual([(item["id"], item["favorite"]) for item in found["messages"]], [(20, True), (10, True)])
+        self.assertEqual(found["senders"]["2"]["7"]["name"], "佐倉 ひより")
+        self.assertEqual([item["id"] for item in self.library.favorite_messages("nogizaka", 1)["messages"]], [10])
+        self.assertEqual(self.library.favorite_messages("hinatazaka")["messages"], [])
+        self.library.set_favorite("nogizaka", 1, 10, False)
+        self.assertEqual([item["id"] for item in self.library.favorite_messages("nogizaka")["messages"]], [20])
+
+    def test_this_day_in_earlier_years(self):
+        archive = self.archive()
+        self.save(archive, 1, "2024-05-25T15:00:00Z", text="midnight in Japan")
+        self.save(archive, 2, "2025-05-26T10:00:00Z", text="a year ago")
+        self.save(archive, 3, "2025-05-26T11:00:00Z", type="picture", media=".jpg")
+        self.save(archive, 4, "2026-05-26T10:00:00Z", text="today")
+        data = self.library.on_this_day("nogizaka", "2026-05-26")
+        self.assertEqual(
+            [(item["label"], [message["id"] for message in item["messages"]]) for item in data["moments"]],
+            [("1 年前的今天", [2, 3]), ("2 年前的今天", [1])],
+        )
+        self.assertIn("1", data["senders"])
+        best = self.library.on_this_day("nogizaka", "2026-05-26", limit=2)
+        self.assertEqual(([item["id"] for item in best["messages"]], best["total"]), ([3, 1], 3))
+        self.assertEqual(self.library.on_this_day("hinatazaka", "2026-05-26")["moments"], [])
+
+    def test_footprint_of_a_member(self):
+        archive = self.archive()
+        self.save(archive, 1, "2024-05-25T15:00:00Z", text="はじめまして")
+        self.save(archive, 2, "2025-05-26T10:00:00Z", text="とても とても長いメッセージ")
+        self.save(self.archive(2), 3, "2025-05-26T10:00:00Z")
+        one = self.library.footprint("nogizaka", 1)
+        self.assertEqual((one["total"], one["first_message"]["id"], one["longest_message"]["id"]), (2, 1, 2))
+        self.assertEqual(self.library.footprint("nogizaka", 1, "2024")["longest_message"]["id"], 1)
+        everybody = self.library.footprint("nogizaka")
+        self.assertEqual((everybody["total"], everybody["first_message"]), (3, None))
+        self.assertEqual(self.library.footprint("nogizaka", 1, "1999")["total"], 0)
+
+    def test_pinned_and_quiet_members(self):
+        for group in (1, 2):
+            self.save(self.archive(group), group, moment(hours=1))
+        reader = self.library.reader
+        reader.flag("pinned", "nogizaka:2", True)
+        reader.flag("muted", "nogizaka:1", True)
+        members = {item["group_id"]: (item["pinned"], item["muted"]) for item in self.library.overview({})["members"]}
+        self.assertEqual(members, {1: (False, True), 2: (True, False)})
+        now = datetime(2026, 5, 26, 12, 0)
+        self.assertFalse(reader.may_notify("nogizaka:1", now))
+        self.assertTrue(reader.may_notify("nogizaka:2", now))
+        reader.flag("muted", "nogizaka:1", False)
+        self.assertTrue(reader.may_notify("nogizaka:1", now))
+
+    def test_quiet_hours_may_cross_midnight(self):
+        reader = self.library.reader
+
+        def quiet(start, end, enabled=True):
+            reader.set_quiet_hours({"enabled": enabled, "from": start, "until": end})
+            return [
+                hour for hour in range(24)
+                if not reader.may_notify("nogizaka:1", datetime(2026, 5, 26, hour, 0))
+            ]
+
+        self.assertEqual(quiet("22:30", "07:00"), [0, 1, 2, 3, 4, 5, 6, 23])
+        self.assertEqual(quiet("09:00", "12:00"), [9, 10, 11])
+        self.assertEqual(quiet("09:00", "09:00"), [])
+        self.assertEqual(quiet("22:30", "07:00", enabled=False), [])
+        with self.assertRaisesRegex(DownloadError, "勿扰时间无效"):
+            reader.set_quiet_hours({"from": "25:00"})
+        self.assertEqual(reader.quiet_hours["from"], "22:30")
+
     def test_unread_counts_recent_messages_until_opened(self):
         archive = self.archive()
         self.save(archive, 1, moment(days=90))
@@ -226,6 +302,40 @@ class LibraryEndpointTests(LibraryCase):
         overview = self.json("/api/library")
         self.assertEqual(overview["members"][0]["unread"], 0)
         self.assertFalse(overview["notifications"])
+
+    def test_reminders_can_be_changed_one_by_one(self):
+        self.save(self.archive(), 1, moment(hours=1))
+        quiet = {"enabled": True, "from": "22:00", "until": "07:30"}
+        self.json("/api/library/notifications", {"quiet_hours": quiet})
+        self.json("/api/library/member", {"service_id": "nogizaka", "group_id": 1, "pinned": True})
+        overview = self.json("/api/library")
+        self.assertEqual((overview["quiet_hours"], overview["notifications"]), (quiet, True))
+        self.assertEqual([overview["members"][0][name] for name in ("pinned", "muted")], [True, False])
+        with self.assertRaises(HTTPError) as caught:
+            self.json("/api/library/notifications", {"quiet_hours": {"from": "soon"}})
+        self.assertEqual(caught.exception.code, 400)
+
+    def test_memories_through_the_service(self):
+        self.save(self.archive(), 1, "2025-05-26T10:00:00Z", text="あの日")
+        body = {"service_id": "nogizaka", "group_id": 1, "message_id": 1, "favorite": True}
+        self.assertEqual(self.json("/api/library/favorite", body), {"favorite": True, "keeping": False})
+        self.assertEqual(self.json("/api/library/favorites?service=nogizaka")["messages"][0]["text"], "あの日")
+        past = self.json("/api/library/on-this-day?service=nogizaka&day=2026-05-26")
+        self.assertEqual(past["moments"][0]["day"], "2025-05-26")
+        self.assertEqual(self.json("/api/library/footprint?service=nogizaka&group=1")["total"], 1)
+        self.json("/api/library/favorite", body | {"favorite": False})
+        self.assertEqual(self.json("/api/library/favorites?service=nogizaka")["messages"], [])
+        for path in ("on-this-day?service=nogizaka&day=x", "favorites?service=x", "footprint?service=x"):
+            with self.assertRaises(HTTPError) as caught:
+                self.json(f"/api/library/{path}")
+            self.assertEqual(caught.exception.code, 400, path)
+
+    def test_a_known_member_can_be_found_by_the_latin_name(self):
+        self.save(self.archive(name="川﨑 桜"), 1, moment(hours=1))
+        self.save(self.archive(2, name="佐倉 ひより"), 2, moment(hours=1))
+        members = self.json("/api/library")["members"]
+        self.assertEqual(sorted(item["roman"] for item in members), ["", "Kawasaki Sakura"])
+        self.assertEqual(server.newest_for_qq("川崎")[0]["kind"], "text")
 
     def test_both_accounts_stay_available(self):
         self.session.connect("n", [], "nogizaka")

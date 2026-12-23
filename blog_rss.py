@@ -630,6 +630,12 @@ def _member_profile(member: str) -> tuple[str, str, str]:
     return "Nogizaka46 Member", first, second
 
 
+def roman_name(member: str) -> str:
+    """The name in Latin letters, if this member is known."""
+    profile = MEMBER_PROFILES.get("".join(member.split()))
+    return profile[0] if profile else ""
+
+
 def member_look(member: str) -> dict[str, Any]:
     """Name in Latin letters and the colours a post is shown in."""
 

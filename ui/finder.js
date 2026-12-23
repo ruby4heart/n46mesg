@@ -1,0 +1,208 @@
+/* Ctrl+K: one field that leads to a member, a day, a page or a message.
+   Uses the helpers of app.js. */
+
+const FINDER_MESSAGES = 6;
+const FINDER_MEMBERS = 5;
+
+const finder = { items: [], active: 0, asked: 0 };
+let kanji = {};
+
+/* The same for every way to write a name, see names.py. */
+const plainName = (text) => [...String(text).replace(/\s/g, "").toLowerCase()].map((letter) => kanji[letter] || letter).join("");
+const nameMatches = (member, needle) =>
+  plainName(member.name).includes(needle) || plainName(member.roman || "").includes(needle);
+
+/* "2025-9-12", "9月12日", "9/12", "2025年9月", "昨天" */
+function parseDay(text) {
+  const now = tokyo(Date.now()).day;
+  const back = { 今天: 0, 昨天: 1, 前天: 2 }[text];
+  if (back !== undefined) return { day: tokyo(Date.now() - back * 86400000).day };
+  if (text === "去年今天") return parseDay(`${Number(now.slice(0, 4)) - 1}${now.slice(4)}`);
+  const full = /^(?:(\d{4})\s*[-/.年]\s*)?(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?$/.exec(text);
+  if (full) {
+    const [, year, month, date] = full;
+    const built = (wanted) => `${wanted}-${pad(Number(month))}-${pad(Number(date))}`;
+    let day = built(year || now.slice(0, 4));
+    if (!year && day > now) day = built(Number(now.slice(0, 4)) - 1);
+    const real = new Date(`${day}T00:00:00Z`);
+    return !Number.isNaN(real.getTime()) && real.toISOString().startsWith(day) && day <= now && day >= `${OLDEST_YEAR}` ? { day } : null;
+  }
+  const month = /^(\d{4})\s*[-/.年]\s*(\d{1,2})\s*月?$/.exec(text);
+  if (month && Number(month[2]) >= 1 && Number(month[2]) <= 12) {
+    const day = `${month[1]}-${pad(Number(month[2]))}`;
+    return day <= now.slice(0, 7) && day >= `${OLDEST_YEAR}` ? { month: day } : null;
+  }
+  return null;
+}
+
+function finderPlaces() {
+  const place = (label, name, words, run) => ({ icon: name, label, words, run });
+  const receiving = Boolean(app.watch?.settings?.enabled);
+  return [
+    place("那年今天", "history", "nanianjintian", () => goTo("memories", "then")),
+    place("收藏", "heart", "shoucang", () => goTo("memories", "favorites")),
+    place("足迹", "steps", "zuji tongji", () => goTo("memories", "footprint")),
+    place("首页", "home", "shouye", () => goTo("home")),
+    place("消息", "chat", "xiaoxi", () => goTo("messages")),
+    place("相册", "photo", "xiangce zhaopian", () => goTo("album")),
+    place("整理", "calendar", "zhengli rili", () => goTo("days")),
+    place("博客", "blog", "boke blog", () => goTo("blog")),
+    place("制图", "studio", "zhitu", () => goTo("studio")),
+    place(`切换到${WORLDS[WORLDS[app.world].other].name}`, "split", "qiehuan rixiangban naimuban", () => setWorld(WORLDS[app.world].other)),
+    place(receiving ? "停止自动接收" : "开始自动接收", "inbox", "jieshou", () => void setReceiving(!receiving)),
+    place("通知与勿扰时段", "quiet", "tongzhi wurao", () => goTo("settings", "receive")),
+    ...[...document.querySelectorAll('[data-tabs="settings"] button')].map((button) =>
+      place(`设置：${button.textContent.trim()}`, "settings", "shezhi", () => goTo("settings", button.dataset.tab)))
+  ];
+}
+
+function finderMember(member) {
+  return {
+    face: member, label: member.name, japanese: true,
+    note: member.unread ? `${member.unread} 条未读` : `${member.count} 条消息`,
+    run: () => { setWorld(member.service_id); void openChat(member); }
+  };
+}
+
+function finderDay({ day, month }) {
+  return {
+    icon: "calendar", label: day ? niceDay(day) : `${month.slice(0, 4)}年${Number(month.slice(5))}月`,
+    note: "在“整理”里查看",
+    run: () => {
+      Object.assign(days, { day: day || days.day, month: month || day.slice(0, 7), query: "", group: "" });
+      $("daysSearch").value = "";
+      goTo("days");
+    }
+  };
+}
+
+/* The part of the text around the words, with the words marked. */
+function excerpt(message, needle) {
+  const texts = [message.text, message.translation_zh].map((text) => personalText(text).replace(/\s+/g, " "));
+  const text = texts.find((item) => item.toLowerCase().includes(needle)) || texts[0];
+  const at = text.toLowerCase().indexOf(needle);
+  if (at < 0) return [text.slice(0, 60)];
+  const start = Math.max(0, at - 16);
+  return [
+    `${start ? "…" : ""}${text.slice(start, at)}`, h("mark", {}, text.slice(at, at + needle.length)),
+    text.slice(at + needle.length, at + needle.length + 60)
+  ];
+}
+
+function finderMessage(message, needle) {
+  const member = memberName(message);
+  return {
+    face: member, label: excerpt(message, needle), japanese: true,
+    note: `${member?.name || ""} · ${shortTime(message.published_at)}`,
+    run: () => void openChat(member, message.id)
+  };
+}
+
+function finderGroups(text) {
+  const needle = plainName(text);
+  if (!needle) {
+    return [
+      ["成员", [...worldMembers()].sort((a, b) => Number(b.unread > 0) - Number(a.unread > 0)).slice(0, 4).map(finderMember)],
+      ["去哪里", finderPlaces().slice(0, 3)]
+    ];
+  }
+  const members = [...app.members].sort((a, b) => Number(b.service_id === app.world) - Number(a.service_id === app.world));
+  const day = parseDay(text);
+  return [
+    ["日期", day ? [finderDay(day)] : []],
+    ["成员", members.filter((member) => nameMatches(member, needle)).slice(0, FINDER_MEMBERS).map(finderMember)],
+    ["去哪里", finderPlaces().filter(({ label, words }) =>
+      plainName(label).includes(needle) || (needle.length > 1 && words.split(" ").some((word) => word.startsWith(needle)))).slice(0, 4)]
+  ];
+}
+
+function drawFinder(groups) {
+  finder.items = groups.flatMap(([, items]) => items);
+  finder.active = 0;
+  let index = 0;
+  $("finderList").replaceChildren(...groups.filter(([, items]) => items.length).flatMap(([name, items]) => [
+    h("h3", {}, name),
+    ...items.map((item) => {
+      const position = index++;
+      return h("button", {
+        type: "button", role: "option", id: `found${position}`, tabIndex: -1,
+        onmousemove: () => markFound(position), onclick: () => useFound(position)
+      },
+        item.face !== undefined ? avatar(item.face?.avatar_url, item.face?.name) : h("span", { class: "found-icon" }, icon(item.icon)),
+        h("span", { class: "found-label", lang: item.japanese ? "ja" : null }, item.label),
+        item.note ? h("small", {}, item.note) : null);
+    })
+  ]));
+  if (!finder.items.length) $("finderList").replaceChildren(h("p", { class: "timeline-note" }, "没有找到"));
+  markFound(0);
+}
+
+function markFound(position) {
+  finder.active = position;
+  $("finderList").querySelectorAll("button").forEach((button, index) => {
+    button.setAttribute("aria-selected", String(index === position));
+  });
+  const active = $(`found${position}`);
+  if (active) $("finderInput").setAttribute("aria-activedescendant", active.id);
+  else $("finderInput").removeAttribute("aria-activedescendant");
+  active?.scrollIntoView({ block: "nearest" });
+}
+
+function useFound(position) {
+  const item = finder.items[position];
+  if (!item) return;
+  $("finder").close();
+  item.run();
+}
+
+async function runFinder() {
+  const text = $("finderInput").value.trim();
+  const asked = ++finder.asked;
+  const groups = finderGroups(text);
+  drawFinder(groups);
+  if ([...text].length < 2 || parseDay(text)) return;
+  await new Promise((resolve) => window.setTimeout(resolve, 180));
+  if (asked !== finder.asked) return;
+  try {
+    const query = new URLSearchParams({ service: app.world, q: text, limit: FINDER_MESSAGES });
+    const data = await localApi(`/api/library/messages?${query}`);
+    if (asked !== finder.asked || !data.total) return;
+    const { active } = finder;
+    const found = data.messages.reverse().map((message) => finderMessage(message, text.toLowerCase()));
+    if (data.total > found.length) {
+      found.push({
+        icon: "search", label: `查看全部 ${data.total} 条`,
+        run: () => { days.query = $("daysSearch").value = text; goTo("days"); }
+      });
+    }
+    drawFinder([...groups, ["消息", found]]);
+    markFound(active);
+  } catch (error) {
+    toast(error.message, "error");
+  }
+}
+
+function openFinder() {
+  if (document.querySelector("dialog[open]")) return;
+  $("finderInput").value = "";
+  $("finder").showModal();
+  void runFinder();
+}
+
+function connectFinder() {
+  void localApi("/ui/kanji.json").then((table) => { kanji = table; }).catch(() => {});
+  $("openFinder").addEventListener("click", openFinder);
+  $("finderInput").addEventListener("input", () => void runFinder());
+  $("finder").addEventListener("mousedown", (event) => { if (event.target === $("finder")) $("finder").close(); });
+  $("finder").addEventListener("keydown", (event) => {
+    if (event.isComposing) return; /* the keys belong to the input method */
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    const count = finder.items.length;
+    if (step && count) markFound((finder.active + step + count) % count);
+    else if (event.key === "Enter") useFound(finder.active);
+    else if (event.ctrlKey && event.key.toLowerCase() === "k") $("finder").close();
+    else return;
+    event.preventDefault();
+    event.stopPropagation(); /* the page would open it again */
+  });
+}

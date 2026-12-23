@@ -173,12 +173,11 @@ class BackgroundAppTests(unittest.TestCase):
         group = {"id": 1, "name": "佐倉 ひより"}
         photo = {"text": None}
         text = {"text": "%%%さん、おはよう", "translation_zh": "早上好，%%%"}
-        reader = SimpleNamespace(notifications=True)
+        reader = SimpleNamespace(may_notify=lambda key, now: key == "nogizaka:1")
         with patch.object(server.LIBRARY, "reader", reader):
             self.app.announce("nogizaka", group, [photo])
             self.app.announce("nogizaka", group, [photo, text])
-            reader.notifications = False
-            self.app.announce("nogizaka", group, [text])
+            self.app.announce("hinatazaka", group, [text])
         self.assertEqual(
             self.app.tray.notices,
             [

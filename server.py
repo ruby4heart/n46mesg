@@ -49,8 +49,10 @@ from nogizaka_downloader import (
     visible_groups,
 )
 from organizer import Organizer
+from names import plain_name
 from qq_bot import PLUGIN_NAME, QqBotQueue, message_parts, plugin_archive
 from secure_store import DPAPI_SECRET_MARKER, TokenStoreError, TokenVault
+from wallpaper import Wallpaper
 from watcher import BackgroundWatcher, TranslationClient, WatchSettings
 from reporting import (
     DailyReportStore,
@@ -79,6 +81,7 @@ from blog_rss import (
     BlogRssManager,
     BlogSettings,
     BlogTranslationSettings,
+    roman_name,
     BlogTranslator,
     fetch_feed as fetch_blog_feed,
     fetch_remote_image as fetch_blog_remote_image,
@@ -88,7 +91,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 DOWNLOAD_ROOT = ROOT / "downloads"
 LOCAL_CONFIG_PATH = ROOT / "config.local.json"
 TOKEN_VAULT = TokenVault(ROOT / "state" / "message-tokens.dpapi.json")
@@ -3345,6 +3348,9 @@ ORGANIZER = Organizer(
 )
 
 
+WALLPAPER = Wallpaper(ROOT / "state" / "wallpaper")
+
+
 def release_reader() -> None:
     """Give back the memory that was only needed by a window."""
     LIBRARY.release()
@@ -3383,9 +3389,42 @@ def media_order(values: dict[str, Any]) -> dict[str, Any]:
 
 
 def library_overview() -> dict[str, Any]:
-    return LIBRARY.overview(
+    overview = LIBRARY.overview(
         {service: visible_groups(SESSION.account(service)[1]) for service in SERVICE_PROFILES}
     )
+    for member in overview["members"]:
+        # Lets the page find a member by typing the name in Latin letters.
+        member["roman"] = roman_name(member["name"])
+    return overview
+
+
+def set_library_favorite(body: dict[str, Any]) -> dict[str, Any]:
+    """Mark a message, and keep its photo even if the subscription ends one day."""
+    service_id, group_id = str(body.get("service_id", "")), int(body.get("group_id", 0))
+    message_id, marked = int(body.get("message_id", 0)), body.get("favorite") is True
+    LIBRARY.set_favorite(service_id, group_id, message_id, marked)
+    keeping = False
+    if marked and SESSION.account(service_id)[0]:
+        order = media_order(
+            {"service_id": service_id, "group_id": group_id, "photo": "small", "ids": [message_id]}
+        )
+        try:
+            ORGANIZER.order_media(order)
+            keeping = True
+        except DownloadError:
+            pass  # it is here already, or has no photo
+    return {"favorite": marked, "keeping": keeping}
+
+
+def photo_for_wallpaper(body: dict[str, Any]) -> bytes:
+    found = ORGANIZER.media(
+        str(body.get("service_id", "")),
+        int(body.get("group_id", 0)),
+        int(body.get("message_id", 0)),
+        "file",
+        original=True,
+    )
+    return found.read_bytes() if isinstance(found, Path) else found[0]
 
 
 def qq_parts(
@@ -3426,11 +3465,11 @@ def newest_for_qq(name: str) -> list[dict[str, str]]:
 
 
 def find_newest_for_qq(name: str) -> list[dict[str, str]]:
-    wanted = "".join(name.split()).casefold()
+    wanted = plain_name(name)
     members = [item for item in LIBRARY.overview({})["members"] if item["latest"]]
     if not members:
         return message_parts("电脑上还没有接收到任何消息。", None, "text")
-    found = [item for item in members if wanted in "".join(item["name"].split()).casefold()]
+    found = [item for item in members if wanted in plain_name(item["name"])]
     if not found:
         names = "、".join(item["name"] for item in members)
         return message_parts(f"没有找到“{name}”。可以查询：{names}", None, "text")
@@ -3678,6 +3717,28 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, {"days": days})
             elif parsed.path == "/api/library/day":
                 self._json(HTTPStatus.OK, library_day(parse_qs(parsed.query)))
+            elif parsed.path == "/api/library/favorites":
+                params = parse_qs(parsed.query)
+                self._json(
+                    HTTPStatus.OK,
+                    LIBRARY.favorite_messages(
+                        params.get("service", [""])[0], int(params.get("group", ["0"])[0])
+                    ),
+                )
+            elif parsed.path == "/api/library/on-this-day":
+                service_id, day, _ = query_day(parse_qs(parsed.query))
+                limit = int(parse_qs(parsed.query).get("limit", ["0"])[0])
+                self._json(HTTPStatus.OK, LIBRARY.on_this_day(service_id, day, limit))
+            elif parsed.path == "/api/library/footprint":
+                params = parse_qs(parsed.query)
+                self._json(
+                    HTTPStatus.OK,
+                    LIBRARY.footprint(
+                        params.get("service", [""])[0],
+                        int(params.get("group", ["0"])[0]),
+                        params.get("year", [""])[0],
+                    ),
+                )
             elif match := LIBRARY_MEDIA.fullmatch(parsed.path):
                 self._send_library_media(match, original="original" in parse_qs(parsed.query))
             elif parsed.path == "/api/organizer":
@@ -3696,6 +3757,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
             elif parsed.path == "/api/app/startup":
                 self._json(HTTPStatus.OK, startup_status())
+            elif parsed.path == "/api/app/wallpaper":
+                self._json(HTTPStatus.OK, WALLPAPER.status())
             elif parsed.path == "/api/library/avatar":
                 params = parse_qs(parsed.query)
                 self._send_file(
@@ -3866,8 +3929,26 @@ class Handler(BaseHTTPRequestHandler):
                     ),
                 )
             elif parsed.path == "/api/library/notifications":
-                LIBRARY.reader.set_notifications(body.get("enabled") is True)
-                self._json(HTTPStatus.OK, {"notifications": LIBRARY.reader.notifications})
+                if isinstance(body.get("enabled"), bool):
+                    LIBRARY.reader.set_notifications(body["enabled"])
+                if isinstance(body.get("quiet_hours"), dict):
+                    LIBRARY.reader.set_quiet_hours(body["quiet_hours"])
+                self._json(
+                    HTTPStatus.OK,
+                    {
+                        "notifications": LIBRARY.reader.notifications,
+                        "quiet_hours": LIBRARY.reader.quiet_hours,
+                    },
+                )
+            elif parsed.path == "/api/library/member":
+                service = get_service_profile(str(body.get("service_id", "")))
+                key = f"{service.service_id}:{int(body.get('group_id', 0))}"
+                for name in ("pinned", "muted"):
+                    if isinstance(body.get(name), bool):
+                        LIBRARY.reader.flag(name, key, body[name])
+                self._json(HTTPStatus.OK, {"ok": True})
+            elif parsed.path == "/api/library/favorite":
+                self._json(HTTPStatus.OK, set_library_favorite(body))
             elif parsed.path == "/api/watch/receive":
                 self._json(HTTPStatus.OK, set_message_receiving(body.get("enabled") is True))
             elif parsed.path == "/api/watch/start":
@@ -4151,6 +4232,11 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == "/api/app/startup":
                 autostart.set_enabled(body.get("enabled") is True)
                 self._json(HTTPStatus.OK, startup_status())
+            elif parsed.path == "/api/app/wallpaper":
+                if body.get("restore") is True:
+                    self._json(HTTPStatus.OK, WALLPAPER.restore())
+                else:
+                    self._json(HTTPStatus.OK, WALLPAPER.show(photo_for_wallpaper(body)))
             elif parsed.path == "/api/app/show":
                 if SHOW_WINDOW is None:
                     self._error(HTTPStatus.CONFLICT, "当前没有桌面窗口")

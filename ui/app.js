@@ -13,7 +13,9 @@ const NICKNAME_STORAGE = "sakamichimsg-nickname";
 const TIMELINE_PAGE = 40;
 const ALBUM_PAGE = 90;
 const COVER_PICTURES = 5;
-const PAGE_KEYS = ["home", "messages", "album", "blog", "studio", "settings", "days"];
+const PAGE_KEYS = ["home", "messages", "album", "blog", "studio", "settings", "days", "memories"];
+const SLIDE_SECONDS = 4.5;
+const TOOLS_HIDE_AFTER = 2200;
 const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 
 const $ = (id) => document.getElementById(id);
@@ -24,6 +26,7 @@ const app = {
   members: [],
   connected: [],
   loaded: false,
+  day: "",
   watch: null,
   blog: [],
   chat: null,
@@ -33,7 +36,9 @@ const app = {
   picked: new Map(),
   article: "",
   album: null,
-  viewer: null
+  photos: [],
+  viewer: null,
+  wallpaper: { supported: false, can_restore: false }
 };
 
 /* ---------- small helpers ---------- */
@@ -118,6 +123,8 @@ function peekText(message) {
 function toast(text, tone = "", action = null) {
   const note = h("div", { class: `toast ${tone}` }, text,
     action ? h("button", { type: "button", onclick: action.run }, action.label) : null);
+  /* News replaces older news; only problems stay for their full time. */
+  $("toasts").querySelectorAll(".toast:not(.error)").forEach((old) => old.remove());
   $("toasts").append(note);
   window.setTimeout(() => note.remove(), tone === "error" || action ? 6000 : 3200);
 }
@@ -163,6 +170,7 @@ function showTab(group, name) {
 }
 
 function goTo(page, tab = "") {
+  if (app.viewer) closeViewer();
   stopMedia();
   app.page = page;
   document.body.dataset.page = page;
@@ -178,6 +186,7 @@ function goTo(page, tab = "") {
   if (page === "home") void renderHome();
   if (page === "album") void openAlbum();
   if (page === "days") void openDays();
+  if (page === "memories") void openMemories(tab || memories.tab);
   if (page === "blog") void refreshBlogShelf();
   if (page === "messages" && app.chat) markChatRead();
 }
@@ -195,6 +204,7 @@ function setWorld(world) {
   if (!changed) return;
   closeChat();
   resetDays();
+  resetMemories();
   app.album = null;
   if (els.messageService.value !== world) {
     els.messageService.value = world;
@@ -204,6 +214,7 @@ function setWorld(world) {
   if (app.page === "home") void renderHome();
   if (app.page === "album") void openAlbum();
   if (app.page === "days") void openDays();
+  if (app.page === "memories") void openMemories();
 }
 
 /* The window buttons float on whatever is below them. */
@@ -213,18 +224,22 @@ function shadeButtons() {
   document.body.classList.toggle("on-dark", onArt || Boolean(app.viewer));
 }
 
-const worldMembers = () => app.members.filter((member) => member.service_id === app.world);
+const worldMembers = () => app.members
+  .filter((member) => member.service_id === app.world)
+  .sort((a, b) => Number(b.pinned) - Number(a.pinned));
 
 /* ---------- library state ---------- */
 
 async function refreshLibrary() {
   const data = await localApi("/api/library");
-  const before = JSON.stringify([app.members, app.connected]);
+  const before = JSON.stringify([app.members, app.connected, app.day]);
+  app.day = today();
   app.members = data.members;
   app.connected = data.connected;
   app.loaded = true;
   $("notifySwitch").checked = data.notifications;
-  if (before === JSON.stringify([app.members, app.connected])) return;
+  if (!$("quietHours").contains(document.activeElement)) showQuietHours(data.quiet_hours);
+  if (before === JSON.stringify([app.members, app.connected, app.day])) return;
   renderMembers();
   if (app.page === "home") await renderHome();
   if (app.chat && !app.chat.query && !app.chat.hasNewer) await loadNewer();
@@ -251,6 +266,35 @@ function renderReceiving() {
   chip.dataset.hint = long;
   const toggle = $("receiveSwitch");
   if (!toggle.disabled) toggle.checked = enabled;
+}
+
+function showQuietHours(quiet) {
+  $("quietSwitch").checked = quiet.enabled;
+  $("quietHours").hidden = !quiet.enabled;
+  for (const [id, time] of [["quietFrom", quiet.from], ["quietUntil", quiet.until]]) $(id).value = time;
+}
+
+async function setQuietHours() {
+  try {
+    const { quiet_hours: quiet } = await post("/api/library/notifications", {
+      quiet_hours: { enabled: $("quietSwitch").checked, from: $("quietFrom").value, until: $("quietUntil").value }
+    });
+    showQuietHours(quiet);
+  } catch (error) {
+    toast(error.message, "error");
+  }
+}
+
+/* "pinned" keeps a member at the top, "muted" receives without a notification. */
+async function flagMember(member, flag) {
+  const wanted = !member[flag];
+  try {
+    await post("/api/library/member", { service_id: member.service_id, group_id: member.group_id, [flag]: wanted });
+    await refreshLibrary();
+    if (flag === "muted") toast(wanted ? `${member.name}的新消息照常接收，不再弹出通知` : `${member.name}的新消息会重新弹出通知`);
+  } catch (error) {
+    toast(error.message, "error");
+  }
 }
 
 function renderStartup(startup) {
@@ -372,9 +416,10 @@ async function renderHome() {
     shadeButtons();
     return;
   }
-  const [recent, photos] = await Promise.all([
+  const [recent, photos, then] = await Promise.all([
     localApi(`/api/library/messages?service=${world}&limit=7`),
-    localApi(`/api/library/messages?service=${world}&kind=photo,video&limit=${COVER_PICTURES + 6}`)
+    localApi(`/api/library/messages?service=${world}&kind=photo,video&limit=${COVER_PICTURES + 6}`),
+    thenBlock()
   ]);
   if (world !== app.world) return;
   const unread = members.reduce((sum, member) => sum + member.unread, 0);
@@ -382,6 +427,7 @@ async function renderHome() {
   const today = tokyo(Date.now());
   const pictures = photos.messages.reverse().filter(previewOf);
   const wall = pictures.slice(COVER_PICTURES);
+  app.photos = pictures;
   const fresh = members.filter((member) => member.unread);
   const receiving = Boolean(app.watch?.settings?.enabled);
   const button = (label, run) => h("button", { type: "button", class: "btn", onclick: run }, label);
@@ -402,6 +448,7 @@ async function renderHome() {
         h("div", { class: "lines" }, recent.messages.reverse().map(messageNote))
       ),
       h("div", {},
+        then,
         wall.length ? h("section", { class: "home-block" },
           h("header", {}, h("h2", {}, "最近的照片"), h("button", { type: "button", class: "link", onclick: () => goTo("album") }, "打开相册")),
           h("div", { class: "photo-wall" }, wall.map((message, index) => mediaTile(message, () => openViewer(pictures, index + COVER_PICTURES))))
@@ -432,9 +479,9 @@ function faces(members) {
 /* ---------- members ---------- */
 
 function renderMembers() {
-  const needle = $("memberFilter").value.replace(/\s/g, "").toLowerCase();
+  const needle = plainName($("memberFilter").value);
   const members = worldMembers();
-  const shown = members.filter((member) => member.name.replace(/\s/g, "").toLowerCase().includes(needle));
+  const shown = members.filter((member) => nameMatches(member, needle));
   $("memberList").replaceChildren(...shown.map((member) =>
     h("button", {
       type: "button", class: "member", role: "option", "data-member": member.group_id,
@@ -443,7 +490,8 @@ function renderMembers() {
     },
       avatar(member.avatar_url, member.name),
       h("b", { lang: "ja" }, member.name),
-      h("time", {}, member.latest ? shortTime(member.latest.published_at) : ""),
+      h("time", {}, member.muted ? icon("quiet") : null, member.pinned ? icon("pin") : null,
+        member.latest ? shortTime(member.latest.published_at) : ""),
       h("span", { class: "peek" }, peekText(member.latest)),
       member.unread ? h("b", { class: "badge" }, member.unread > 99 ? "99+" : String(member.unread)) : null
     )
@@ -471,6 +519,7 @@ function closeChat() {
 
 async function openChat(member, messageId = 0) {
   if (!member) return;
+  if (app.viewer) closeViewer();
   if (app.page !== "messages") goTo("messages");
   stopMedia();
   stopPicking();
@@ -664,12 +713,28 @@ async function sharpen(image) {
   } catch { /* the small one stays */ }
 }
 
+/* The letters on the page that is open. */
+const openLetters = () => ({ messages: app.chat, days: days.view, memories: memories.view })[app.page];
+
 function redrawLetters() {
-  const [box, draw] = app.page === "days" ? [$("dayLetters"), drawDay] : [$("timeline"), drawTimeline];
-  const position = box.scrollTop;
-  draw();
-  box.scrollTop = position;
+  const box = { favorites: $("favoriteScroll"), then: $("thenScroll") }[memories.tab];
+  for (const [scroll, view, draw] of [
+    [$("timeline"), app.chat, drawTimeline], [$("dayLetters"), days.view, drawDay], [box, memories.view, drawMemories]
+  ]) {
+    if (!view) continue;
+    const position = scroll.scrollTop;
+    draw();
+    scroll.scrollTop = position;
+  }
 }
+
+/* The same message may have been read into several pages. */
+const loadedMessages = () => [
+  openLetters()?.messages, app.viewer?.items, app.album?.items, app.photos,
+  app.chat?.messages, days.view?.messages, memories.view?.messages
+].flatMap((list) => list || []);
+const messageOf = (id) => loadedMessages().find((message) => message.id === Number(id));
+const copiesOf = (id) => loadedMessages().filter((message) => message.id === id);
 
 /* The Message site's own layout, the same one that the studio exports.
    `view` is the open chat, or a day with the messages of several members. */
@@ -698,6 +763,11 @@ function letterNode(message, view) {
       openMenu(letterMenu(message), place.left, place.bottom + 4);
     }
   }, "...");
+  const heart = h("button", {
+    type: "button", class: "heart", "aria-label": "收藏",
+    onclick: (event) => { event.stopPropagation(); void toggleFavorite(message); }
+  }, icon("heart"));
+  drawHeart(heart, message.favorite);
   const picture = avatar(face, name);
   picture.className = "msg-avatar";
   const node = h("article", { "data-message": message.id, class: `msg letter ${view.found === message.id ? "found" : ""} ${app.picked.has(message.id) ? "picked" : ""}` },
@@ -707,7 +777,7 @@ function letterNode(message, view) {
         h("div", { class: "msg-meta" },
           h("span", { class: "msg-name", lang: "ja" }, name),
           h("time", { class: "msg-time" }, messageTime(message.published_at))),
-        dots),
+        heart, dots),
       bubble.childNodes.length ? bubble : null));
   node.addEventListener("click", () => { if (app.picking) pick(message, node); });
   return node;
@@ -860,7 +930,7 @@ function sendToStudio(messages) {
     toast("选中的消息没有可以放进图片的内容", "error");
     return;
   }
-  const sender = senderOf(ordered[0], app.page === "days" ? days.view : app.chat);
+  const sender = senderOf(ordered[0], openLetters());
   state.memberName = els.memberName.value = sender.name;
   state.avatarDataUrl = els.avatarPreview.src = sender.avatar_url;
   state.messages = converted;
@@ -874,7 +944,9 @@ function sendToStudio(messages) {
 
 let playing = null;
 
+/* Except the voices that go on playing at the bottom. */
 function stopMedia() {
+  if (playing === player.audio) return;
   playing?.pause();
   playing = null;
 }
@@ -950,30 +1022,35 @@ function film(message) {
 
 function mediaTile(message, open) {
   if (message.type === "audio") {
-    return h("button", { type: "button", class: "tile sound", onclick: open },
+    const current = player.queue[player.index]?.id === message.id;
+    return h("button", { type: "button", class: `tile sound ${current ? "playing" : ""}`, "data-message": message.id, "data-hint": "从这条开始连播", onclick: open },
       icon("sound"), h("span", { lang: "ja" }, memberName(message)?.name || ""), h("time", {}, shortTime(message.published_at)));
   }
   const preview = previewOf(message);
-  return h("button", { type: "button", class: "tile", onclick: open, "aria-label": `${memberName(message)?.name || ""} ${shortTime(message.published_at)}` },
+  return h("button", { type: "button", class: "tile", "data-message": message.id, onclick: open, "aria-label": `${memberName(message)?.name || ""} ${shortTime(message.published_at)}` },
     preview ? h("img", { src: preview, alt: "", loading: "lazy" }) : null,
-    message.type === "video" ? h("span", { class: "mark" }, icon("play")) : null);
+    message.type === "video" ? h("span", { class: "mark" }, icon("play")) : null,
+    message.favorite ? lovedMark() : null);
 }
 
 function openChatMedia(message) {
   if (app.picking) return;
-  const items = (app.page === "days" ? days.view : app.chat).messages.filter((item) => item.type === "photo" || item.type === "video");
+  const items = openLetters().messages.filter((item) => item.type === "photo" || item.type === "video");
   openViewer(items, items.indexOf(message));
 }
 
 function openViewer(items, index) {
   stopMedia();
-  app.viewer = { items, index, focus: app.viewer?.focus || document.activeElement };
+  window.clearTimeout(app.viewer?.timer);
+  app.viewer = { items, index, focus: app.viewer?.focus || document.activeElement, slides: app.viewer?.slides || false, timer: 0 };
   const message = items[index];
   const member = memberName(message);
-  const stage = $("viewerStage");
-  if (message.type === "photo") stage.replaceChildren(h("img", { src: message.file_url, alt: "" }));
-  else if (message.type === "video") stage.replaceChildren(film(message));
-  else stage.replaceChildren(soundBar(message.file_url));
+  const node = message.type === "photo" ? h("img", { src: message.file_url, alt: "" })
+    : message.type === "video" ? film(message) : soundBar(message.file_url);
+  showInStage(node);
+  drawHeart($("viewerHeart"), message.favorite);
+  $("viewerWallpaper").hidden = !app.wallpaper.supported || message.type !== "photo";
+  $("viewerSlides").disabled = items.length < 2;
   $("viewerCaption").replaceChildren(
     h("small", { lang: "ja" }, `${member?.name || ""}　${dayLabel(message.published_at)} ${tokyo(message.published_at)?.time || ""}`),
     peekText({ ...message, type: "" }));
@@ -981,10 +1058,87 @@ function openViewer(items, index) {
   $("viewerNext").hidden = index >= items.length - 1;
   if ($("viewer").hidden) {
     $("viewer").hidden = false;
-    $("viewerClose").focus();
+    $("viewer").focus();
   }
   shadeButtons();
+  if (app.viewer.slides) timeSlide(node);
 }
+
+/* While the slides run, one picture melts into the next. */
+function showInStage(node) {
+  const stage = $("viewerStage");
+  if (!app.viewer.slides || !stage.children.length) {
+    stage.replaceChildren(node);
+    return;
+  }
+  const before = [...stage.children];
+  stage.append(node);
+  node.classList.add("appearing");
+  before.forEach((old) => old.classList.add("leaving"));
+  window.setTimeout(() => before.forEach((old) => old.remove()), 900);
+}
+
+/* The next one follows when this picture has been looked at, or has ended. */
+async function timeSlide(node) {
+  const viewer = app.viewer;
+  const { items, index } = viewer;
+  const proceed = () => {
+    if (app.viewer !== viewer || !viewer.slides) return;
+    if (items[index + 1]) stepViewer(1);
+    else setSlides(false);
+  };
+  if (items[index].type === "video") {
+    for (const end of ["ended", "error"]) node.querySelector("video").addEventListener(end, proceed, { once: true });
+    return;
+  }
+  const next = items[index + 1];
+  if (next?.type === "photo") new Image().src = next.file_url;
+  await node.decode().catch(() => {});
+  if (app.viewer === viewer && viewer.slides) viewer.timer = window.setTimeout(proceed, SLIDE_SECONDS * 1000);
+}
+
+function setSlides(on) {
+  const { viewer } = app;
+  if (!viewer || viewer.slides === on) return;
+  viewer.slides = on;
+  $("viewer").classList.toggle("slides", on);
+  $("viewerSlides").setAttribute("aria-pressed", String(on));
+  $("viewerSlides").dataset.hint = on ? "停止幻灯片（空格）" : "幻灯片（空格）";
+  if (!on) {
+    window.clearTimeout(viewer.timer);
+    wakeViewer();
+  } else if (viewer.items[viewer.index + 1]) {
+    wakeViewer();
+    void timeSlide($("viewerStage").lastElementChild);
+  } else openViewer(viewer.items, 0);
+}
+
+/* The buttons step aside during the slides until the mouse moves again. */
+let idle = 0;
+function wakeViewer() {
+  window.clearTimeout(idle);
+  $("viewer").classList.remove("idle");
+  if (app.viewer?.slides) idle = window.setTimeout(() => $("viewer").classList.toggle("idle", Boolean(app.viewer?.slides)), TOOLS_HIDE_AFTER);
+}
+
+async function setWallpaper(values) {
+  const button = $("viewerWallpaper");
+  button.disabled = true;
+  if (!values.restore) toast("正在换壁纸…");
+  try {
+    app.wallpaper = await post("/api/app/wallpaper", values);
+    if (values.restore) toast("已换回原来的壁纸");
+    else toast("已设为桌面壁纸", "", { label: "换回原来的", run: () => void setWallpaper({ restore: true }) });
+  } catch (error) {
+    toast(error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+const wallpaperOf = (message) => () => void setWallpaper({
+  service_id: message.service_id, group_id: message.group_id, message_id: message.id
+});
 
 function saveMedia(message) {
   const name = `${memberName(message)?.name || "message"}-${tokyo(message.published_at)?.day || ""}-${message.id}`;
@@ -993,6 +1147,7 @@ function saveMedia(message) {
 }
 
 function closeViewer() {
+  setSlides(false);
   stopMedia();
   $("viewer").hidden = true;
   $("viewerStage").replaceChildren();
@@ -1002,6 +1157,7 @@ function closeViewer() {
 }
 
 function stepViewer(direction) {
+  wakeViewer();
   const next = app.viewer.index + direction;
   if (app.viewer.items[next]) openViewer(app.viewer.items, next);
 }
@@ -1061,7 +1217,10 @@ function drawAlbum(album) {
       grid = h("div", { class: "album-grid" });
       nodes.push(h("h2", {}, month), grid);
     }
-    grid.append(mediaTile(message, () => openViewer(album.items, index)));
+    grid.append(mediaTile(message, () => {
+      if (message.type === "audio") void playVoices(message, { group: album.group, newestFirst: true });
+      else openViewer(album.items, index);
+    }));
   });
   $("album").replaceChildren(...nodes);
 }
@@ -1151,11 +1310,6 @@ function blogTime(value) {
 
 /* ---------- menus ---------- */
 
-function messageOf(id) {
-  const lists = [app.page === "days" ? days.view?.messages : app.chat?.messages, app.viewer?.items, app.album?.items];
-  return lists.flatMap((list) => list || []).find((message) => message.id === Number(id));
-}
-
 function mediaMenu(message) {
   const label = { photo: "保存照片", video: "保存视频", audio: "保存语音" }[message.type];
   return label && message.file_url ? [{ label: `${label}…`, run: () => saveMedia(message) }, ...keepMenu(message)] : [];
@@ -1165,13 +1319,16 @@ function letterMenu(message) {
   const original = personalText(message.text).trim();
   const translation = personalText(message.translation_zh).trim();
   return [
+    message.type === "audio" && { label: "从这条开始连播", run: () => void playVoices(message) },
+    favoriteMenu(message),
+    "-",
     original && { label: "复制原文", run: () => void copyText(original) },
     translation && { label: "复制译文", run: () => void copyText(translation) },
     original && !translation && { label: "翻译这条", run: () => void translateMessage(message) },
     "-",
     ...mediaMenu(message),
     { label: "做成图片", run: () => sendToStudio([message]) },
-    app.page === "days" ? { label: "在消息里查看", run: () => void openChat(memberName(message), message.id) } : { label: "挑几条做成图片", run: () => { startPicking(); app.picked.set(message.id, message); drawTimeline(); renderPicked(); } }
+    app.page !== "messages" ? { label: "在消息里查看", run: () => void openChat(memberName(message), message.id) } : { label: "挑几条做成图片", run: () => { startPicking(); app.picked.set(message.id, message); drawTimeline(); renderPicked(); } }
   ];
 }
 
@@ -1180,6 +1337,10 @@ function memberMenu(member) {
     { label: "打开", run: () => void openChat(member) },
     { label: "标为已读", disabled: !member.unread, run: () => { markRead(member); if (app.page === "home") void renderHome(); } },
     "-",
+    { label: "置顶", checked: member.pinned, run: () => void flagMember(member, "pinned") },
+    { label: "不弹出通知", checked: member.muted, run: () => void flagMember(member, "muted") },
+    "-",
+    { label: "看足迹", disabled: !member.count, run: () => openFootprint(member) },
     { label: "只看照片和视频", disabled: !member.count, run: () => { app.album = { kind: "photo,video", group: String(member.group_id) }; goTo("album"); } },
     { label: "补抓以前的消息…", run: () => void openChat(member).then(fetchHistory) }
   ];
@@ -1189,22 +1350,32 @@ function memberMenu(member) {
 function describeTarget(target) {
   if (app.viewer) {
     const message = app.viewer.items[app.viewer.index];
-    return [...mediaMenu(message), { label: "在消息里查看", run: locateViewed }, "-", { label: "关闭", key: "Esc", run: closeViewer }];
+    const { supported, can_restore: changed } = app.wallpaper;
+    return [
+      { ...favoriteMenu(message), key: "F" }, ...mediaMenu(message),
+      supported && message.type === "photo" && { label: "设为桌面壁纸", run: wallpaperOf(message) },
+      changed && { label: "换回原来的壁纸", run: () => void setWallpaper({ restore: true }) },
+      "-",
+      app.viewer.items.length > 1 && { label: "幻灯片", key: "空格", checked: app.viewer.slides, run: () => setSlides(!app.viewer.slides) },
+      { label: "在消息里查看", run: locateViewed },
+      "-", { label: "关闭", key: "Esc", run: closeViewer }
+    ];
   }
   const member = target.closest("[data-member]");
   if (member) return memberMenu(worldMembers().find((item) => String(item.group_id) === member.dataset.member));
   const letter = target.closest(".letter[data-message]");
   if (letter && !app.picking) return letterMenu(messageOf(letter.dataset.message));
-  const tile = target.closest(".album .tile");
+  const tile = target.closest(".tile[data-message]");
   if (tile) {
-    const message = app.album.items[[...$("album").querySelectorAll(".tile")].indexOf(tile)];
+    const message = messageOf(tile.dataset.message);
     return [
-      { label: "打开", run: () => tile.click() },
+      { label: message.type === "audio" ? "从这条开始连播" : "打开", run: () => tile.click() },
+      favoriteMenu(message),
       { label: "在消息里查看", run: () => void openChat(memberName(message), message.id) },
       "-", ...mediaMenu(message)
     ];
   }
-  if (target.closest("#dayLetters")) {
+  if (target.closest("#dayLetters, #thenScroll, #favoriteScroll")) {
     return [["both", "双语"], ["translation", "只看译文"], ["original", "只看原文"]]
       .map(([mode, label]) => ({ label, checked: app.textMode === mode, run: () => setTextMode(mode) }));
   }
@@ -1268,7 +1439,7 @@ function setTextMode(mode) {
   localStorage.setItem(TEXT_MODE_STORAGE, mode);
   press($("textMode"), "mode", mode);
   renderMembers();
-  if (app.chat || days.view) redrawLetters();
+  redrawLetters();
 }
 
 function locateViewed() {
@@ -1286,17 +1457,22 @@ function connectKeys() {
       else if (!$("findBar").hidden) findInChat(false);
       return;
     }
-    if (app.viewer) {
+    if (app.viewer && !event.ctrlKey) {
       if (event.target.matches?.("input")) return;
       if (event.key === "ArrowLeft") stepViewer(-1);
-      if (event.key === "ArrowRight") stepViewer(1);
+      else if (event.key === "ArrowRight") stepViewer(1);
+      else if (event.key.toLowerCase() === "f") void toggleFavorite(app.viewer.items[app.viewer.index]);
+      else if (event.key === " " && !event.target.closest?.("button")) setSlides(!app.viewer.slides);
+      else return;
+      event.preventDefault();
       return;
     }
     if (!event.ctrlKey || event.altKey || event.shiftKey) return;
     const page = PAGE_KEYS[Number(event.key) - 1];
     if (page) goTo(page);
     else if (event.key === ",") goTo("settings");
-    else if (event.key.toLowerCase() === "f") {
+    else if (event.key.toLowerCase() === "k") openFinder();
+    else if (event.key.toLowerCase() === "f" && !app.viewer) {
       if (app.page === "messages" && app.chat) findInChat(true);
       else if (app.page === "messages") $("memberFilter").focus();
       else if (app.page === "days") $("daysSearch").focus();
@@ -1314,6 +1490,7 @@ function connectEvents() {
     if (world) setWorld(world.dataset.worldChoice);
     const tab = event.target.closest("[data-tabs] button");
     if (tab) showTab(tab.parentElement.dataset.tabs, tab.dataset.tab);
+    if (tab?.closest(".page-memories")) void openMemories(tab.dataset.tab);
   });
   $("memberFilter").addEventListener("input", renderMembers);
   $("textMode").addEventListener("click", (event) => {
@@ -1361,6 +1538,10 @@ function connectEvents() {
   $("viewerStage").addEventListener("click", (event) => { if (event.target === $("viewerStage") && event.clientY > 40) closeViewer(); });
   $("viewerLocate").addEventListener("click", locateViewed);
   $("viewerSave").addEventListener("click", () => saveMedia(app.viewer.items[app.viewer.index]));
+  $("viewerHeart").addEventListener("click", () => void toggleFavorite(app.viewer.items[app.viewer.index]));
+  $("viewerSlides").addEventListener("click", () => setSlides(!app.viewer.slides));
+  $("viewerWallpaper").addEventListener("click", () => wallpaperOf(app.viewer.items[app.viewer.index])());
+  $("viewer").addEventListener("mousemove", wakeViewer);
   $("homeScroll").addEventListener("scroll", shadeButtons, { passive: true });
 
   $("receiveSwitch").addEventListener("change", (event) => void setReceiving(event.target.checked));
@@ -1369,14 +1550,22 @@ function connectEvents() {
       .catch((error) => toast(error.message, "error"));
   });
   $("startupSwitch").addEventListener("change", (event) => void setStartup(event.target.checked));
+  for (const id of ["quietFrom", "quietUntil"]) {
+    $(id).replaceChildren(...Array.from({ length: 48 }, (_, half) => `${pad(half >> 1)}:${half % 2 ? "30" : "00"}`)
+      .map((time) => h("option", { value: time }, time)));
+    $(id).addEventListener("change", () => void setQuietHours());
+  }
+  $("quietSwitch").addEventListener("change", () => void setQuietHours());
   connectQq();
   connectDays();
+  connectMemories();
+  connectPlayer();
+  connectFinder();
   $("nickname").addEventListener("input", () => {
     app.nickname = $("nickname").value.trim();
     localStorage.setItem(NICKNAME_STORAGE, app.nickname);
     renderMembers();
-    if (app.chat) drawTimeline();
-    if (days.view) drawDay();
+    redrawLetters();
   });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) markChatRead(); });
 }
@@ -1404,6 +1593,7 @@ async function start() {
     app.watch = watch;
     $("appVersion").textContent = status.version;
     renderStartup(await localApi("/api/app/startup"));
+    app.wallpaper = await localApi("/api/app/wallpaper");
     await refreshBlogShelf();
     await refreshLibrary();
   } catch (error) {

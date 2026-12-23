@@ -39,6 +39,14 @@
     <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 7V5h14v2M12 5v14m-3 0h6"/></symbol>
     <symbol id="i-remote" viewBox="0 0 24 24"><rect x="7" y="3.5" width="10" height="17" rx="2.5"/><path d="M12 7v3m-1.5-1.5h3M10.5 15h3"/></symbol>
     <symbol id="i-share" viewBox="0 0 24 24"><path d="M8.2 10.9l7.6-4M8.2 13.1l7.6 4"/><circle cx="6" cy="12" r="2.4" fill="currentColor"/><circle cx="18" cy="5.8" r="2.4" fill="currentColor"/><circle cx="18" cy="18.2" r="2.4" fill="currentColor"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 19.8C6.6 16 3.8 13 3.8 9.4c0-2.6 2-4.6 4.4-4.6 1.6 0 3 .8 3.8 2.2.8-1.4 2.2-2.2 3.8-2.2 2.4 0 4.4 2 4.4 4.6 0 3.6-2.8 6.6-8.2 10.4z"/></symbol>
+    <symbol id="i-steps" viewBox="0 0 24 24"><path d="M5 20v-6m4.7 6V9m4.6 11v-8M19 20V4.5"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 4h6l-.7 6 3.2 3.5h-11L9.7 10zm3 9.5V20"/></symbol>
+    <symbol id="i-quiet" viewBox="0 0 24 24"><path d="M7 10.5a5 5 0 0 1 8.5-3.5M17 11c0 4 1.5 5 1.5 5H8M5.5 16S7 15 7 11m3 8.5a2.2 2.2 0 0 0 4 0M4.5 4l15 16"/></symbol>
+    <symbol id="i-slides" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path class="solid" d="M10 9v6l5-3z"/></symbol>
+    <symbol id="i-desktop" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="12" rx="2"/><path d="M12 16.5V20m-3.5 0h7m-11-5.5 4-3.5 3 2.5 3-3 4.5 4"/></symbol>
+    <symbol id="i-previous" viewBox="0 0 24 24"><path class="solid" d="M18 6v12l-9-6zM6 6h2.2v12H6z"/></symbol>
+    <symbol id="i-following" viewBox="0 0 24 24"><path class="solid" d="M6 6v12l9-6zM15.8 6H18v12h-2.2z"/></symbol>
     <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 11.5v4.5M12 8v.1"/></symbol>
     <symbol id="i-slope" viewBox="0 0 208 150" preserveAspectRatio="none"><path fill="var(--slope-far)" opacity=".45" d="M0 104 46 104 84 66 128 66 208 0V150H0z"/><path fill="var(--slope-near)" opacity=".4" d="M0 136 62 136 104 98 150 98 208 46V150H0z"/></symbol>
     <symbol id="logo" viewBox="0 0 32 32"><path fill="currentColor" d="M7 4h18a4 4 0 0 1 4 4v13a4 4 0 0 1-4 4H15l-7 5v-5H7a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4z"/><circle fill="var(--glow)" cx="10" cy="10" r="2.8"/><path fill="var(--slope-far)" d="M3 21h8l4-5h4l10-9v14a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4z"/></symbol>
@@ -61,11 +69,13 @@
       <button type="button" data-world-choice="nogizaka" title="乃木坂46" aria-label="乃木坂46">乃</button>
       <button type="button" data-world-choice="hinatazaka" title="日向坂46" aria-label="日向坂46">日</button>
     </div>
+    <button type="button" class="find-all" id="openFinder" title="查找（Ctrl+K）" aria-label="查找"><svg><use href="#i-search"/></svg></button>
     <nav aria-label="页面">
       <button type="button" data-goto="home"><svg><use href="#i-home"/></svg>首页</button>
       <button type="button" data-goto="messages"><svg><use href="#i-chat"/></svg>消息<b class="badge" id="unreadBadge" hidden></b></button>
       <button type="button" data-goto="album"><svg><use href="#i-photo"/></svg>相册</button>
       <button type="button" data-goto="days"><svg><use href="#i-calendar"/></svg>整理</button>
+      <button type="button" data-goto="memories"><svg><use href="#i-heart"/></svg>回忆</button>
       <button type="button" data-goto="blog"><svg><use href="#i-blog"/></svg>博客</button>
       <button type="button" data-goto="studio"><svg><use href="#i-studio"/></svg>制图</button>
       <button type="button" class="last" data-goto="settings"><svg><use href="#i-settings"/></svg>设置</button>
@@ -163,6 +173,36 @@
           <button type="button" class="btn secondary" id="dayKeep">缓存照片</button>
         </header>
         <div class="timeline" id="dayLetters" tabindex="0" aria-label="这一天的消息"></div>
+      </div>
+    </section>
+
+    <!-- 回忆 -->
+    <section class="page page-memories" data-page="memories" aria-label="回忆" hidden>
+      <header class="page-head" data-drag>
+        <h1>回忆</h1>
+        <nav class="tabs" data-tabs="memories" aria-label="回忆">
+          <button type="button" data-tab="favorites">收藏</button>
+          <button type="button" data-tab="then">那年今天</button>
+          <button type="button" data-tab="footprint">足迹</button>
+        </nav>
+        <select id="memoriesYear" aria-label="年份"></select>
+        <select id="memoriesMember" aria-label="成员"></select>
+      </header>
+      <div class="memory" data-tab-of="memories" data-tab="favorites">
+        <div class="memory-bar" id="favoriteBar"><div class="chips" id="favoriteKinds" role="group" aria-label="类型"></div><button type="button" class="link" id="favoriteOriginals" title="收藏的照片默认只留一张小图">把照片都存成原图</button></div>
+        <div class="scroll" id="favoriteScroll"><div id="favoriteLetters"></div></div>
+      </div>
+      <div class="memory" data-tab-of="memories" data-tab="then" hidden>
+        <div class="then-head">
+          <button type="button" class="icon-button" id="thenPrevious" title="前一天" aria-label="前一天"><svg><use href="#i-back"/></svg></button>
+          <div><h2 id="thenTitle"></h2><p id="thenCount" aria-live="polite"></p></div>
+          <button type="button" class="icon-button" id="thenNext" title="后一天" aria-label="后一天"><svg><use href="#i-next"/></svg></button>
+          <button type="button" class="btn secondary" id="thenToday">回到今天</button>
+        </div>
+        <div class="scroll" id="thenScroll"><div class="timeline plain" id="thenLetters"></div></div>
+      </div>
+      <div class="memory" data-tab-of="memories" data-tab="footprint" hidden>
+        <div class="scroll"><div class="footprint" id="footprint"></div></div>
       </div>
     </section>
 
@@ -462,6 +502,11 @@
                 <span class="setting-name">新消息通知<small>收到新消息时在桌面右下角提醒。</small></span>
                 <span class="switch"><input id="notifySwitch" type="checkbox" role="switch"><i></i></span>
               </label>
+              <div class="setting">
+                <label class="setting-name" for="quietSwitch">勿扰时段<small>这段时间里照常接收，只是不弹出通知。想单独关掉某位成员，可以在成员列表里点右键。</small></label>
+                <span class="with-unit" id="quietHours"><select id="quietFrom" aria-label="开始时间"></select>到<select id="quietUntil" aria-label="结束时间"></select></span>
+                <span class="switch"><input id="quietSwitch" type="checkbox" role="switch"><i></i></span>
+              </div>
               <label class="setting" id="startupSetting" hidden>
                 <span class="setting-name">开机后自动在后台接收<small>登录 Windows 后只出现托盘图标，不打开窗口，也不影响正在用的其他程序。</small></span>
                 <span class="switch"><input id="startupSwitch" type="checkbox" role="switch"><i></i></span>
@@ -792,12 +837,25 @@
         </div>
       </div>
     </section>
+    <div class="player" id="player" role="region" aria-label="语音连播" hidden>
+      <img class="avatar" id="playerFace" alt="">
+      <button type="button" class="player-words" id="playerWords" title="在消息里查看"><b id="playerName" lang="ja"></b><time id="playerTime"></time></button>
+      <button type="button" class="icon-button" id="playerPrevious" title="上一条" aria-label="上一条"><svg><use href="#i-previous"/></svg></button>
+      <button type="button" class="icon-button" id="playerNext" title="下一条" aria-label="下一条"><svg><use href="#i-following"/></svg></button>
+      <i id="playerSeek"></i>
+      <i id="playerClock"></i>
+      <button type="button" class="player-speed" id="playerSpeed" title="播放速度" aria-haspopup="menu"></button>
+      <button type="button" class="icon-button" id="playerClose" title="结束播放" aria-label="结束播放"><svg><use href="#i-close"/></svg></button>
+    </div>
   </main>
 
-  <div class="viewer" id="viewer" role="dialog" aria-modal="true" aria-label="查看媒体" hidden>
+  <div class="viewer" id="viewer" role="dialog" aria-modal="true" aria-label="查看媒体" tabindex="-1" hidden>
     <div class="viewer-stage" id="viewerStage"></div>
     <div class="viewer-caption selectable" id="viewerCaption"></div>
     <div class="viewer-tools">
+      <button type="button" class="icon-button heart" id="viewerHeart" title="收藏" aria-label="收藏"><svg><use href="#i-heart"/></svg></button>
+      <button type="button" class="icon-button" id="viewerSlides" title="幻灯片（空格）" aria-label="幻灯片" aria-pressed="false"><svg><use href="#i-slides"/></svg></button>
+      <button type="button" class="icon-button" id="viewerWallpaper" title="设为桌面壁纸" aria-label="设为桌面壁纸" hidden><svg><use href="#i-desktop"/></svg></button>
       <button type="button" class="icon-button" id="viewerLocate" title="在消息里查看" aria-label="在消息里查看"><svg><use href="#i-chat"/></svg></button>
       <button type="button" class="icon-button" id="viewerSave" title="保存原文件" aria-label="保存原文件"><svg><use href="#i-download"/></svg></button>
       <button type="button" class="icon-button" id="viewerClose" title="关闭（Esc）" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
@@ -816,6 +874,11 @@
       </div>
     </form>
   </dialog>
+  <dialog class="finder" id="finder" aria-label="查找">
+    <label class="search"><svg><use href="#i-search"/></svg><input id="finderInput" type="search" placeholder="成员、日期、页面，或者消息里的一句话" aria-label="查找" role="combobox" aria-expanded="true" aria-controls="finderList" aria-autocomplete="list" autocomplete="off"></label>
+    <div class="finder-list" id="finderList" role="listbox" aria-label="结果"></div>
+    <p class="finder-keys"><kbd>↑</kbd><kbd>↓</kbd>选择<kbd>Enter</kbd>打开<kbd>Esc</kbd>关闭</p>
+  </dialog>
   <div class="toasts" id="toasts" role="status"></div>
   <canvas class="sr-only" id="exportCanvas"></canvas>
 
@@ -823,6 +886,9 @@
   <script src="/ui/tools.js"></script>
   <script src="/ui/qq.js"></script>
   <script src="/ui/days.js"></script>
+  <script src="/ui/memories.js"></script>
+  <script src="/ui/player.js"></script>
+  <script src="/ui/finder.js"></script>
   <script src="/ui/app.js"></script>
 </body>
 </html>

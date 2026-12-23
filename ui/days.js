@@ -365,7 +365,7 @@ function drawOrganizer() {
       keeping ? h("button", { type: "button", class: "btn secondary", onclick: () => void changeOrganizer({ cancel: true }) }, "停止")
         : enabled ? h("button", { type: "button", class: "btn secondary", onclick: () => void changeOrganizer({ enabled: false }) }, job ? "停止" : "不再自动整理")
           : h("button", { type: "button", class: "btn", onclick: startOrganizing }, "开始整理"),
-      !job && storage?.small ? h("button", { type: "button", class: "btn secondary", onclick: () => void clearSmall() }, "清理小图") : null)
+      !job && storage?.small > storage?.small_kept ? h("button", { type: "button", class: "btn secondary", onclick: () => void clearSmall() }, "清理小图") : null)
   ].filter(Boolean));
 }
 
@@ -380,7 +380,7 @@ function startOrganizing() {
 async function clearSmall() {
   const confirmed = await askDialog({
     title: "清理小图",
-    body: `删除${WORLDS[app.world].name}缓存的小图，腾出 ${fileSize(days.storage.small)}。文字和原文件不受影响，以后还可以重新缓存。`,
+    body: `删除${WORLDS[app.world].name}缓存的小图，腾出 ${fileSize(days.storage.small - days.storage.small_kept)}。文字、原文件和收藏的照片不受影响，以后还可以重新缓存。`,
     ok: "清理"
   });
   if (!confirmed) return;

@@ -65,6 +65,12 @@ def japan_day(moment: str) -> str:
         return ""
 
 
+def japan_hour(moment: str) -> int:
+    if moment[10:11] == "T" and moment[-1:] == "Z":
+        return (int(moment[11:13]) + 9) % 24
+    return parse_timestamp(moment).astimezone(JAPAN).hour
+
+
 def day_start(day: str) -> datetime:
     return datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=JAPAN)
 

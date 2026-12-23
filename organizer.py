@@ -20,6 +20,7 @@ from typing import Any, Callable, Iterable
 
 from history import History, day_end, day_start, japan_day
 from library import MessageLibrary
+from memories import favorite_key
 from nogizaka_downloader import (
     MEDIA_KEYS,
     SERVICE_PROFILES,
@@ -594,14 +595,25 @@ class Organizer:
             return str(exc)
 
     def clear_small(self, service_id: str, group_id: int = 0) -> int:
-        """Delete reduced photos.  Originals are never touched."""
+        """Delete reduced photos, but no originals and nothing of the favourites."""
         freed = 0
-        for root in self.library.roots(service_id, group_id):
-            for path in (root / "small").glob("*.*"):
+        for path, kept in self._small_files(service_id, group_id):
+            if not kept:
                 size = path.stat().st_size
                 path.unlink(missing_ok=True)
                 freed += size
         return freed
+
+    def _small_files(self, service_id: str, group_id: int = 0) -> Iterable[tuple[Path, bool]]:
+        """Every reduced photo, and whether it belongs to a favourite."""
+        service_id = get_service_profile(service_id).service_id
+        for root in self.library.roots(service_id, group_id):
+            group = int(root.name.rpartition("-")[2])
+            for path in (root / "small").glob("*.*"):
+                number = path.name.partition(".")[0]
+                yield path, number.isdigit() and (
+                    favorite_key(service_id, group, int(number)) in self.library.favorites
+                )
 
     # -- report ------------------------------------------------------------
 
@@ -622,5 +634,8 @@ class Organizer:
             "text": sum(directory_size(root / "history") for root in roots),
             "archive": sum(directory_size(root / "metadata") for root in roots),
             "small": sum(directory_size(root / "small") for root in roots),
+            "small_kept": sum(
+                path.stat().st_size for path, kept in self._small_files(service_id) if kept
+            ),
             "original": sum(directory_size(root / "media") for root in roots),
         }

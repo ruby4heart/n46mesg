@@ -20,6 +20,7 @@ from typing import Any, Callable, Iterable
 from urllib.parse import quote, urlparse
 
 from history import History, japan_day
+from memories import Favorites, favorite_key, footprint, highlights, same_days
 from nogizaka_downloader import (
     SERVICE_PROFILES,
     DownloadError,
@@ -41,6 +42,8 @@ UNREAD_WINDOW = timedelta(days=3)
 SETTLE_NS = 2_000_000_000
 AUDIO_TYPES = {"audio", "voice", "sound"}
 AUDIO_EXTENSION = re.compile(r"\.(?:aac|flac|m4a|mp3|ogg|opus|wav)$", re.IGNORECASE)
+CLOCK_TIME = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
+QUIET_HOURS = {"enabled": False, "from": "23:00", "until": "08:00"}
 GROUP_DIRECTORY = re.compile(r"group-(\d+)")
 
 
@@ -193,7 +196,7 @@ class ReaderState:
 
     def __init__(self, path: Path) -> None:
         self.path = path
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
 
     def _load(self) -> dict[str, Any]:
         try:
@@ -225,15 +228,49 @@ class ReaderState:
             atomic_write_json(self.path, data)
             return True
 
+    def _set(self, **values: Any) -> None:
+        with self.lock:
+            atomic_write_json(self.path, self._load() | values)
+
     @property
     def notifications(self) -> bool:
         return self._load().get("notifications") is not False
 
     def set_notifications(self, enabled: bool) -> None:
+        self._set(notifications=enabled)
+
+    @property
+    def quiet_hours(self) -> dict[str, Any]:
+        saved = self._load().get("quiet_hours")
+        return QUIET_HOURS | (saved if isinstance(saved, dict) else {})
+
+    def set_quiet_hours(self, values: dict[str, Any]) -> None:
+        wanted = self.quiet_hours | {name: values[name] for name in QUIET_HOURS if name in values}
+        if not all(CLOCK_TIME.fullmatch(str(wanted[name])) for name in ("from", "until")):
+            raise DownloadError("勿扰时间无效")
+        self._set(quiet_hours=wanted | {"enabled": wanted["enabled"] is True})
+
+    def flagged(self, name: str) -> list[str]:
+        """Members that are "pinned" or "muted", by their key."""
+        keys = self._load().get(name)
+        return [key for key in keys if isinstance(key, str)] if isinstance(keys, list) else []
+
+    def flag(self, name: str, key: str, wanted: bool) -> None:
         with self.lock:
-            data = self._load()
-            data["notifications"] = enabled
-            atomic_write_json(self.path, data)
+            others = [other for other in self.flagged(name) if other != key]
+            self._set(**{name: [*others, key] if wanted else others})
+
+    def may_notify(self, key: str, now: datetime) -> bool:
+        """Whether a new message of this member may show up on the desktop."""
+        if not self.notifications or key in self.flagged("muted"):
+            return False
+        quiet = self.quiet_hours
+        if not quiet["enabled"] or quiet["from"] == quiet["until"]:
+            return True
+        time_of_day = f"{now:%H:%M}"
+        if quiet["from"] < quiet["until"]:
+            return not quiet["from"] <= time_of_day < quiet["until"]
+        return quiet["until"] <= time_of_day < quiet["from"]  # the night has two parts
 
 
 class MessageLibrary:
@@ -245,6 +282,7 @@ class MessageLibrary:
     ) -> None:
         self.download_root = download_root
         self.reader = ReaderState(state_path)
+        self.favorites = Favorites(state_path.with_name("favorites.json"))
         self.fetch = fetch
         self.lock = threading.RLock()
         self.groups: dict[Path, GroupArchive] = {}
@@ -352,6 +390,8 @@ class MessageLibrary:
             "cached": "original" if original else "small" if small else "",
             "original_url": small and self._site_url(archive, message, "file"),
             "silent": bool(message.get("is_silent")),
+            "favorite": favorite_key(archive.service_id, archive.group_id, message["id"])
+            in self.favorites,
         }
 
     def _avatar_url(self, service_id: str, group_id: int, member_id: Any = None) -> str:
@@ -362,6 +402,7 @@ class MessageLibrary:
         """Every member with local messages or an active subscription."""
         with self.lock:
             marks = self.reader.read_marks()
+            pinned, muted = self.reader.flagged("pinned"), self.reader.flagged("muted")
             fallback = format_timestamp(datetime.now(tz=timezone.utc) - UNREAD_WINDOW)
             members: list[dict[str, Any]] = []
             for archive in self._archives():
@@ -409,10 +450,14 @@ class MessageLibrary:
             members.sort(
                 key=lambda item: (item["latest"] or {}).get("published_at", ""), reverse=True
             )
+            for member in members:
+                key = f"{member['service_id']}:{member['group_id']}"
+                member["pinned"], member["muted"] = key in pinned, key in muted
             return {
                 "members": members,
                 "connected": [service for service, groups in live_groups.items() if groups],
                 "notifications": self.reader.notifications,
+                "quiet_hours": self.reader.quiet_hours,
             }
 
     def messages(
@@ -560,6 +605,84 @@ class MessageLibrary:
                 if message["id"] == message_id:
                     return archive, message
         raise DownloadError("找不到这条消息")
+
+    # -- memories ----------------------------------------------------------
+
+    def favorite_messages(self, service_id: str, group_id: int = 0) -> dict[str, Any]:
+        """What was marked, the latest mark first."""
+        service = get_service_profile(service_id).service_id
+        with self.lock:
+            archives = {archive.group_id: archive for archive in self._archives(service)}
+            messages: dict[int, dict[int, dict[str, Any]]] = {}
+            found = []
+            for marked_service, group, message_id in self.favorites.newest_first():
+                if marked_service != service or (group_id and group != group_id):
+                    continue
+                archive = archives.get(group)
+                if archive and group not in messages:
+                    messages[group] = {message["id"]: message for message in archive.messages}
+                message = messages.get(group, {}).get(message_id)
+                if message:
+                    found.append(self._payload(archive, message))
+            return {
+                "messages": found,
+                "senders": {str(group): self._senders(archives[group]) for group in messages},
+            }
+
+    def set_favorite(self, service_id: str, group_id: int, message_id: int, marked: bool) -> None:
+        service = get_service_profile(service_id).service_id
+        if marked:
+            self.find(service, group_id, message_id)
+        self.favorites.set(favorite_key(service, group_id, message_id), marked)
+
+    def on_this_day(self, service_id: str, day: str, limit: int = 0) -> dict[str, Any]:
+        """The same date in earlier years; at most `limit` messages, if given."""
+        with self.lock:
+            moments = []
+            senders: dict[str, Any] = {}
+            for label, other in same_days(day, self.calendar(service_id)):
+                found = self.day(service_id, other)
+                senders |= found["senders"]
+                moments.append({"label": label, "day": other, "messages": found["messages"]})
+        if limit:
+            everything = [
+                message | {"label": moment["label"], "day": moment["day"]}
+                for moment in moments
+                for message in moment["messages"]
+            ]
+            return {
+                "messages": highlights(everything, limit),
+                "total": len(everything),
+            }
+        return {"day": day, "moments": moments, "senders": senders}
+
+    def footprint(self, service_id: str, group_id: int = 0, year: str = "") -> dict[str, Any]:
+        service = get_service_profile(service_id).service_id
+        with self.lock:
+            archives = [
+                archive
+                for archive in self._archives(service)
+                if not group_id or archive.group_id == group_id
+            ]
+            result = footprint(
+                [
+                    (message, archive.kinds[message["id"]], archive.group_id)
+                    for archive in archives
+                    for message in archive.messages
+                ],
+                year,
+            )
+            result["first_message"] = result["longest_message"] = None
+            if group_id and archives and result["total"]:
+                chosen = [
+                    message
+                    for message in archives[0].messages
+                    if not year or japan_day(message_sort_key(message)[0])[:4] == year
+                ]
+                longest = max(chosen, key=lambda message: len(str(message.get("text") or "")))
+                result["first_message"] = self._payload(archives[0], chosen[0])
+                result["longest_message"] = self._payload(archives[0], longest)
+            return result
 
     # -- changes -----------------------------------------------------------
 
