@@ -26,6 +26,9 @@ SC_RESTORE = 0xF120
 HTCAPTION = 2
 HTTOP = 12
 
+SW_HIDE = 0
+WPF_RESTORETOMAXIMIZED = 2
+
 SM_CYSIZEFRAME = 33
 SM_CXPADDEDBORDER = 92
 SM_SWAPBUTTON = 23
@@ -48,6 +51,17 @@ class WINDOWPOS(ctypes.Structure):
         ("cx", ctypes.c_int),
         ("cy", ctypes.c_int),
         ("flags", wintypes.UINT),
+    ]
+
+
+class WINDOWPLACEMENT(ctypes.Structure):
+    _fields_ = [
+        ("length", wintypes.UINT),
+        ("flags", wintypes.UINT),
+        ("showCmd", wintypes.UINT),
+        ("ptMinPosition", wintypes.POINT),
+        ("ptMaxPosition", wintypes.POINT),
+        ("rcNormalPosition", wintypes.RECT),
     ]
 
 
@@ -128,6 +142,33 @@ class WindowFrame:
     @property
     def maximized(self) -> bool:
         return bool(self.user32.IsZoomed(self.handle))
+
+    def _placement(self) -> WINDOWPLACEMENT:
+        placement = WINDOWPLACEMENT(length=ctypes.sizeof(WINDOWPLACEMENT))
+        self.user32.GetWindowPlacement(wintypes.HWND(self.handle), ctypes.byref(placement))
+        return placement
+
+    def remember(self) -> dict[str, Any]:
+        """Where the window is, for place() at the next start."""
+        placement = self._placement()
+        bounds = placement.rcNormalPosition
+        minimized_from_maximized = self.user32.IsIconic(self.handle) and (
+            placement.flags & WPF_RESTORETOMAXIMIZED
+        )
+        return {
+            "bounds": [bounds.left, bounds.top, bounds.right, bounds.bottom],
+            "maximized": bool(self.maximized or minimized_from_maximized),
+        }
+
+    def place(self, bounds: list[int]) -> None:
+        """Move the window before it is shown.
+
+        Windows itself brings back a window whose screen no longer exists.
+        """
+        placement = self._placement()
+        placement.rcNormalPosition = wintypes.RECT(*bounds)
+        placement.showCmd = SW_HIDE
+        self.user32.SetWindowPlacement(wintypes.HWND(self.handle), ctypes.byref(placement))
 
     def start_move(self, *, resize: bool = False) -> None:
         """Hand a mouse button held on the page over to Windows' own dragging."""

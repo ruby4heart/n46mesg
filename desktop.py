@@ -7,9 +7,11 @@ import argparse
 import ctypes
 import json
 import os
+import subprocess
 import sys
 import threading
 import traceback
+from pathlib import Path
 from typing import Any
 from urllib.request import ProxyHandler, Request, build_opener
 
@@ -118,6 +120,21 @@ class DesktopApi:
         if os.name == "nt":
             os.startfile(DATA_ROOT)
 
+    def show_saved_file(self) -> None:
+        if os.name == "nt" and self._app.saved_file:
+            # Explorer only understands this exact form, with quotes around the path.
+            subprocess.Popen(f'explorer /select,"{self._app.saved_file}"')
+
+
+def load_placement() -> dict[str, Any]:
+    """Position of the window when the program was last used, if known."""
+    try:
+        saved = json.loads((DATA_ROOT / "state" / "window.json").read_text(encoding="utf-8"))
+        left, top, right, bottom = (int(edge) for edge in saved["bounds"])
+        return {"bounds": [left, top, right, bottom], "maximized": saved["maximized"] is True}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
 
 class DesktopApp:
     def __init__(self, webview: Any, url: str, *, start_hidden: bool) -> None:
@@ -129,6 +146,8 @@ class DesktopApp:
         self.close_hint_shown = False
         self.tray: Any = None
         self.frame: Any = None
+        self.saved_file: Path | None = None
+        self.placement = load_placement()
         self.window = webview.create_window(
             APP_NAME,
             url,
@@ -137,6 +156,7 @@ class DesktopApp:
             height=820,
             min_size=(960, 640),
             hidden=start_hidden,
+            maximized=self.placement.get("maximized", False),
             background_color=SHELL_COLOR,
             text_select=True,
         )
@@ -172,9 +192,51 @@ class DesktopApp:
             from window_frame import remove_title_bar
 
             self.frame = remove_title_bar(self.window.native)
+            if self.placement:
+                self.frame.place(self.placement["bounds"])
         except Exception as exc:
             # The system's title bar stays and the page shows no buttons of its own.
             print(f"无法使用自绘标题栏：{exc}")
+        self.window.native.webview.CoreWebView2InitializationCompleted += self._on_engine_ready
+
+    def _on_engine_ready(self, webview: Any, args: Any) -> None:
+        """Switch off what belongs to a browser and not to a program."""
+        if not args.IsSuccess:
+            return
+        try:
+            settings = webview.CoreWebView2.Settings
+            settings.IsZoomControlEnabled = False
+            settings.IsPinchZoomEnabled = False
+            settings.IsGeneralAutofillEnabled = False
+            settings.IsPasswordAutosaveEnabled = False
+            webview.CoreWebView2.PermissionRequested += self._on_permission
+            webview.CoreWebView2.DownloadStarting += self._on_download
+        except Exception as exc:
+            print(f"无法调整 WebView2：{exc}")
+
+    def _on_permission(self, _sender: Any, args: Any) -> None:
+        """Answer without asking: pasting and saving several files need no question."""
+        from Microsoft.Web.WebView2.Core import CoreWebView2PermissionState as State
+
+        args.State = State.Allow if args.Uri.startswith(self.url) else State.Deny
+
+    def _on_download(self, page: Any, args: Any) -> None:
+        """pywebview has already asked where to save; tell the page when it is done."""
+        from Microsoft.Web.WebView2.Core import CoreWebView2DownloadState as State
+
+        if args.Cancel:
+            return
+        args.Handled = True  # otherwise the download bubble of Edge appears
+        operation = args.DownloadOperation
+
+        def report(_sender: Any, _args: Any) -> None:
+            if operation.State == State.Completed:
+                self.saved_file = Path(operation.ResultFilePath)
+                page.ExecuteScriptAsync(f"fileSaved({json.dumps(self.saved_file.name)})")
+            elif operation.State == State.Interrupted:
+                page.ExecuteScriptAsync('toast("文件没有保存成功", "error")')
+
+        operation.StateChanged += report
 
     def _report_frame(self) -> None:
         if self.frame is not None and self.window.events.loaded.is_set():
@@ -205,7 +267,17 @@ class DesktopApp:
             print(f"托盘图标不可用：{exc}")
             self.show()
 
+    def _save_placement(self) -> None:
+        if self.frame is None:
+            return
+        try:
+            path = DATA_ROOT / "state" / "window.json"
+            path.write_text(json.dumps(self.frame.remember()), encoding="utf-8")
+        except OSError as exc:
+            print(f"无法记住窗口位置：{exc}")
+
     def _on_closing(self) -> bool:
+        self._save_placement()
         if self.quitting or self.tray is None or windows_is_shutting_down():
             return True
         self.window.hide()

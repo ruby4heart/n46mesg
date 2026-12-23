@@ -1540,17 +1540,22 @@ async function loadTelegramChats() {
     const chats = Array.isArray(data.chats) ? data.chats : [];
     els.telegramChatOptions.replaceChildren();
     chats.forEach((chat) => {
-      const option = document.createElement("option");
-      option.value = String(chat.id);
-      option.label = `${chat.name || chat.id}${chat.type ? ` · ${chat.type}` : ""}`;
-      els.telegramChatOptions.append(option);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = `${chat.name || chat.id}${chat.type ? ` · ${chat.type}` : ""}`;
+      button.addEventListener("click", () => {
+        const targets = new Set([...splitTelegramChatIds(els.telegramChatId.value), String(chat.id)]);
+        els.telegramChatId.value = [...targets].join(", ");
+        els.telegramChatId.dispatchEvent(new Event("change"));
+      });
+      els.telegramChatOptions.append(button);
     });
     if (!els.telegramChatId.value.trim() && chats.length === 1) {
       els.telegramChatId.value = String(chats[0].id);
     }
     setTelegramStatus(
       chats.length
-        ? `读取到 ${chats.length} 个最近会话；需要多个时，请把 Chat ID 用逗号连接。`
+        ? `读取到 ${chats.length} 个最近会话，点名字就会填进去。`
         : "没有读取到会话。请先在 Telegram 中给机器人发送 /start，再重试。",
       chats.length ? "ok" : ""
     );

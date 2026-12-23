@@ -8,6 +8,7 @@ BLOG_STUDIO = ROOT / "blog-studio"
 PAGE = (ROOT / "index.html").read_text(encoding="utf-8")
 TOOLS = (ROOT / "ui" / "tools.js").read_text(encoding="utf-8")
 APP = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+WIDGETS = (ROOT / "ui" / "widgets.js").read_text(encoding="utf-8")
 
 
 def section(name):
@@ -62,8 +63,8 @@ class MessageServiceSelectionTests(unittest.TestCase):
         self.assertIn('/api/watch/enable-auto-subscribed', self.source)
         self.assertIn('chat_ids: telegram.chatIds', self.source)
 
-    def test_telegram_routing_and_daily_report_panel_is_on_the_push_page(self):
-        self.assertIn('id="telegramRoutingHeading"', section("push"))
+    def test_telegram_routing_and_daily_report_panel_is_in_the_settings(self):
+        self.assertIn('id="telegramRoutingHeading"', section("settings"))
         for element_id in (
             "telegramContentTargets",
             "telegramNotificationTargets",
@@ -81,8 +82,8 @@ class MessageServiceSelectionTests(unittest.TestCase):
         self.assertNotIn("innerHTML", renderer)
         self.assertIn("setTelegramRoutingStatus", renderer)
 
-    def test_telegram_template_editor_is_on_the_push_page(self):
-        self.assertIn('id="telegramTemplateHeading"', section("push"))
+    def test_telegram_template_editor_is_in_the_settings(self):
+        self.assertIn('id="telegramTemplateHeading"', section("settings"))
         for element_id in (
             "telegramTemplateEnabled",
             "telegramTextTemplate",
@@ -105,8 +106,8 @@ class MessageServiceSelectionTests(unittest.TestCase):
         self.assertNotIn("innerHTML", preview)
         self.assertIn("void refreshTelegramTemplate();", self.source)
 
-    def test_telegram_button_console_status_is_on_the_push_page(self):
-        self.assertIn('id="telegramConsoleHeading"', section("push"))
+    def test_telegram_button_console_status_is_in_the_settings(self):
+        self.assertIn('id="telegramConsoleHeading"', section("settings"))
         for element_id in (
             "refreshTelegramConsoleBtn",
             "telegramConsoleBotToken",
@@ -211,11 +212,17 @@ class ManagementPanelTests(unittest.TestCase):
             self.assertEqual(sorted(re.findall(r'data-tab="(\w+)"', buttons)), sorted(panels))
 
     def test_nothing_falls_back_to_browser_dialogs(self):
-        for source in (TOOLS, APP):
+        for source in (TOOLS, APP, WIDGETS):
             self.assertNotRegex(source, r"(?<![\w.])(?:window\.)?(?:alert|confirm|prompt)\(")
 
+    def test_no_control_opens_a_popup_drawn_by_the_browser(self):
+        studio = (BLOG_STUDIO / "index.html").read_text(encoding="utf-8")
+        for page in (PAGE, studio):
+            self.assertNotRegex(page, r'type="(?:date|time|datetime-local|month|week|color)"')
+            self.assertNotIn("<datalist", page)
+
     def test_archived_text_is_never_inserted_as_markup(self):
-        self.assertNotIn("innerHTML", APP)
+        self.assertNotIn("innerHTML", APP + WIDGETS)
 
 
 class BlogRssUiTests(unittest.TestCase):
@@ -223,12 +230,12 @@ class BlogRssUiTests(unittest.TestCase):
     def setUpClass(cls):
         cls.source = PAGE + TOOLS
 
-    def test_blog_rss_management_is_on_the_blog_page(self):
-        blog = section("blog")
-        self.assertIn('id="blogRssHeading"', blog)
-        self.assertIn('id="blogRssEnabled"', blog)
-        self.assertIn('id="blogRssRenderPng"', blog)
-        self.assertIn('data-src="/blog-studio/"', blog)
+    def test_blog_rss_management_is_in_the_settings(self):
+        settings = section("settings")
+        self.assertIn('id="blogRssHeading"', settings)
+        self.assertIn('id="blogRssEnabled"', settings)
+        self.assertIn('id="blogRssRenderPng"', settings)
+        self.assertIn('data-src="/blog-studio/"', section("studio"))
         self.assertIn('localApi("/api/blog/status")', self.source)
         self.assertIn('localApi("/api/blog/config"', self.source)
 

@@ -31,10 +31,16 @@ try {
     $bitmap = [Drawing.Bitmap]::new([Windows.Forms.Screen]::PrimaryScreen.Bounds.Width, [Windows.Forms.Screen]::PrimaryScreen.Bounds.Height)
     [Drawing.Graphics]::FromImage($bitmap).CopyFromScreen(0, 0, 0, 0, $bitmap.Size)
     $bitmap.Save((Join-Path $PSScriptRoot "..\dist\screenshot.png"))
+    if ($env:RUNNER_DEBUG -eq "1") {
+        # Lets the picture be read from the log where artifacts cannot be downloaded.
+        $jpeg = [IO.MemoryStream]::new()
+        $bitmap.Save($jpeg, [Drawing.Imaging.ImageFormat]::Jpeg)
+        [Convert]::ToBase64String($jpeg.ToArray()) -split "(.{4000})" | Where-Object { $_ } | ForEach-Object { Write-Host "JPEG:$_" }
+    }
     if (Test-Path $log) { Get-Content -Encoding utf8 $log | Write-Host }
     Stop-Process -InputObject $app -Force -ErrorAction SilentlyContinue
 }
-if (Select-String -Quiet "WebView2 initialization failed|Traceback|标题栏" $log -Encoding utf8) { throw "The program reported a problem" }
+if (Select-String -Quiet "WebView2 initialization failed|Traceback|无法" $log -Encoding utf8) { throw "The program reported a problem" }
 
 $app.WaitForExit()
 Start-Process (Join-Path $program "uninstall.exe") "/S" -Wait

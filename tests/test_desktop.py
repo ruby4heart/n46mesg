@@ -108,6 +108,21 @@ class DesktopAppTests(unittest.TestCase):
         self.app.frame = SimpleNamespace(maximized=True)
         self.assertEqual(api.frame(), {"maximized": True})
 
+    def test_window_returns_to_where_it_was(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state" / "window.json"
+            path.parent.mkdir()
+            with patch.object(desktop, "DATA_ROOT", Path(directory)):
+                for broken in ("", "[]", '{"bounds": [1, 2]}', '{"bounds": [1, 2, 3, "x"]}'):
+                    path.write_text(broken, encoding="utf-8")
+                    self.assertEqual(desktop.load_placement(), {})
+                place = {"bounds": [10, 20, 1250, 840], "maximized": True}
+                self.app.frame = SimpleNamespace(remember=lambda: place)
+                self.window.events.closing.fire()
+                app = desktop.DesktopApp(self.webview, "http://127.0.0.1:5173/", start_hidden=False)
+        self.assertEqual(app.placement, place)
+        self.assertTrue(app.window.options["maximized"])
+
     def test_new_messages_are_announced_unless_switched_off(self):
         self.app.tray = FakeTray()
         group = {"id": 1, "name": "佐倉 ひより"}

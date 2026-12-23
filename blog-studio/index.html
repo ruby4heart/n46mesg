@@ -4,10 +4,11 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>乃木坂46 Blog RSS Studio</title>
+    <link rel="stylesheet" href="/ui/widgets.css">
     <link rel="stylesheet" href="./styles.css">
     <link rel="stylesheet" href="./member-id.css">
   </head>
-  <body>
+  <body spellcheck="false">
     <main class="app-shell">
       <aside class="control-panel" aria-label="控制面板">
         <section class="panel-section">
@@ -120,7 +121,7 @@
             <button id="downloadAllButton" class="button" type="button">批量 PNG</button>
           </div>
           <button id="sendTelegramButton" class="button primary" type="button">发送当前 PNG 到 Telegram</button>
-          <p class="local-note">只会发送当前选中的文章，并使用“推送”页里设置的 Telegram 内容目标。</p>
+          <p class="local-note">只会发送当前选中的文章，并使用“设置 → 分流与日报”里的 Telegram 内容目标。</p>
         </section>
 
         <section class="panel-section">
@@ -191,6 +192,8 @@
       </section>
     </main>
 
+    <script src="/ui/widgets.js"></script>
+    <script>connectMenus(); leaveBrowserBehind();</script>
     <script src="./app.js?v=20260731-http-download-1" defer></script>
     <script src="./cloudflare-patch.js" defer></script>
   </body>

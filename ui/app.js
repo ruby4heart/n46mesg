@@ -1,6 +1,7 @@
 /* The program's own pages: navigation, home, messages, album, blog and the
-   window frame.  tools.js, loaded before this file, holds the picture studio
-   and the Telegram and account settings. */
+   window frame.  Loaded before this file: widgets.js with menus and other small
+   parts, and tools.js with the picture studio and the Telegram and account
+   settings. */
 
 const WORLDS = {
   nogizaka: { name: "乃木坂46", other: "hinatazaka" },
@@ -11,6 +12,8 @@ const TEXT_MODE_STORAGE = "sakamichimsg-text-mode";
 const NICKNAME_STORAGE = "sakamichimsg-nickname";
 const TIMELINE_PAGE = 40;
 const ALBUM_PAGE = 90;
+const COVER_PICTURES = 5;
+const PAGE_KEYS = ["home", "messages", "album", "blog", "studio", "settings"];
 const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 
 const $ = (id) => document.getElementById(id);
@@ -28,24 +31,12 @@ const app = {
   nickname: "",
   picking: false,
   picked: new Map(),
+  article: "",
   album: null,
   viewer: null
 };
 
 /* ---------- small helpers ---------- */
-
-function h(tag, props = {}, ...children) {
-  const element = document.createElement(tag);
-  for (const [name, value] of Object.entries(props)) {
-    if (value === undefined || value === null || value === false) continue;
-    if (name.startsWith("on")) element.addEventListener(name.slice(2), value);
-    else if (name === "class") element.className = value;
-    else if (name in element && name !== "list") element[name] = value;
-    else element.setAttribute(name, value === true ? "" : value);
-  }
-  element.append(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
-  return element;
-}
 
 function icon(name) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -124,10 +115,11 @@ function peekText(message) {
   return { photo: "[照片]", video: "[视频]", audio: "[语音]" }[message.type] || "";
 }
 
-function toast(text, tone = "") {
-  const note = h("div", { class: `toast ${tone}` }, text);
+function toast(text, tone = "", action = null) {
+  const note = h("div", { class: `toast ${tone}` }, text,
+    action ? h("button", { type: "button", onclick: action.run }, action.label) : null);
   $("toasts").append(note);
-  window.setTimeout(() => note.remove(), tone === "error" ? 6000 : 3200);
+  window.setTimeout(() => note.remove(), tone === "error" || action ? 6000 : 3200);
 }
 
 function askDialog({ title, body, ok = "确定" }) {
@@ -165,7 +157,7 @@ function showTab(group, name) {
   document.querySelectorAll(`[data-tab-of="${group}"]`).forEach((panel) => {
     panel.hidden = panel.dataset.tab !== name;
   });
-  if (group === "blog" && name === "layout" && !$("blogStudioFrame").src) {
+  if (group === "studio" && name === "blog" && !$("blogStudioFrame").src) {
     $("blogStudioFrame").src = $("blogStudioFrame").dataset.src;
   }
 }
@@ -177,11 +169,12 @@ function goTo(page, tab = "") {
   document.querySelectorAll(".page").forEach((section) => {
     section.hidden = section.dataset.page !== page;
   });
-  document.querySelectorAll(".rail nav [data-goto]").forEach((button) => {
+  document.querySelectorAll(".dock [data-goto]").forEach((button) => {
     if (button.dataset.goto === page) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
   if (tab) showTab(page, tab);
+  shadeButtons();
   if (page === "home") void renderHome();
   if (page === "album") void openAlbum();
   if (page === "blog") void refreshBlogShelf();
@@ -197,6 +190,7 @@ function setWorld(world) {
   document.querySelectorAll("[data-world-choice]").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.worldChoice === world));
   });
+  $("worldName").textContent = WORLDS[world].name;
   if (!changed) return;
   closeChat();
   app.album = null;
@@ -207,6 +201,13 @@ function setWorld(world) {
   renderMembers();
   if (app.page === "home") void renderHome();
   if (app.page === "album") void openAlbum();
+}
+
+/* The window buttons float on whatever is below them. */
+function shadeButtons() {
+  const art = $("home").querySelector(".cover, .welcome");
+  const onArt = app.page === "home" && Boolean(art) && $("homeScroll").scrollTop < art.offsetHeight - 34;
+  document.body.classList.toggle("on-dark", onArt || Boolean(app.viewer));
 }
 
 const worldMembers = () => app.members.filter((member) => member.service_id === app.world);
@@ -236,13 +237,15 @@ function renderReceiving() {
   const listening = services.some((service) => service.state === "ok");
   chip.classList.toggle("on", enabled && listening && !failing.length);
   chip.classList.toggle("warn", enabled && (failing.length > 0 || !listening));
-  chip.lastElementChild.textContent = !enabled
-    ? "自动接收已关闭"
+  const [short, long] = !enabled
+    ? ["未接收", "自动接收已关闭"]
     : failing.length
-      ? "接收遇到问题"
+      ? ["有问题", "接收遇到问题，点这里查看"]
       : listening
-        ? "正在接收新消息"
-        : app.connected.length ? "准备接收" : "登录后开始接收";
+        ? ["接收中", "正在接收新消息"]
+        : app.connected.length ? ["准备中", "准备接收"] : ["未登录", "登录后开始接收"];
+  chip.lastElementChild.textContent = short;
+  chip.dataset.hint = long;
   const toggle = $("receiveSwitch");
   if (!toggle.disabled) toggle.checked = enabled;
 }
@@ -272,8 +275,22 @@ function memberName(message) {
 }
 
 function slopeArt() {
-  const art = document.querySelector(".rail .slope").cloneNode(true);
+  const art = icon("slope");
+  art.setAttribute("class", "slope");
   return art;
+}
+
+/* The newest pictures as slanted panels, with the greeting next to them. */
+function cover(title, words, action, pictures) {
+  return h("header", { class: "cover", "data-drag": true },
+    slopeArt(),
+    h("div", { class: "strips" }, pictures.map((message, index) => {
+      const name = memberName(message)?.name || "";
+      return h("button", { type: "button", class: "strip", "aria-label": `${name} ${shortTime(message.published_at)}`, onclick: () => openViewer(pictures, index) },
+        h("img", { src: previewOf(message), alt: "" }),
+        h("span", {}, h("b", { lang: "ja" }, name), shortTime(message.published_at)));
+    })),
+    h("div", { class: "cover-words" }, h("h1", {}, title), h("p", {}, words), action));
 }
 
 function login(world, button) {
@@ -289,7 +306,7 @@ function renderWelcome() {
     ? h("button", { type: "button", class: "btn", onclick: () => void setReceiving(true) }, "开始接收消息")
     : h("button", { type: "button", class: "btn", onclick: (event) => login(app.world, event.currentTarget) }, `登录${world.name} Message`);
   const waiting = connected && receiving;
-  return h("section", { class: "welcome" },
+  return h("section", { class: `welcome ${worldMembers().length ? "with-faces" : ""}`, "data-drag": true },
     h("div", { class: "sun" }),
     slopeArt(),
     h("h1", {}, waiting ? "一切就绪，等第一条消息到来" : connected ? "登录好了" : "把每一条消息，留在自己身边"),
@@ -302,10 +319,15 @@ function renderWelcome() {
   );
 }
 
+function previewOf(message) {
+  if (message.type !== "photo" && message.type !== "video") return "";
+  return message.thumbnail_url || (message.type === "photo" ? message.file_url : "");
+}
+
 function messageNote(message) {
   const member = memberName(message);
-  const media = message.type !== "text" && message.type !== "audio" && (message.thumbnail_url || (message.type === "photo" && message.file_url));
-  return h("button", { type: "button", class: "note", onclick: () => void openChat(member, message.id) },
+  const media = previewOf(message);
+  return h("button", { type: "button", class: "note", "data-message": message.id, onclick: () => void openChat(member, message.id) },
     avatar(member?.avatar_url, member?.name),
     h("span", {},
       h("span", { class: "who" }, h("b", { lang: "ja" }, member?.name || ""), h("time", {}, shortTime(message.published_at))),
@@ -328,55 +350,60 @@ async function renderHome() {
   const archived = members.reduce((sum, member) => sum + member.count, 0);
   const home = $("home");
   if (!archived) {
-    home.replaceChildren(renderWelcome(), ...(members.length ? [faces(members)] : []));
+    home.replaceChildren(renderWelcome(), ...(members.length ? [h("div", { class: "home" }, faces(members))] : []));
+    shadeButtons();
     return;
   }
   const [recent, photos] = await Promise.all([
     localApi(`/api/library/messages?service=${world}&limit=7`),
-    localApi(`/api/library/messages?service=${world}&kind=photo,video&limit=9`)
+    localApi(`/api/library/messages?service=${world}&kind=photo,video&limit=${COVER_PICTURES + 6}`)
   ]);
   if (world !== app.world) return;
   const unread = members.reduce((sum, member) => sum + member.unread, 0);
-  const pictures = members.reduce((sum, member) => sum + member.counts.photo, 0);
+  const photoCount = members.reduce((sum, member) => sum + member.counts.photo, 0);
   const today = tokyo(Date.now());
-  const wall = photos.messages.reverse();
+  const pictures = photos.messages.reverse().filter(previewOf);
+  const wall = pictures.slice(COVER_PICTURES);
+  const fresh = members.filter((member) => member.unread);
   const receiving = Boolean(app.watch?.settings?.enabled);
-  home.replaceChildren(...[
-    h("header", { class: "greeting" },
-      h("div", {},
-        h("h1", {}, unread ? `${greetingText()}，有 ${unread} 条新消息` : greetingText()),
-        h("p", {}, `东京现在是${today.label} ${today.time}。这里收着 ${archived} 条消息、${pictures} 张照片。`)
-      ),
+  const button = (label, run) => h("button", { type: "button", class: "btn", onclick: run }, label);
+  home.replaceChildren(
+    cover(
+      unread ? `${greetingText()}，有 ${unread} 条新消息` : greetingText(),
+      `东京时间 ${today.label} ${today.time}\n收着 ${archived} 条消息、${photoCount} 张照片`,
       app.watch && !receiving
-        ? h("button", { type: "button", class: "btn", onclick: () => void setReceiving(true) }, "开始自动接收")
-        : null
+        ? button("开始自动接收", () => void setReceiving(true))
+        : fresh.length ? button("看新消息", () => void openChat(fresh[0])) : null,
+      pictures.slice(0, COVER_PICTURES)
     ),
+    h("div", { class: "home" },
     faces(members),
     h("div", { class: "home-columns" },
       h("section", { class: "home-block" },
         h("header", {}, h("h2", {}, "最新消息"), h("button", { type: "button", class: "link", onclick: () => goTo("messages") }, "全部消息")),
-        h("div", {}, recent.messages.reverse().map(messageNote))
+        h("div", { class: "lines" }, recent.messages.reverse().map(messageNote))
       ),
       h("div", {},
         wall.length ? h("section", { class: "home-block" },
           h("header", {}, h("h2", {}, "最近的照片"), h("button", { type: "button", class: "link", onclick: () => goTo("album") }, "打开相册")),
-          h("div", { class: "photo-wall" }, wall.map((message, index) => mediaTile(message, () => openViewer(wall, index))))
+          h("div", { class: "photo-wall" }, wall.map((message, index) => mediaTile(message, () => openViewer(pictures, index + COVER_PICTURES))))
         ) : null,
         world === "nogizaka" && app.blog.length ? h("section", { class: "home-block" },
-          h("header", {}, h("h2", {}, "新博客"), h("button", { type: "button", class: "link", onclick: () => goTo("blog", "read") }, "全部博客")),
-          h("div", {}, app.blog.slice(0, 4).map((entry) => h("button", {
+          h("header", {}, h("h2", {}, "新博客"), h("button", { type: "button", class: "link", onclick: () => goTo("blog") }, "全部博客")),
+          h("div", { class: "lines" }, app.blog.slice(0, 4).map((entry) => h("button", {
             type: "button", class: "blog-line",
-            onclick: () => { goTo("blog", "read"); void openArticle(entry.entry_id); }
+            onclick: () => { goTo("blog"); void openArticle(entry.entry_id); }
           }, h("b", { lang: "ja" }, entry.title || "无题"), h("span", { lang: "ja" }, `${entry.member_name} · ${shortTime(entry.published) || entry.published}`))))
         ) : null
       )
-    )
-  ].filter(Boolean));
+    ))
+  );
+  shadeButtons();
 }
 
 function faces(members) {
   return h("div", { class: "faces" }, members.map((member) =>
-    h("button", { type: "button", class: `face ${member.unread ? "fresh" : ""}`, onclick: () => void openChat(member) },
+    h("button", { type: "button", class: `face ${member.unread ? "fresh" : ""}`, "data-member": member.group_id, onclick: () => void openChat(member) },
       h("span", { class: "ring" }, avatar(member.avatar_url, member.name),
         member.unread ? h("b", { class: "badge" }, member.unread > 99 ? "99+" : String(member.unread)) : null),
       h("span", { lang: "ja" }, member.name)
@@ -392,7 +419,7 @@ function renderMembers() {
   const shown = members.filter((member) => member.name.replace(/\s/g, "").toLowerCase().includes(needle));
   $("memberList").replaceChildren(...shown.map((member) =>
     h("button", {
-      type: "button", class: "member", role: "option",
+      type: "button", class: "member", role: "option", "data-member": member.group_id,
       "aria-selected": String(app.chat?.member.group_id === member.group_id),
       onclick: () => void openChat(member)
     },
@@ -418,6 +445,7 @@ function closeChat() {
   app.chat = null;
   $("chatHead").hidden = true;
   $("selectBar").hidden = true;
+  $("findBar").hidden = true;
   $("toLatest").hidden = true;
   $("chatBlank").hidden = false;
   $("timeline").replaceChildren();
@@ -433,6 +461,8 @@ async function openChat(member, messageId = 0) {
     loading: false, found: messageId, unreadFrom: member.unread
   };
   $("chatSearch").value = "";
+  $("findBar").hidden = true;
+  $("chatFind").setAttribute("aria-pressed", "false");
   $("chatBlank").hidden = true;
   $("chatHead").hidden = false;
   $("chatName").textContent = member.name;
@@ -441,6 +471,21 @@ async function openChat(member, messageId = 0) {
   renderChatCount();
   renderMembers();
   await loadTimeline(messageId ? { around: messageId } : {});
+}
+
+function findInChat(open) {
+  if (!app.chat || open !== $("findBar").hidden) {
+    if (open) $("chatSearch").focus();
+    return;
+  }
+  $("findBar").hidden = !open;
+  $("chatFind").setAttribute("aria-pressed", String(open));
+  if (open) {
+    $("chatSearch").focus();
+  } else if (app.chat.query) {
+    $("chatSearch").value = app.chat.query = "";
+    void loadTimeline();
+  }
 }
 
 function renderChatCount() {
@@ -542,9 +587,12 @@ async function loadNewer() {
 function markChatRead() {
   const chat = app.chat;
   if (!chat || app.page !== "messages" || chat.hasNewer || document.hidden) return;
-  const member = app.members.find(
+  markRead(app.members.find(
     (item) => item.service_id === chat.member.service_id && item.group_id === chat.member.group_id
-  );
+  ));
+}
+
+function markRead(member) {
   if (!member?.unread) return;
   member.unread = 0;
   renderMembers();
@@ -592,15 +640,14 @@ function letterNode(message) {
     body.append(soundBar(message.file_url));
   }
   body.append(...textParagraphs(message));
-  const node = h("article", { class: `letter ${chat.found === message.id ? "found" : ""} ${app.picked.has(message.id) ? "picked" : ""}` },
+  const node = h("article", { "data-message": message.id, class: `letter ${chat.found === message.id ? "found" : ""} ${app.picked.has(message.id) ? "picked" : ""}` },
     avatar(sender.avatar_url || chat.member.avatar_url, name),
-    h("div", { class: "who" }, h("b", { lang: "ja" }, name), h("time", {}, tokyo(message.published_at)?.time || "")),
-    body.childNodes.length ? body : null,
-    h("div", { class: "letter-tools" },
-      message.text ? toolButton("copy", "复制文字", () => void copyMessage(message)) : null,
-      message.text && !message.translation_zh ? toolButton("translate", "翻译这条", (button) => void translateMessage(message, button)) : null,
-      toolButton("studio", "做成图片", () => sendToStudio([message]))
-    )
+    h("div", { class: "who" }, h("b", { lang: "ja" }, name), h("time", {}, tokyo(message.published_at)?.time || ""),
+      h("div", { class: "letter-tools" },
+        message.text ? toolButton("copy", "复制文字", () => void copyMessage(message)) : null,
+        message.text && !message.translation_zh ? toolButton("translate", "翻译这条", (button) => void translateMessage(message, button)) : null,
+        toolButton("studio", "做成图片", () => sendToStudio([message])))),
+    body.childNodes.length ? body : null
   );
   node.addEventListener("click", () => { if (app.picking) pick(message, node); });
   return node;
@@ -624,14 +671,18 @@ function textParagraphs(message) {
   ].filter(Boolean);
 }
 
-async function copyMessage(message) {
-  const parts = textParagraphs(message).map((paragraph) => paragraph.textContent);
-  await navigator.clipboard.writeText(parts.join("\n\n"));
+async function copyText(text) {
+  await navigator.clipboard.writeText(text);
   toast("已复制");
 }
 
-async function translateMessage(message, button) {
-  button.disabled = true;
+function copyMessage(message) {
+  return copyText(textParagraphs(message).map((paragraph) => paragraph.textContent).join("\n\n"));
+}
+
+async function translateMessage(message, button = null) {
+  if (button) button.disabled = true;
+  else toast("正在翻译…");
   try {
     const data = await post("/api/library/translate", {
       service_id: message.service_id, group_id: message.group_id, message_id: message.id
@@ -642,7 +693,7 @@ async function translateMessage(message, button) {
     $("timeline").scrollTop = position;
   } catch (error) {
     toast(error.message, "error");
-    button.disabled = false;
+    if (button) button.disabled = false;
   }
 }
 
@@ -820,7 +871,7 @@ function mediaTile(message, open) {
     return h("button", { type: "button", class: "tile sound", onclick: open },
       icon("sound"), h("span", { lang: "ja" }, memberName(message)?.name || ""), h("time", {}, shortTime(message.published_at)));
   }
-  const preview = message.thumbnail_url || (message.type === "photo" ? message.file_url : "");
+  const preview = previewOf(message);
   return h("button", { type: "button", class: "tile", onclick: open, "aria-label": `${memberName(message)?.name || ""} ${shortTime(message.published_at)}` },
     preview ? h("img", { src: preview, alt: "", loading: "lazy" }) : null,
     message.type === "video" ? h("span", { class: "mark" }, icon("play")) : null);
@@ -844,14 +895,18 @@ function openViewer(items, index) {
   $("viewerCaption").replaceChildren(
     h("small", { lang: "ja" }, `${member?.name || ""}　${dayLabel(message.published_at)} ${tokyo(message.published_at)?.time || ""}`),
     peekText({ ...message, type: "" }));
-  $("viewerSave").href = message.file_url;
-  $("viewerSave").download = `${member?.name || "message"}-${tokyo(message.published_at)?.day || ""}-${message.id}${/\.\w+$/.exec(message.file_url)?.[0] || ""}`;
   $("viewerPrev").hidden = index <= 0;
   $("viewerNext").hidden = index >= items.length - 1;
   if ($("viewer").hidden) {
     $("viewer").hidden = false;
     $("viewerClose").focus();
   }
+  shadeButtons();
+}
+
+function saveMedia(message) {
+  const name = `${memberName(message)?.name || "message"}-${tokyo(message.published_at)?.day || ""}-${message.id}`;
+  saveFile(message.file_url, name + (/\.\w+$/.exec(message.file_url)?.[0] || ""));
 }
 
 function closeViewer() {
@@ -860,6 +915,7 @@ function closeViewer() {
   $("viewerStage").replaceChildren();
   app.viewer?.focus?.focus?.();
   app.viewer = null;
+  shadeButtons();
 }
 
 function stepViewer(direction) {
@@ -933,7 +989,7 @@ async function refreshBlogShelf() {
   try {
     const data = await localApi("/api/blog/status");
     app.blog = (data.entries || []).slice().sort((a, b) => new Date(b.published) - new Date(a.published));
-    if (!$("blogShelf").querySelector(".article")) drawShelf(Boolean(data.settings?.enabled));
+    drawShelf(Boolean(data.settings?.enabled));
   } catch (error) {
     toast(error.message, "error");
   }
@@ -941,16 +997,28 @@ async function refreshBlogShelf() {
 
 function drawShelf(monitoring) {
   $("blogShelf").replaceChildren(...(app.blog.length
-    ? app.blog.map((entry) => h("button", { type: "button", class: "post", onclick: () => void openArticle(entry.entry_id) },
-      h("span", { class: "by", lang: "ja" }, entry.member_name || "乃木坂46"),
-      h("b", { lang: "ja" }, entry.title || "无题"),
-      h("span", {}, dayLabel(entry.published) || entry.published)))
+    ? app.blog.map((entry) => h("button", {
+      type: "button", class: "post", role: "option", "data-entry": entry.entry_id,
+      "aria-selected": String(entry.entry_id === app.article),
+      onclick: () => void openArticle(entry.entry_id)
+    },
+      h("span", {}, h("i", { lang: "ja", style: "font-style:normal" }, entry.member_name || "乃木坂46"), h("time", {}, shortTime(entry.published) || entry.published)),
+      h("b", { lang: "ja" }, entry.title || "无题")))
     : [h("div", { class: "empty-note" },
-      h("p", {}, monitoring ? "正在留意新博客，抓到后会放在这里。" : "打开自动抓取后，乃木坂46 成员的新博客会翻译好放在这里。"),
-      monitoring ? null : h("button", { type: "button", class: "btn", onclick: () => showTab("blog", "monitor") }, "去打开"))]));
+      h("p", {}, monitoring ? "正在留意新博客，抓到后会放在这里。" : "打开博客抓取后，乃木坂46 成员的新博客会翻译好放在这里。"),
+      monitoring ? null : h("button", { type: "button", class: "btn", onclick: () => goTo("settings", "blog") }, "去打开"))]));
+}
+
+function blogAuthor(entry) {
+  const plain = (name) => String(name || "").replace(/\s/g, "");
+  return app.members.find((member) => member.service_id === "nogizaka" && plain(member.name) === plain(entry.member_name));
 }
 
 async function openArticle(entryId) {
+  app.article = entryId;
+  $("blogShelf").querySelectorAll(".post").forEach((post) => {
+    post.setAttribute("aria-selected", String(post.dataset.entry === entryId));
+  });
   let entry;
   try {
     entry = await localApi(`/api/blog/entry?id=${encodeURIComponent(entryId)}`);
@@ -958,6 +1026,7 @@ async function openArticle(entryId) {
     toast(error.message, "error");
     return;
   }
+  if (app.article !== entryId) return;
   const mode = h("div", { class: "segmented", role: "group", "aria-label": "显示的语言" },
     h("button", { type: "button", "data-mode": "translation" }, "译文"),
     h("button", { type: "button", "data-mode": "original" }, "原文"));
@@ -971,17 +1040,84 @@ async function openArticle(entryId) {
       return part.trim() ? h("p", { class: japanese ? "ja" : "", lang: japanese ? "ja" : "zh-CN" }, part.trim()) : null;
     }).filter(Boolean));
   };
-  $("blogShelf").replaceChildren(h("article", { class: "article" },
-    h("header", {},
-      h("div", { class: "toolbar" },
-        h("button", { type: "button", class: "btn secondary", onclick: () => { $("blogShelf").replaceChildren(); void refreshBlogShelf(); } }, icon("back"), "返回"),
-        entry.translation && entry.body ? mode : null,
-        entry.link ? h("a", { href: entry.link, target: "_blank", rel: "noopener" }, "官网原文") : null),
-      h("h2", { lang: "ja" }, entry.title || "无题"),
-      entry.title_zh ? h("p", { style: "margin:0" }, entry.title_zh) : null,
-      h("span", { class: "hint", lang: "ja" }, `${entry.member_name}　${dayLabel(entry.published) || entry.published}`)),
-    entry.body || entry.translation ? content : h("div", { class: "empty-note" }, "这篇博客还没有抓取到本机，可以先看官网原文。")));
+  mode.addEventListener("click", (event) => { if (event.target.dataset.mode) show(event.target.dataset.mode); });
+  $("reader").replaceChildren(
+    h("div", { class: "reader-head", "data-drag": true },
+      entry.translation && entry.body ? mode : null,
+      entry.link ? h("a", { class: "btn secondary icon", href: entry.link, target: "_blank", rel: "noopener" }, "在官网打开") : null),
+    h("div", { class: "scroll" },
+      h("article", { class: "article selectable" },
+        h("h1", { lang: "ja" }, entry.title || "无题"),
+        entry.title_zh ? h("p", { class: "title-zh" }, entry.title_zh) : null,
+        h("header", {}, avatar(blogAuthor(entry)?.avatar_url, entry.member_name),
+          h("div", {}, h("p", { lang: "ja" }, entry.member_name), h("time", {}, dayLabel(entry.published) || entry.published))),
+        entry.body || entry.translation ? content : h("div", { class: "empty-note" }, "这篇博客还没有抓取到本机，可以先看官网原文。"))));
   if (entry.body || entry.translation) show(entry.translation ? "translation" : "original");
+}
+
+/* ---------- menus ---------- */
+
+function messageOf(id) {
+  const lists = [app.chat?.messages, app.viewer?.items, app.album?.items];
+  return lists.flatMap((list) => list || []).find((message) => message.id === Number(id));
+}
+
+function mediaMenu(message) {
+  const label = { photo: "保存照片", video: "保存视频", audio: "保存语音" }[message.type];
+  return label && message.file_url ? [{ label: `${label}…`, run: () => saveMedia(message) }] : [];
+}
+
+function letterMenu(message) {
+  const original = personalText(message.text).trim();
+  const translation = personalText(message.translation_zh).trim();
+  return [
+    original && { label: "复制原文", run: () => void copyText(original) },
+    translation && { label: "复制译文", run: () => void copyText(translation) },
+    original && !translation && { label: "翻译这条", run: () => void translateMessage(message) },
+    "-",
+    ...mediaMenu(message),
+    { label: "做成图片", run: () => sendToStudio([message]) },
+    { label: "挑几条做成图片", run: () => { startPicking(); app.picked.set(message.id, message); drawTimeline(); renderPicked(); } }
+  ];
+}
+
+function memberMenu(member) {
+  return [
+    { label: "打开", run: () => void openChat(member) },
+    { label: "标为已读", disabled: !member.unread, run: () => { markRead(member); if (app.page === "home") void renderHome(); } },
+    "-",
+    { label: "只看照片和视频", disabled: !member.count, run: () => { app.album = { kind: "photo,video", group: String(member.group_id) }; goTo("album"); } },
+    { label: "补抓以前的消息…", run: () => void openChat(member).then(fetchHistory) }
+  ];
+}
+
+/* What the right mouse button offers for the thing below the pointer. */
+function describeTarget(target) {
+  if (app.viewer) {
+    const message = app.viewer.items[app.viewer.index];
+    return [...mediaMenu(message), { label: "在消息里查看", run: locateViewed }, "-", { label: "关闭", key: "Esc", run: closeViewer }];
+  }
+  const member = target.closest("[data-member]");
+  if (member) return memberMenu(worldMembers().find((item) => String(item.group_id) === member.dataset.member));
+  const letter = target.closest(".letter[data-message]");
+  if (letter && !app.picking) return letterMenu(messageOf(letter.dataset.message));
+  const tile = target.closest(".album .tile");
+  if (tile) {
+    const message = app.album.items[[...$("album").querySelectorAll(".tile")].indexOf(tile)];
+    return [
+      { label: "打开", run: () => tile.click() },
+      { label: "在消息里查看", run: () => void openChat(memberName(message), message.id) },
+      "-", ...mediaMenu(message)
+    ];
+  }
+  if (target.closest("#textMode, #chatHead, #timeline") && app.chat) {
+    return [
+      ...[["both", "双语"], ["translation", "只看译文"], ["original", "只看原文"]]
+        .map(([mode, label]) => ({ label, checked: app.textMode === mode, run: () => setTextMode(mode) })),
+      "-", { label: "搜索消息", key: "Ctrl+F", run: () => findInChat(true) }
+    ];
+  }
+  return [];
 }
 
 /* ---------- window frame ---------- */
@@ -1005,26 +1141,69 @@ async function initializeDesktop() {
     const button = event.target.closest("button");
     if (button) void api[button.dataset.window]();
   });
-  $("titlebar").addEventListener("mousedown", (event) => {
-    if (event.button !== 0 || event.target.closest("button")) return;
-    const resizing = event.clientY < 5 && !document.body.classList.contains("maximized");
-    if (event.detail === 2 && !resizing) void api.toggle_maximize();
-    else void api.start_move(resizing);
+  $("topEdge").addEventListener("mousedown", (event) => { if (event.button === 0) void api.start_move(true); });
+  document.addEventListener("mousedown", (event) => {
+    if (event.button !== 0 || !movesWindow(event)) return;
+    if (event.detail === 2) void api.toggle_maximize();
+    else void api.start_move(false);
   });
+}
+
+/* Free space in the heads of the pages moves the window, like a title bar. */
+function movesWindow(event) {
+  if (document.querySelector("dialog[open]")) return false;
+  const area = event.target.closest?.("[data-drag]") || (event.clientY < 40 && document.body);
+  if (!area || event.target.closest(".top-edge, button, a, input, select, textarea, label, summary, video, img:not(.avatar), .rows, .selectable, .ai-status, .operation-list, .sound-bar, .film")) return false;
+  /* Beside a scrollbar's thumb the press belongs to the scrollbar. */
+  return event.clientX < area.getBoundingClientRect().left + area.clientLeft + area.clientWidth;
+}
+
+/* Called by the program once a download has been written. */
+function fileSaved(name) {
+  toast(`已保存 ${name}`, "", { label: "打开所在文件夹", run: () => void window.pywebview.api.show_saved_file() });
 }
 
 /* ---------- start ---------- */
 
-function prepareFilePickers() {
-  document.querySelectorAll('input[type="file"]').forEach((input) => {
-    const name = h("span", {}, "还没有选择");
-    const box = h("div", { class: "file-pick" });
-    input.replaceWith(box);
-    box.append(input, h("button", { type: "button", class: "btn secondary", onclick: () => input.click() }, "选择文件"), name);
-    const draw = () => { name.textContent = input.files?.[0]?.name || "还没有选择"; };
-    input.addEventListener("change", draw);
-    /* The studio clears the field from code, which fires no event. */
-    document.addEventListener("click", () => window.setTimeout(draw), { passive: true });
+function setTextMode(mode) {
+  app.textMode = mode;
+  localStorage.setItem(TEXT_MODE_STORAGE, mode);
+  press($("textMode"), "mode", mode);
+  renderMembers();
+  if (app.chat) drawTimeline();
+}
+
+function locateViewed() {
+  const message = app.viewer.items[app.viewer.index];
+  closeViewer();
+  void openChat(memberName(message), message.id);
+}
+
+function connectKeys() {
+  document.addEventListener("keydown", (event) => {
+    if (document.querySelector("dialog[open]")) return;
+    if (event.key === "Escape") {
+      if (app.viewer) closeViewer();
+      else if (app.picking) stopPicking();
+      else if (!$("findBar").hidden) findInChat(false);
+      return;
+    }
+    if (app.viewer) {
+      if (event.target.matches?.("input")) return;
+      if (event.key === "ArrowLeft") stepViewer(-1);
+      if (event.key === "ArrowRight") stepViewer(1);
+      return;
+    }
+    if (!event.ctrlKey || event.altKey || event.shiftKey) return;
+    const page = PAGE_KEYS[Number(event.key) - 1];
+    if (page) goTo(page);
+    else if (event.key === ",") goTo("settings");
+    else if (event.key.toLowerCase() === "f") {
+      if (app.page === "messages" && app.chat) findInChat(true);
+      else if (app.page === "messages") $("memberFilter").focus();
+      else return;
+    } else return;
+    event.preventDefault();
   });
 }
 
@@ -1037,30 +1216,12 @@ function connectEvents() {
     const tab = event.target.closest("[data-tabs] button");
     if (tab) showTab(tab.parentElement.dataset.tabs, tab.dataset.tab);
   });
-  document.addEventListener("keydown", (event) => {
-    if (!app.viewer) {
-      if (event.key === "Escape" && app.picking) stopPicking();
-      return;
-    }
-    if (event.key === "Escape") closeViewer();
-    if (event.target.matches?.("input")) return;
-    if (event.key === "ArrowLeft") stepViewer(-1);
-    if (event.key === "ArrowRight") stepViewer(1);
-  });
-  /* Pinch or Ctrl+wheel zooming belongs to a browser, not to this window. */
-  document.addEventListener("wheel", (event) => { if (event.ctrlKey) event.preventDefault(); }, { passive: false });
-  document.addEventListener("dragstart", (event) => event.preventDefault());
-
   $("memberFilter").addEventListener("input", renderMembers);
   $("textMode").addEventListener("click", (event) => {
-    const mode = event.target.dataset.mode;
-    if (!mode) return;
-    app.textMode = mode;
-    localStorage.setItem(TEXT_MODE_STORAGE, mode);
-    press($("textMode"), "mode", mode);
-    renderMembers();
-    if (app.chat) drawTimeline();
+    if (event.target.dataset.mode) setTextMode(event.target.dataset.mode);
   });
+  $("chatFind").addEventListener("click", () => findInChat($("findBar").hidden));
+  $("findClose").addEventListener("click", () => findInChat(false));
   let searchTimer = 0;
   $("chatSearch").addEventListener("input", () => {
     window.clearTimeout(searchTimer);
@@ -1094,12 +1255,10 @@ function connectEvents() {
   $("viewerClose").addEventListener("click", closeViewer);
   $("viewerPrev").addEventListener("click", () => stepViewer(-1));
   $("viewerNext").addEventListener("click", () => stepViewer(1));
-  $("viewerStage").addEventListener("click", (event) => { if (event.target === $("viewerStage")) closeViewer(); });
-  $("viewerLocate").addEventListener("click", () => {
-    const message = app.viewer.items[app.viewer.index];
-    closeViewer();
-    void openChat(memberName(message), message.id);
-  });
+  $("viewerStage").addEventListener("click", (event) => { if (event.target === $("viewerStage") && event.clientY > 40) closeViewer(); });
+  $("viewerLocate").addEventListener("click", locateViewed);
+  $("viewerSave").addEventListener("click", () => saveMedia(app.viewer.items[app.viewer.index]));
+  $("homeScroll").addEventListener("scroll", shadeButtons, { passive: true });
 
   $("receiveSwitch").addEventListener("change", (event) => void setReceiving(event.target.checked));
   $("notifySwitch").addEventListener("change", (event) => {
@@ -1117,7 +1276,11 @@ function connectEvents() {
 
 async function start() {
   connectEvents();
-  prepareFilePickers();
+  connectKeys();
+  connectMenus(describeTarget);
+  leaveBrowserBehind();
+  document.querySelectorAll('input[type="file"]').forEach(fileField);
+  [els.messageFrom, els.messageUntil].forEach(momentField);
   app.textMode = localStorage.getItem(TEXT_MODE_STORAGE) || "both";
   app.nickname = localStorage.getItem(NICKNAME_STORAGE) || "";
   $("nickname").value = app.nickname;

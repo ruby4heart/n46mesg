@@ -74,6 +74,25 @@ class WindowFrameTests(unittest.TestCase):
         self.wait(lambda: not self.user32.IsIconic(self.handle))
         self.assertEqual(self.measure(), (900, 600, 0))
 
+    def test_place_is_remembered_from_every_state(self):
+        for toggle in (None, self.frame.toggle_maximize, self.frame.minimize):
+            if toggle:
+                toggle()
+                self.wait(lambda: self.frame.maximized or self.user32.IsIconic(self.handle))
+            saved = self.frame.remember()
+            left, top, right, bottom = saved["bounds"]
+            self.assertEqual((right - left, bottom - top), (900, 600))
+            # Minimizing a maximized window does not make it a normal one.
+            self.assertEqual(saved["maximized"], toggle is not None)
+
+    def test_placing_the_window_does_not_show_it(self):
+        self.user32.ShowWindow(self.handle, 0)
+        self.wait(lambda: not self.user32.IsWindowVisible(self.handle))
+        self.frame.place([60, 50, 1060, 750])
+        self.assertFalse(self.user32.IsWindowVisible(self.handle))
+        self.assertEqual(self.frame.remember(), {"bounds": [60, 50, 1060, 750], "maximized": False})
+        self.assertEqual(self.measure(), (1000, 700, 0))
+
     def test_late_move_request_is_ignored(self):
         before = self.measure()
         self.frame.start_move()
