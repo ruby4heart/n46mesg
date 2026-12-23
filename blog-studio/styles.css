@@ -854,3 +854,153 @@ input[type="range"] {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- 公式照 ---------- */
+
+.portrait-row {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.portrait-row[hidden] {
+  display: none;
+}
+
+.portrait-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.portrait-title b {
+  flex: none;
+}
+
+.portrait-title span {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.portrait-choices {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.portrait-choice {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  padding: 3px 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: var(--muted);
+  background: none;
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.portrait-choice img {
+  width: 100%;
+  max-width: 42px;
+  height: 52px;
+  border-radius: 6px;
+  background: var(--tint);
+  object-fit: cover;
+  object-position: 50% 0;
+}
+
+.portrait-choice:hover {
+  background: var(--tint);
+}
+
+.portrait-choice[aria-pressed="true"] {
+  border-color: var(--violet);
+  color: var(--violet);
+  background: var(--tint);
+}
+
+.portrait-choice.word {
+  align-content: center;
+  min-height: 74px;
+  border: 1px dashed var(--line);
+}
+
+.portrait-choice.word[aria-pressed="true"] {
+  border: 1px solid var(--violet);
+}
+
+/* As beside a post on the official site: on the coloured card, or round. */
+.blog-profile {
+  display: grid;
+  flex: none;
+  justify-items: center;
+  gap: 2px;
+  width: 172px;
+  padding: 20px 10px 16px;
+  color: #fff;
+  background: linear-gradient(140deg, var(--card-a), var(--card-b));
+  outline: 1px solid rgba(255, 255, 255, 0.85);
+  outline-offset: -8px;
+}
+
+.blog-profile img,
+.blog-profile i {
+  width: 94px;
+  height: 114px;
+  margin-bottom: 8px;
+  border-radius: 3px;
+  background: #fff8f2;
+  object-fit: cover;
+  object-position: 50% 0;
+}
+
+.blog-profile b {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.blog-profile small {
+  font-size: 11px;
+  opacity: 0.86;
+}
+
+.blog-profile i {
+  display: none;
+  place-items: center;
+  color: var(--card-b);
+  font: 800 26px "Bundled Noto Sans SC", sans-serif;
+}
+
+.blog-profile.empty img {
+  display: none;
+}
+
+.blog-profile.empty i {
+  display: grid;
+}
+
+.of-hinatazaka .blog-profile {
+  width: 158px;
+  padding: 0 0 4px;
+  color: #5a8f98;
+  background: none;
+  outline: 0;
+}
+
+.of-hinatazaka .blog-profile img,
+.of-hinatazaka .blog-profile i {
+  width: 142px;
+  height: 142px;
+  border-radius: 50%;
+}
+
+.of-hinatazaka .blog-profile i {
+  color: #fff;
+  background: #5bbee5;
+  font-size: 38px;
+}

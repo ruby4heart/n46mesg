@@ -60,7 +60,10 @@ class FakeRenderer:
     def __init__(self, _root, _settings):
         pass
 
-    def render(self, _entry, _translation, _images, output):
+    portraits = []
+
+    def render(self, _entry, _translation, _images, output, portrait=None):
+        self.portraits.append(portrait)
         output.mkdir(parents=True, exist_ok=True)
         (output / "page-01.png").write_bytes(b"png")
         return [output / "page-01.png"]

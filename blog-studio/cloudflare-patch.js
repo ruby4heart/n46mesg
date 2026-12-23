@@ -21,15 +21,6 @@
     patchTranslateFetch(provider, apiKey);
     patchOfficialTitleRow();
     patchCanvasRenderer();
-
-    window.setTimeout(() => {
-      if (!rss.value.trim()) rss.value = DEFAULT_RSS_URL;
-      const count = Number(($("entryCount")?.textContent || "0").trim());
-      if (!count) {
-        if (typeof window.fetchFeeds === "function") window.fetchFeeds({ silentIfEmpty: true });
-        else $("fetchButton")?.click();
-      }
-    }, 260);
   }
 
   function loadDraft(rss, _apiKey, provider, model) {

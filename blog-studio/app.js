@@ -1,6 +1,9 @@
 const state = {
   defaultFeed: "https://rsshub.yuk15n0w.asia/nogizaka46/blog",
+  hinatazaka: { names: {}, colors: ["#2787b8", "#5bbee5"] },
   entries: [],
+  turn: 0,
+  opened: false,
   feeds: [],
   selectedId: null,
   hasServerKey: false,
@@ -193,6 +196,7 @@ async function init() {
     state.hasServerKey = health.hasServerKey;
     state.credentials = health.credentials || null;
     state.defaultModel = health.defaultModel || state.defaultModel;
+    if (health.hinatazaka) state.hinatazaka = health.hinatazaka;
     if (health.defaultFeed) {
       if (els.rssUrls.value.trim() === DEFAULT_RSS_URL) els.rssUrls.value = health.defaultFeed;
       state.defaultFeed = health.defaultFeed;
@@ -208,9 +212,36 @@ async function init() {
   } catch {
     setStatus("程序没有回应，请重新打开", true);
   }
+  if (els.rssUrls.value.trim() === state.defaultFeed && document.documentElement.dataset.world === "hinatazaka") {
+    els.rssUrls.value = feedOf("hinatazaka");
+  }
   showMemberChoice();
-  if (els.rssUrls.value.trim()) {
+  await openWanted();
+  if (!state.opened && els.rssUrls.value.trim()) {
     await fetchFeeds({ silentIfEmpty: true });
+  }
+}
+
+/* A post from the program's blog page, however old it is. Also called by that page. */
+async function openWanted() {
+  const id = parent !== window && parent.articleForStudio?.();
+  if (!id) return;
+  state.opened = true;
+  state.turn += 1; // what is still being read does not replace it
+  setBusy(true);
+  setStatus("正在打开…");
+  try {
+    const entry = await request(`/api/blog/article?id=${encodeURIComponent(id)}`);
+    state.entries = [entry, ...state.entries.filter((item) => item.id !== id)];
+    state.selectedId = id;
+    chooseMember(entry.member);
+    renderEntries();
+    renderPreview();
+    setStatus("");
+  } catch (error) {
+    setStatus(error.message, true);
+  } finally {
+    setBusy(false);
   }
 }
 
@@ -255,9 +286,21 @@ function bindEvents() {
   updateTypographyControls();
 }
 
-/* A member is only the last part of the address. */
+/* A member is only the last part of the address: "55397", or "hinatazaka/37" of the other group. */
 function feedOf(member) {
-  return member ? `${state.defaultFeed}/${member}` : state.defaultFeed;
+  const other = member.startsWith("hinatazaka");
+  const feed = other ? state.defaultFeed.replace("/nogizaka46/", "/hinatazaka46/") : state.defaultFeed;
+  const number = other ? member.split("/")[1] : member;
+  return number ? `${feed}/${number}` : feed;
+}
+
+/* So that "重新读取" goes on with the posts of the same member. */
+function chooseMember(name) {
+  const key = normalizeMemberName(name);
+  const option = [...els.memberChoice.options].find((item) => item.value !== "own" && normalizeMemberName(item.text) === key);
+  if (!option) return;
+  els.rssUrls.value = feedOf(option.value);
+  showMemberChoice();
 }
 
 function showMemberChoice() {
@@ -405,6 +448,7 @@ async function fetchFeeds(options = {}) {
     return;
   }
 
+  const turn = state.turn += 1;
   setBusy(true);
   setStatus("正在读取…");
 
@@ -421,6 +465,7 @@ async function fetchFeeds(options = {}) {
       results.push(parsed);
     }
 
+    if (turn !== state.turn) return; // another member has been chosen in the meantime
     state.feeds = results.map((result) => result.feed);
     state.entries = results.flatMap((result) => result.entries).map((entry) => ({
       ...entry,
@@ -431,9 +476,9 @@ async function fetchFeeds(options = {}) {
     renderPreview();
     setStatus(`读到 ${state.entries.length} 篇`);
   } catch (error) {
-    setStatus(error.message, true);
+    if (turn === state.turn) setStatus(error.message, true);
   } finally {
-    setBusy(false);
+    if (turn === state.turn) setBusy(false);
   }
 }
 
@@ -513,6 +558,7 @@ function renderPreview() {
   els.previewCard.className = `blog-card theme-${themeName}`;
 
   if (!entry) {
+    portraits.row.hidden = true;
     els.previewTitle.textContent = "还没有文章";
     els.sourceLink.href = "#";
     els.previewCard.innerHTML = `
@@ -546,6 +592,7 @@ function renderPreview() {
         <span class="blog-date">${escapeHtml(titleDate)}</span>
       </div>
       <span class="blog-share" aria-hidden="true"><i></i><i></i><i></i></span>
+      ${themeName === "official" ? '<div class="blog-profile empty"><img alt=""><i lang="ja"></i><b lang="ja"></b><small lang="ja"></small></div>' : ""}
     </div>
     <div class="blog-source">${escapeHtml(post.feedTitle)}</div>
     <div class="blog-body">${content}</div>
@@ -554,13 +601,17 @@ function renderPreview() {
   for (const image of els.previewCard.querySelectorAll(".blog-photo img")) {
     image.addEventListener("error", () => image.closest(".blog-photo")?.remove());
   }
+  els.previewCard.classList.toggle("of-hinatazaka", post.group === "hinatazaka");
   bindPreviewEditing();
+  showPortrait(entry);
 }
 
 function setPreviewTheme(theme) {
   const settings = getTypographySettings();
   els.previewCard.style.setProperty("--member-a", theme.memberA || theme.accent);
   els.previewCard.style.setProperty("--member-b", theme.memberB || theme.accent2);
+  els.previewCard.style.setProperty("--card-a", theme.accent);
+  els.previewCard.style.setProperty("--card-b", theme.accent2);
   els.previewCard.style.setProperty("--member-soft-a", hexToRgba(theme.memberA || theme.accent, 0.055));
   els.previewCard.style.setProperty("--member-soft-b", hexToRgba(theme.memberB || theme.accent2, 0.055));
   els.previewCard.style.setProperty("--member-mid-a", hexToRgba(theme.memberA || theme.accent, 0.14));
@@ -827,7 +878,7 @@ async function renderPostCanvas(post) {
   const loadedImages = await loadCanvasImages(post.images.slice(0, imageLimit));
 
   if (theme.layout === "official") {
-    return renderOfficialCanvas(post, theme, size, loadedImages, typography);
+    return renderOfficialCanvas(post, theme, size, loadedImages, typography, await portraitForCanvas(post));
   }
 
   const width = 1080;
@@ -910,13 +961,13 @@ async function renderPostCanvas(post) {
   ctx.fillStyle = theme.muted;
   ctx.font = font(20, 700);
   ctx.textAlign = "right";
-  ctx.fillText("Translated layout by Nogizaka Blog Studio", width - paddingX, height - 42);
+  ctx.fillText(post.link.replace(/\?.*$/, ""), width - paddingX, height - 42);
   ctx.textAlign = "left";
 
   return canvas;
 }
 
-function renderOfficialCanvas(post, theme, size, loadedImages, typography) {
+function renderOfficialCanvas(post, theme, size, loadedImages, typography, portrait) {
   const width = size === "square" ? 1080 : 1440;
   const fixedHeight = size === "square" ? 1080 : size === "portrait" ? 1800 : null;
   const paddingX = size === "square" ? 86 : 150;
@@ -929,7 +980,7 @@ function renderOfficialCanvas(post, theme, size, loadedImages, typography) {
   const measureCanvas = document.createElement("canvas");
   const measure = measureCanvas.getContext("2d");
   measure.font = font(44, 500, true);
-  const titleSideSpace = size === "square" ? 120 : 160;
+  const titleSideSpace = size === "square" ? (portrait.element ? 190 : 120) : 160;
   const titleLines = wrapLines(measure, post.title, Math.max(360, contentWidth - titleSideSpace));
   measure.font = font(typography.canvasFontSize, 500);
   const bodyBlocks = prepareCanvasBlocks(measure, post.blocks, contentWidth, loadedImages, {
@@ -980,8 +1031,13 @@ function renderOfficialCanvas(post, theme, size, loadedImages, typography) {
   ctx.fillText(titleDate, paddingX, titleY + 14);
 
   ctx.save();
+  if (!sideWidth && portrait.element) {
+    const round = post.group === "hinatazaka";
+    const wide = round ? 156 : 132;
+    drawPortrait(ctx, portrait.element, width - paddingX - wide, bandY + 26, wide, round ? 156 : 160, round ? 78 : 5);
+  }
   const shareX = paddingX + contentWidth - 30;
-  const shareY = bandY + 108;
+  const shareY = !sideWidth && portrait.element ? -100 : bandY + 108;
   ctx.strokeStyle = "#d9dce4";
   ctx.lineWidth = 2;
   ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
@@ -1007,7 +1063,8 @@ function renderOfficialCanvas(post, theme, size, loadedImages, typography) {
 
   const sideX = width - paddingX - sideWidth;
   if (sideWidth) {
-    drawOfficialProfileCard(ctx, post, theme, sideX, bandY + 118, sideWidth, 360);
+    if (post.group === "hinatazaka") drawHinatazakaProfile(ctx, portrait, sideX, bandY + 58, sideWidth);
+    else drawOfficialProfileCard(ctx, post, theme, portrait, sideX, bandY + 58, sideWidth, 355);
   }
 
   let y = bodyY + 76;
@@ -1036,7 +1093,9 @@ function renderOfficialCanvas(post, theme, size, loadedImages, typography) {
 
 function drawOfficialHeader(ctx, post, theme, width, height) {
   ctx.save();
-  const centerX = width / 2;
+  ctx.translate(width / 2, 0);
+  ctx.scale(Math.min(1, height / 250), Math.min(1, height / 250)); // the square one has less room
+  const centerX = 0;
   ctx.fillStyle = theme.accent2;
   ctx.beginPath();
   ctx.moveTo(centerX + 10, 36);
@@ -1112,13 +1171,18 @@ function drawReadableSupportColorBody(ctx, x, y, width, height, theme) {
   ctx.restore();
 }
 
-function drawOfficialProfileCard(ctx, post, theme, x, y, width, height) {
+/* Measured on a post of the official site: 320 × 355, the photo 124 × 150. */
+function drawOfficialProfileCard(ctx, post, theme, portrait, x, y, width, height) {
+  const middle = x + width / 2;
   ctx.save();
   const cardGradient = ctx.createLinearGradient(x, y, x + width, y + height);
-  cardGradient.addColorStop(0, theme.memberA || theme.accent);
-  cardGradient.addColorStop(1, theme.memberB || theme.accent2);
+  cardGradient.addColorStop(0, theme.accent);
+  cardGradient.addColorStop(1, theme.accent2);
   ctx.fillStyle = cardGradient;
   ctx.fillRect(x, y, width, height);
+  ctx.beginPath();
+  ctx.rect(x, y, width, height);
+  ctx.clip();
   ctx.globalAlpha = 0.18;
   ctx.strokeStyle = "#ffffff";
   ctx.lineWidth = 2;
@@ -1128,36 +1192,67 @@ function drawOfficialProfileCard(ctx, post, theme, x, y, width, height) {
     ctx.lineTo(stripe + height, y);
     ctx.stroke();
   }
+  ctx.fillStyle = cardGradient;
+  ctx.globalAlpha = 0.72;
+  ctx.fillRect(x + 15, y + 15, width - 30, height - 30);
   ctx.globalAlpha = 1;
-  ctx.strokeStyle = "rgba(255,255,255,0.82)";
-  ctx.lineWidth = 2;
-  ctx.strokeRect(x + 18, y + 18, width - 36, height - 36);
+  ctx.strokeStyle = "rgba(255,255,255,0.9)";
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x + 15.5, y + 15.5, width - 31, height - 31);
 
-  const avatarSize = 122;
-  const avatarX = x + (width - avatarSize) / 2;
-  const avatarY = y + 58;
-  ctx.fillStyle = "#fff8f2";
-  roundRect(ctx, avatarX, avatarY, avatarSize, avatarSize, 10);
-  ctx.fill();
-  ctx.fillStyle = theme.accent2;
-  ctx.font = font(38, 900);
   ctx.textAlign = "center";
-  ctx.fillText(memberInitials(post.member), x + width / 2, avatarY + 76);
-
+  if (portrait.element) {
+    drawPortrait(ctx, portrait.element, middle - 62, y + 37, 124, 150, 4);
+  } else {
+    ctx.fillStyle = "#fff8f2";
+    roundRect(ctx, middle - 62, y + 37, 124, 150, 4);
+    ctx.fill();
+    ctx.fillStyle = theme.accent2;
+    ctx.font = font(38, 900);
+    ctx.fillText(memberInitials(post.member), middle, y + 126);
+  }
   ctx.fillStyle = "#ffffff";
-  ctx.globalAlpha = 0.7;
-  ctx.font = font(13, 800);
-  ctx.fillText(post.roman, x + width / 2, y + 218);
+  ctx.font = font(24, 600);
+  ctx.fillText(portrait.name, middle, y + 226, width - 50);
+  ctx.globalAlpha = 0.86;
+  ctx.font = font(15, 600);
+  ctx.fillText(portrait.kana || post.roman, middle, y + 254, width - 50);
   ctx.globalAlpha = 1;
-  ctx.font = font(26, 800);
-  ctx.fillText(post.member, x + width / 2, y + 254);
-
   ctx.fillStyle = "#ffffff";
-  roundRect(ctx, x + 58, y + height - 92, width - 116, 54, 6);
+  roundRect(ctx, middle - 100, y + 274, 200, 40, 3);
   ctx.fill();
   ctx.fillStyle = theme.accent;
-  ctx.font = "500 21px Georgia, 'Times New Roman', serif";
-  ctx.fillText("PROFILE", x + width / 2, y + height - 57);
+  ctx.font = "500 16px Georgia, 'Times New Roman', serif";
+  ctx.fillText("PROFILE", middle, y + 300);
+  ctx.restore();
+}
+
+/* The other site: a round photo, the name and its reading below it. */
+function drawHinatazakaProfile(ctx, portrait, x, y, width) {
+  const size = 188;
+  const middle = x + width / 2;
+  ctx.save();
+  ctx.fillStyle = "#ecf8fc";
+  roundRect(ctx, x, y + 74, width, 256, 10);
+  ctx.fill();
+  ctx.textAlign = "center";
+  if (portrait.element) {
+    drawPortrait(ctx, portrait.element, middle - size / 2, y, size, size, size / 2);
+  } else {
+    ctx.fillStyle = "#5bbee5";
+    ctx.beginPath();
+    ctx.arc(middle, y + size / 2, size / 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.font = font(52, 700);
+    ctx.fillText(memberInitials(portrait.name), middle, y + size / 2 + 18);
+  }
+  ctx.fillStyle = "#5a8f98";
+  ctx.font = font(27, 600);
+  ctx.fillText(portrait.name, middle, y + 250, width - 40);
+  ctx.fillStyle = "#8fa9b3";
+  ctx.font = font(16, 500);
+  ctx.fillText(portrait.kana, middle, y + 282, width - 40);
   ctx.restore();
 }
 
@@ -1165,11 +1260,11 @@ function drawOfficialFooter(ctx, post, theme, width, height, paddingX) {
   ctx.save();
   ctx.fillStyle = theme.accent;
   ctx.font = "500 28px Georgia, 'Times New Roman', serif";
-  ctx.fillText("NOGIZAKA46", paddingX, height - 58);
+  ctx.fillText(`${post.group.toUpperCase()}46`, paddingX, height - 58);
   ctx.fillStyle = theme.muted;
   ctx.font = font(18, 700);
   ctx.textAlign = "right";
-  ctx.fillText(post.link || "Translated layout by Nogizaka Blog Studio", width - paddingX, height - 58);
+  ctx.fillText(post.link.replace(/\?.*$/, ""), width - paddingX, height - 58, width - paddingX * 2 - 260);
   ctx.restore();
 }
 
@@ -1448,7 +1543,8 @@ function font(size, weight, serif = false) {
 function viewModel(entry) {
   const translation = entry.translation;
   const memberName = translation?.member || entry.member || entry.feedTitle || "乃木坂46";
-  const profile = findMemberProfile(memberName);
+  const group = groupOf(entry);
+  const profile = group === "hinatazaka" ? hinatazakaProfile(entry.member || memberName) : findMemberProfile(memberName);
   const images = normalizeImages(entry.images || entry.image);
   const titleText = cleanDisplayText(translation?.titleZh || entry.title || "Untitled");
   const bodyText = cleanDisplayText(translation?.bodyZh || entry.contentTextMarked || entry.contentText || "暂无正文");
@@ -1464,10 +1560,11 @@ function viewModel(entry) {
     title: titleText,
     body: bodyText,
     summary: "",
+    group,
     member: memberName,
     roman: profile?.roman || romanizeFallback(memberName),
     profile,
-    feedTitle: entry.feedTitle || "乃木坂46 Blog",
+    feedTitle: entry.feedTitle || (group === "hinatazaka" ? "日向坂46 Blog" : "乃木坂46 Blog"),
     published: entry.published || "",
     link: entry.link || "",
     images,
@@ -1751,7 +1848,8 @@ function formatDate(value) {
   return new Intl.DateTimeFormat("zh-CN", {
     year: "numeric",
     month: "2-digit",
-    day: "2-digit"
+    day: "2-digit",
+    timeZone: "Asia/Tokyo"
   }).format(date);
 }
 
@@ -1765,7 +1863,8 @@ function formatDateTime(value) {
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
-    hour12: false
+    hour12: false,
+    timeZone: "Asia/Tokyo" // as on the official site
   }).format(date).replace(/\//g, ".");
 }
 

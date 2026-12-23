@@ -42,6 +42,7 @@ from mentioned_dates import find_dates
 from names import plain_name
 from nogizaka_downloader import format_timestamp, parse_timestamp
 from organizer import shrink
+from portraits import Portraits
 from site_sources import (
     CATEGORY_NAMES,
     SERVICES,
@@ -468,6 +469,7 @@ class ArticleManager:
         picture_fetcher: Callable[[str], tuple[bytes, str]] = fetch_remote_image,
         translator_factory: Callable[[BlogTranslationSettings], BlogTranslator] = BlogTranslator,
         renderer_factory: Callable[[Path, BlogSettings], BlogImageRenderer] = BlogImageRenderer,
+        portraits: Portraits | None = None,
     ) -> None:
         self.root = root
         self.config_provider = config_provider
@@ -479,6 +481,7 @@ class ArticleManager:
         self.picture_fetcher = picture_fetcher
         self.translator_factory = translator_factory
         self.renderer_factory = renderer_factory
+        self.portraits = portraits
         # Called with the new articles of one check, and for each one for QQ.
         self.new_articles: Callable[[list[dict[str, Any]]], None] | None = None
         self.article_ready: Callable[[dict[str, Any]], None] | None = None
@@ -552,6 +555,8 @@ class ArticleManager:
                 interval = settings.poll_interval_seconds
                 if settings.enabled:
                     self.check(settings)
+                    if self.portraits:
+                        self.portraits.keep_all(self.stop_event.is_set)
             except Exception as exc:  # the thread has to survive whatever happens
                 self._set_runtime(last_error=str(exc)[:1000])
                 self._notify_once(f"博客和新闻的后台出错了：{exc}")
@@ -863,8 +868,13 @@ class ArticleManager:
                     continue
                 pictures[index] = Path(folder) / f"{index}{_suffix(content_type, '')}"
                 pictures[index].write_bytes(data)
+            portrait = None
+            if self.portraits and settings.theme == "official":
+                portrait = self.portraits.picture_for(
+                    str(entry.get("member") or ""), str(entry.get("published") or ""), str(entry.get("link") or "")
+                )
             pages = self.renderer_factory(RESOURCE_ROOT, settings).render(
-                entry, translation, pictures, directory / "rendered"
+                entry, translation, pictures, directory / "rendered", portrait
             )
         if not pages:
             raise BlogRssError("博客长图没有生成")
@@ -935,6 +945,21 @@ class ArticleManager:
             "favorite": row["favorite_at"] is not None,
             "translated": bool(translation.get("bodyZh")),
             "members": members,
+        }
+
+    def for_studio(self, entry_id: str) -> dict[str, Any]:
+        """An article as the page for long pictures reads it from a feed."""
+        row = self.store.get(entry_id)
+        if kind_of(row["source"]) != "blog":
+            raise BlogRssError("只有博客可以做成长图")
+        entry, translation = _json(row["entry_json"], dict), _json(row["translation_json"], dict)
+        images = [
+            {**picture, "proxyUrl": f"/api/site/picture?id={quote(entry_id)}&n={index}"}
+            for index, picture in enumerate(entry.get("images") or [], 1)
+        ]
+        return entry | {
+            "id": entry_id, "images": images, "feedTitle": source_name(row["source"]),
+            "translation": {"member": row["member_name"], **translation} if translation.get("bodyZh") else None,
         }
 
     def detail(self, entry_id: str, names: dict[int, str] | None = None) -> dict[str, Any]:

@@ -21,7 +21,7 @@ from library import MessageLibrary
 from reminders import Reminders
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_articles import PICTURE, ArticleCase, article
+from test_articles import PICTURE, ArticleCase, FakeRenderer, article
 
 NAMES = {"nogizaka": {5: "久保 史緒里", 7: "井上 和"}, "hinatazaka": {9: "小坂 菜緒"}}
 
@@ -57,6 +57,24 @@ class SiteCase(ArticleCase):
         self.manager.check(self.manager.settings())
 
 
+class FakePortraits:
+    def __init__(self, folder):
+        self.photo = folder / "photo.jpg"
+        self.photo.write_bytes(PICTURE)
+        self.asked = []
+
+    def of(self, *post, search=False):
+        self.asked.append((*post, search))
+        return {"service": "nogizaka", "chosen": "a", "exact": True, "photos": []} if post[0] else None
+
+    def file(self, service, photo_id):
+        return self.photo if (service, photo_id) == ("nogizaka", "a") else None
+
+    def picture_for(self, *post):
+        self.asked.append(post)
+        return self.photo
+
+
 class PagesTests(SiteCase):
     def setUp(self):
         super().setUp()
@@ -70,6 +88,47 @@ class PagesTests(SiteCase):
         data = None if body is None else json.dumps(body).encode()
         with urlopen(Request(self.address + path, data, {"Content-Type": "application/json"}), timeout=5) as response:
             return json.loads(response.read())
+
+    def test_an_article_for_the_page_with_long_pictures(self):
+        found = self.ask("/api/blog/article?id=blog-1")
+        self.assertEqual((found["id"], found["title"], found["feedTitle"]), ("blog-1", "タイトル1", "乃木坂46 博客"))
+        self.assertEqual([picture["proxyUrl"] for picture in found["images"]], ["/api/site/picture?id=blog-1&n=1"])
+        self.assertIsNone(found["translation"])
+        self.manager.translate("blog-1")
+        translation = self.ask("/api/blog/article?id=blog-1")["translation"]
+        self.assertEqual(translation["titleZh"], "中文标题")
+        self.assertTrue(translation["member"])
+        with self.assertRaises(HTTPError) as news:
+            self.ask("/api/blog/article?id=blog-11")
+        self.assertIn("只有博客", json.loads(news.exception.read())["error"])
+
+    def test_the_official_photo_of_that_time(self):
+        portraits = FakePortraits(self.root)
+        with patch.object(server, "PORTRAITS", portraits):
+            query = f"member={quote('井上 和')}&published=2025-05-01T00%3A00%3A00Z&link=https%3A%2F%2Fx"
+            self.assertTrue(self.ask(f"/api/blog/portraits?{query}")["found"]["exact"])
+            self.ask(f"/api/blog/portraits?{query}&search=1")
+            self.assertIsNone(self.ask("/api/blog/portraits")["found"])
+            with urlopen(f"{self.address}/api/blog/portrait?service=nogizaka&id=a", timeout=5) as response:
+                self.assertEqual((response.headers["Content-Type"], response.read()), ("image/jpeg", PICTURE))
+            with self.assertRaises(HTTPError):
+                urlopen(f"{self.address}/api/blog/portrait?service=nogizaka&id=b", timeout=5)
+        self.assertEqual(portraits.asked[:2], [
+            ("井上 和", "2025-05-01T00:00:00Z", "https://x", False), ("井上 和", "2025-05-01T00:00:00Z", "https://x", True),
+        ])
+
+    def test_long_pictures_in_the_official_style_get_the_photo(self):
+        self.manager.portraits = portraits = FakePortraits(self.root)
+        self.section |= {"render_png": True, "theme": "official"}
+        FakeRenderer.portraits.clear()
+        self.feeds["nogizaka:blog"].insert(0, article(3))
+        self.check()
+        self.assertEqual(FakeRenderer.portraits, [portraits.photo])
+        self.section["theme"] = "sakura"
+        self.feeds["nogizaka:blog"].insert(0, article(4))
+        self.check()
+        self.assertEqual(FakeRenderer.portraits, [portraits.photo, None])
+        self.assertEqual(len(portraits.asked), 1)
 
     def test_the_list_and_an_article(self):
         page = self.ask("/api/site/articles?source=nogizaka:blog")

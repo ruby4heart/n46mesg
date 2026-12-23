@@ -16,30 +16,71 @@
             <label>
               成员
               <select id="memberChoice">
-              <option value="">所有成员</option>
-              <option value="55401">岡本 姫奈</option>
-              <option value="55400">川﨑 桜</option>
-              <option value="55397">池田 瑛紗</option>
-              <option value="55396">五百城 茉央</option>
-              <option value="55395">中西 アルノ</option>
-              <option value="55394">奥田 いろは</option>
-              <option value="55393">冨里 奈央</option>
-              <option value="55392">小川 彩</option>
-              <option value="55391">菅原 咲月</option>
-              <option value="55390">一ノ瀬 美空</option>
-              <option value="55389">井上 和</option>
-              <option value="55387">弓木 奈於</option>
-              <option value="55385">林 瑠奈</option>
-              <option value="55383">黒見 明香</option>
-              <option value="48010">金川 紗耶</option>
-              <option value="48008">賀喜 遥香</option>
-              <option value="48017">筒井 あやめ</option>
-              <option value="48015">田村 真佑</option>
-              <option value="48013">柴田 柚菜</option>
-              <option value="48006">遠藤 さくら</option>
-              <option value="36759">吉田 綾乃クリスティー</option>
-              <option value="36750">岩本 蓮加</option>
-              <option value="36749">伊藤 理々杏</option>
+              <optgroup label="乃木坂46">
+                <option value="">所有成员</option>
+                <option value="36749">伊藤 理々杏</option>
+                <option value="36750">岩本 蓮加</option>
+                <option value="48006">遠藤 さくら</option>
+                <option value="48008">賀喜 遥香</option>
+                <option value="48010">金川 紗耶</option>
+                <option value="48013">柴田 柚菜</option>
+                <option value="48015">田村 真佑</option>
+                <option value="48017">筒井 あやめ</option>
+                <option value="55383">黒見 明香</option>
+                <option value="55385">林 瑠奈</option>
+                <option value="55387">弓木 奈於</option>
+                <option value="55389">井上 和</option>
+                <option value="55390">一ノ瀬 美空</option>
+                <option value="55391">菅原 咲月</option>
+                <option value="55392">小川 彩</option>
+                <option value="55393">冨里 奈央</option>
+                <option value="55394">奥田 いろは</option>
+                <option value="55395">中西 アルノ</option>
+                <option value="55396">五百城 茉央</option>
+                <option value="55397">池田 瑛紗</option>
+                <option value="55400">川﨑 桜</option>
+                <option value="55401">岡本 姫奈</option>
+                <option value="63101">愛宕 心響</option>
+                <option value="63102">大越 ひなの</option>
+                <option value="63103">小津 玲奈</option>
+                <option value="63104">海邉 朱莉</option>
+                <option value="63105">川端 晃菜</option>
+                <option value="63106">鈴木 佑捺</option>
+                <option value="63107">瀬戸口 心月</option>
+                <option value="63108">長嶋 凛桜</option>
+                <option value="63109">増田 三莉音</option>
+                <option value="63110">森平 麗心</option>
+                <option value="63111">矢田 萌華</option>
+              </optgroup>
+              <optgroup label="日向坂46">
+                <option value="hinatazaka">所有成员</option>
+                <option value="hinatazaka/12">金村 美玖</option>
+                <option value="hinatazaka/14">小坂 菜緒</option>
+                <option value="hinatazaka/21">上村 ひなの</option>
+                <option value="hinatazaka/22">髙橋 未来虹</option>
+                <option value="hinatazaka/23">森本 茉莉</option>
+                <option value="hinatazaka/25">石塚 瑶季</option>
+                <option value="hinatazaka/27">小西 夏菜実</option>
+                <option value="hinatazaka/28">清水 理央</option>
+                <option value="hinatazaka/29">正源司 陽子</option>
+                <option value="hinatazaka/30">竹内 希来里</option>
+                <option value="hinatazaka/31">平尾 帆夏</option>
+                <option value="hinatazaka/32">平岡 海月</option>
+                <option value="hinatazaka/33">藤嶌 果歩</option>
+                <option value="hinatazaka/34">宮地 すみれ</option>
+                <option value="hinatazaka/35">山下 葉留花</option>
+                <option value="hinatazaka/36">渡辺 莉奈</option>
+                <option value="hinatazaka/37">大田 美月</option>
+                <option value="hinatazaka/38">大野 愛実</option>
+                <option value="hinatazaka/39">片山 紗希</option>
+                <option value="hinatazaka/40">蔵盛 妃那乃</option>
+                <option value="hinatazaka/41">坂井 新奈</option>
+                <option value="hinatazaka/42">佐藤 優羽</option>
+                <option value="hinatazaka/43">下田 衣珠季</option>
+                <option value="hinatazaka/44">高井 俐香</option>
+                <option value="hinatazaka/45">鶴崎 仁香</option>
+                <option value="hinatazaka/46">松尾 桜</option>
+              </optgroup>
               <option value="own" hidden>自己填的链接</option>
               </select>
             </label>
@@ -118,6 +159,11 @@
                 <option value="square">方图</option>
               </select>
             </label>
+          </div>
+          <div id="portraitRow" class="portrait-row" role="group" aria-labelledby="portraitTitle" hidden>
+            <div class="portrait-title"><b id="portraitTitle">公式照</b><span id="portraitNote" role="status"></span></div>
+            <div id="portraitChoices" class="portrait-choices"></div>
+            <input id="portraitFile" type="file" accept="image/jpeg,image/png,image/webp" aria-label="自己选照片" hidden>
           </div>
           <button id="downloadButton" class="button primary" type="button">保存图片</button>
           <div class="button-row">
@@ -201,6 +247,7 @@
     <script src="/ui/widgets.js"></script>
     <script>connectMenus(); leaveBrowserBehind();</script>
     <script>if (parent.countWork) window.fetch = parent.countWork(window.fetch.bind(window));</script>
+    <script src="./portrait.js" defer></script>
     <script src="./app.js" defer></script>
     <script src="./cloudflare-patch.js" defer></script>
   </body>

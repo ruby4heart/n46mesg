@@ -17,7 +17,8 @@ const newShelf = (kind) => ({
 const site = {
   blog: newShelf("blog"), news: newShelf("news"), overview: null, loaded: 0,
   view: "list", schedule: null, scheduleFilter: "", settings: null,
-  older: {}, gathering: "" /* what is left to read of single members */
+  older: {}, gathering: "" /* what is left to read of single members */,
+  forStudio: "" /* the article that the page for long pictures is to open */
 };
 
 const siteSource = (kind) => `${app.world}:${kind}`;
@@ -478,6 +479,7 @@ function articleMenu(article) {
     "-",
     article.link && { label: "复制链接", run: () => void copyText(article.link) },
     article.link && { label: "在官网打开", run: () => openOutside(article.link) },
+    article.kind === "blog" && { label: "做成长图", run: () => toStudio(article) },
     details && article.pictures > 0 && "-",
     details && article.pictures > article.kept && { label: `保存照片到这台电脑（${article.pictures} 张）`, run: () => void keepArticle(article, "small") },
     details && article.pictures > 0 && { label: "保存原图", run: () => void keepArticle(article, "original") },
@@ -485,6 +487,19 @@ function articleMenu(article) {
     article.kind === "blog" && { label: `只看 ${article.member_name} 的博客`, run: () => openBlogOf(article.member_name, article.service) },
     member && { label: `看 ${member.name} 的消息`, run: () => void openChat(member) }
   ];
+}
+
+/* The page for long pictures asks for the article itself, as it may have to load first. */
+function toStudio(article) {
+  site.forStudio = article.entry_id;
+  goTo("studio", "blog");
+  void $("blogStudioFrame").contentWindow.openWanted?.();
+}
+
+function articleForStudio() {
+  const wanted = site.forStudio;
+  site.forStudio = "";
+  return wanted;
 }
 
 async function markArticle(article) {
@@ -562,6 +577,9 @@ function drawArticle(shelf) {
         type: "button", class: "btn secondary", onclick: (event) => void translateArticle(article, event.currentTarget)
       }, icon("translate"), article.translation ? "原文改过了，重新翻译" : "翻译成中文") : null,
       h("span", { class: "reader-gap" }),
+      isBlog && article.body ? h("button", {
+        type: "button", class: "icon-button", title: "做成长图", "aria-label": "做成长图", onclick: () => toStudio(article)
+      }, icon("studio")) : null,
       heart,
       article.link ? h("a", { class: "btn secondary icon", href: article.link, target: "_blank", rel: "noopener" }, "在官网打开") : null,
       h("button", {

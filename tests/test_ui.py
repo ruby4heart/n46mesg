@@ -275,6 +275,17 @@ class BlogRssUiTests(unittest.TestCase):
         self.assertIn('request("/api/blog/fetch-rss"', app)
         self.assertIn('request("/api/blog/translate"', app)
 
+    def test_blog_studio_shows_the_official_photo_and_offers_both_groups(self):
+        index = (BLOG_STUDIO / "index.html").read_text(encoding="utf-8")
+        photo = (BLOG_STUDIO / "portrait.js").read_text(encoding="utf-8")
+        self.assertLess(index.index('src="./portrait.js"'), index.index('src="./app.js"'))
+        self.assertIn('id="portraitRow"', index)
+        self.assertIn("/api/blog/portraits?", photo)
+        self.assertIn("没找到当时的", photo)  # never passed off as the one of that time
+        for name in ("乃木坂46", "日向坂46"):
+            self.assertIn(f'<optgroup label="{name}">', index)
+        self.assertIn('"做成长图"', SITE)
+
     def test_blog_studio_has_secure_key_and_manual_telegram_actions(self):
         index = (BLOG_STUDIO / "index.html").read_text(encoding="utf-8")
         app = (BLOG_STUDIO / "app.js").read_text(encoding="utf-8")

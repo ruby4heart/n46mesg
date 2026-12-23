@@ -22,6 +22,7 @@ from urllib.parse import quote, urljoin, urlparse
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 
+from history import JAPAN
 from site_sources import (
     DEFAULT_SERVER,
     SOURCES,
@@ -930,9 +931,10 @@ class BlogImageRenderer:
         translation: dict[str, str],
         image_paths: dict[int, Path],
         output: Path,
+        portrait: Path | None = None,
     ) -> list[Path]:
         try:
-            from PIL import Image, ImageDraw, ImageFont
+            from PIL import Image, ImageDraw, ImageFont, ImageOps
         except ImportError as exc:
             raise BlogRssError("后台 PNG 运行库尚未打包，请重新安装完整版本") from exc
         width, height = self.settings.page_width, self.settings.page_height
@@ -973,7 +975,8 @@ class BlogImageRenderer:
         member = str(translation.get("member") or entry.get("member") or "乃木坂46")
         title = str(translation.get("titleZh") or entry.get("title") or "Untitled")
         body = str(translation.get("bodyZh") or entry.get("contentText") or "暂无正文")
-        roman, accent_a, accent_b = _member_profile(member)
+        service = "hinatazaka" if "hinatazaka46.com" in str(entry.get("link", "")) else "nogizaka"
+        roman, accent_a, accent_b = _member_profile(member, service)
         blocks = _translated_blocks(entry, body)
         output.mkdir(parents=True, exist_ok=True)
         pages: list[Any] = []
@@ -1062,6 +1065,21 @@ class BlogImageRenderer:
                     lines.append(current)
             return lines or [""]
 
+        def paste_portrait(image: Any) -> tuple[int, int]:
+            """The photo beside the title, shaped as on the official site; gives back what it covers."""
+            wide = int(208 * scale)
+            high = wide if service == "hinatazaka" else int(wide * 1.21)
+            with Image.open(portrait) as opened:
+                photo = ImageOps.fit(
+                    opened.convert("RGB"), (wide, high), Image.Resampling.LANCZOS, centering=(0.5, 0),
+                )
+            mask = Image.new("L", (wide * 2, high * 2), 0)
+            radius = wide if service == "hinatazaka" else int(14 * scale)
+            ImageDraw.Draw(mask).rounded_rectangle((0, 0, wide * 2 - 1, high * 2 - 1), radius, fill=255)
+            top = int(52 * scale)
+            image.paste(photo, (width - margin - wide, top), mask.resize((wide, high), Image.Resampling.LANCZOS))
+            return wide + int(44 * scale), top + high
+
         def new_page(first: bool = False) -> tuple[Any, Any, int]:
             image = Image.new("RGB", (width, height), theme_bg)
             draw = ImageDraw.Draw(image)
@@ -1074,22 +1092,23 @@ class BlogImageRenderer:
                 draw.line((offset, 0, offset, height), fill=left)
                 draw.line((width - 1 - offset, 0, width - 1 - offset, height), fill=right)
             if first:
+                beside, below = paste_portrait(image) if portrait else (0, 0)
                 draw_text(
                     draw,
                     (margin, int(52 * scale)),
-                    "NOGIZAKA46  BLOG",
+                    f"{service.upper()}46  BLOG",
                     label_font,
                     accent_one,
                 )
                 draw_text(
                     draw,
                     (margin, int(92 * scale)),
-                    f"{roman}  /  {member}",
+                    "  /  ".join(filter(None, (roman, member))),
                     label_font,
                     (86, 89, 101),
                 )
                 y = int(154 * scale)
-                for line in wrap(draw, title, bold, width - margin * 2):
+                for line in wrap(draw, title, bold, width - margin * 2 - beside):
                     draw_text(draw, (margin, y), line, bold, (31, 35, 48))
                     y += int(title_size * 1.28)
                 published = format_blog_time(str(entry.get("published", "")))
@@ -1100,7 +1119,7 @@ class BlogImageRenderer:
                     label_font,
                     (125, 128, 140),
                 )
-                y += int(78 * scale)
+                y = max(y + int(78 * scale), below + int(30 * scale) if portrait else 0)
             else:
                 short_title = title if len(title) <= 34 else title[:33] + "…"
                 draw_text(
@@ -1198,7 +1217,7 @@ def format_blog_time(value: str) -> str:
             return raw[:80]
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
-    return parsed.astimezone().strftime("%Y.%m.%d  %H:%M")
+    return parsed.astimezone(JAPAN).strftime("%Y.%m.%d  %H:%M")  # as on the official site
 
 
 def public_providers() -> dict[str, dict[str, str]]:

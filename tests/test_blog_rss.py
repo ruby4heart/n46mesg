@@ -249,6 +249,27 @@ class BlogRendererTests(unittest.TestCase):
         missing = [char for char in dict.fromkeys(sample) if bytes(font.getmask(char)) == missing_glyph]
         self.assertEqual(missing, [])
 
+    def test_portrait_stands_beside_the_title(self):
+        from PIL import Image
+
+        root = Path(__file__).resolve().parents[1]
+        settings = BlogSettings.load({"blog_rss": {"render_png": True}})
+        with tempfile.TemporaryDirectory() as directory:
+            portrait = Path(directory) / "portrait.jpg"
+            Image.new("RGB", (400, 600), (255, 0, 0)).save(portrait, quality=95)
+            for link, shape in (("https://www.nogizaka46.com/1", "square"), ("https://www.hinatazaka46.com/1", "round")):
+                entry = {"member": "井上和", "title": "長い題名" * 12, "contentText": "本文", "images": [], "link": link}
+                [page, *_] = BlogImageRenderer(root, settings).render(entry, {}, {}, Path(directory) / shape, portrait)
+                with Image.open(page) as image:
+                    red = [
+                        (x, y) for x in range(0, image.width, 4) for y in range(0, 600, 4)
+                        if image.getpixel((x, y))[0] > 240 and max(image.getpixel((x, y))[1:3]) < 12
+                    ]
+                    left, top = min(x for x, _ in red), min(y for _, y in red)
+                    self.assertGreater(left, image.width * 0.7)
+                    # The corner of the round one shows the paper.
+                    self.assertEqual((left + 8, top + 8) in red, shape == "square")
+
     def test_renderer_exports_paginated_png(self):
         root = Path(__file__).resolve().parents[1]
         settings = BlogSettings.load({"blog_rss": {"render_png": True}})

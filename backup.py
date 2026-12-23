@@ -19,6 +19,7 @@ from typing import Any, Iterable
 
 from history import SUFFIX, History
 from nogizaka_downloader import DownloadError, atomic_write_json, load_json
+from portraits import merged_index
 
 
 KIND = "sakamichimsg-backup"
@@ -42,6 +43,7 @@ SECRETS = (
 GROUP_FILE = re.compile(r"downloads/(nogizaka|hinatazaka)/group-\d+/")
 GROUP_MEDIA = re.compile(r"downloads/(?:nogizaka|hinatazaka)/group-\d+/media/")
 BLOG_PICTURE = re.compile(r"downloads/blog/.+\.(?:png|jpe?g|webp|gif)", re.IGNORECASE)
+PORTRAIT_INDEX = re.compile(r"downloads/portraits/[a-z]+\.json")
 SMALL_PICTURE = 400_000  # bytes; what the program makes smaller itself stays below
 UNFINISHED = (".part", ".tmp", ".damaged")
 
@@ -241,6 +243,9 @@ def read_in(root: Path, source: Path) -> dict[str, Any]:
                 known = {item["id"] for item in history.read(target.name.removesuffix(SUFFIX))}
                 messages = [json.loads(line) for line in lines if line]
                 added["messages"] += history.add(item for item in messages if item.get("id") not in known)
+            elif PORTRAIT_INDEX.fullmatch(name) and target.is_file():
+                both = merged_index(_saved(target, {}), json.loads(archive.read(name)))
+                atomic_write_json(target, both)
             elif not target.exists():
                 if group and name.endswith("/history/state.json"):
                     # Only says something about the months it was written with.

@@ -54,6 +54,7 @@ from nogizaka_downloader import (
 )
 from organizer import Organizer
 from names import plain_name
+from portraits import Portraits
 from qq_bot import PLUGIN_NAME, QqBotQueue, message_parts, plugin_archive
 from reminders import Reminders, due_text
 from secure_store import DPAPI_SECRET_MARKER, TokenStoreError, TokenVault
@@ -95,6 +96,8 @@ from blog_rss import (
     BlogRssError,
     BlogSettings,
     BlogTranslationSettings,
+    HINATAZAKA_COLORS,
+    HINATAZAKA_NAMES,
     roman_name,
     BlogTranslator,
     fetch_feed as fetch_blog_feed,
@@ -104,7 +107,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.8.0"
 DOWNLOAD_ROOT = ROOT / "downloads"
 LOCAL_CONFIG_PATH = ROOT / "config.local.json"
 TOKEN_VAULT = TokenVault(ROOT / "state" / "message-tokens.dpapi.json")
@@ -662,6 +665,7 @@ TOKEN_MAINTENANCE: TokenMaintenanceManager | None = None
 TOKEN_MAINTENANCE_LOCK = threading.RLock()
 BLOG_MANAGER: ArticleManager | None = None
 BLOG_MANAGER_LOCK = threading.RLock()
+PORTRAITS = Portraits(ROOT)
 # Set by the desktop program so that a second launch can raise its window.
 SHOW_WINDOW: Callable[[], None] | None = None
 # Set by the desktop program: shows a message and its title beside the tray.
@@ -2821,6 +2825,7 @@ def get_blog_manager() -> ArticleManager:
                 sender=send_blog_telegram_entry,
                 notification=watcher_notification,
                 report_store=DAILY_REPORT_STORE,
+                portraits=PORTRAITS,
             )
             BLOG_MANAGER.article_ready = queue_article_for_qq
         return BLOG_MANAGER
@@ -4376,12 +4381,27 @@ class Handler(BaseHTTPRequestHandler):
                         "defaultProvider": "openai",
                         "defaultFeed": feed_address(BlogSettings.load(load_local_config()).server, "", "nogizaka:blog"),
                         "providers": blog_public_providers(),
+                        "hinatazaka": {"names": HINATAZAKA_NAMES, "colors": HINATAZAKA_COLORS},
                         "hasServerKey": credentials["configured"],
                         "credentials": credentials,
                     },
                 )
             elif parsed.path == "/api/blog/credentials":
                 self._json(HTTPStatus.OK, blog_translation_config_status())
+            elif parsed.path == "/api/blog/article":
+                self._json(HTTPStatus.OK, get_blog_manager().for_studio(parse_qs(parsed.query).get("id", [""])[0]))
+            elif parsed.path == "/api/blog/portraits":
+                wanted = {name: values[0] for name, values in parse_qs(parsed.query).items()}
+                self._json(HTTPStatus.OK, {"found": PORTRAITS.of(
+                    wanted.get("member", ""), wanted.get("published", ""), wanted.get("link", ""),
+                    search="search" in wanted,
+                )})
+            elif parsed.path == "/api/blog/portrait":
+                params = parse_qs(parsed.query)
+                portrait = PORTRAITS.file(params.get("service", [""])[0], params.get("id", [""])[0])
+                if not portrait:
+                    raise DownloadError("这张公式照现在取不到，请检查网络后再试")
+                self._send_file(portrait, max_age=86400)
             elif parsed.path == "/api/blog/proxy-image":
                 params = parse_qs(parsed.query)
                 self._proxy_blog_image(params.get("url", [""])[0])
