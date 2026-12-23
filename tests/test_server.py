@@ -371,6 +371,13 @@ class TelegramTests(unittest.TestCase):
         self.assertEqual(raw["watch"]["translation"]["api_key"], server.DPAPI_SECRET_MARKER)
         self.assertEqual(loaded["watch"]["translation"]["api_key"], "legacy-plaintext-key")
 
+    def test_saving_settings_wakes_the_telegram_console(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            server, "LOCAL_CONFIG_PATH", Path(directory) / "config.local.json"
+        ), patch.object(server, "TELEGRAM_CONSOLE") as console:
+            server.write_local_config({"telegram": {"bot_token": "x"}})
+        console.trigger_reconnect.assert_called_once_with()
+
     def test_enable_auto_subscribed_watch_persists_full_pipeline(self):
         with tempfile.TemporaryDirectory() as directory:
             config_path = Path(directory) / "config.local.json"

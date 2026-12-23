@@ -797,6 +797,8 @@ def write_local_config(data: dict[str, Any]) -> None:
         encoding="utf-8",
     )
     temporary.replace(LOCAL_CONFIG_PATH)
+    if TELEGRAM_CONSOLE is not None:
+        TELEGRAM_CONSOLE.trigger_reconnect()
 
 
 def migrate_translation_secrets() -> None:
@@ -3016,8 +3018,6 @@ def save_telegram_console_bot(
         else:
             raw_console["bot_token"] = normalized
         write_local_config(data)
-    if TELEGRAM_CONSOLE is not None:
-        TELEGRAM_CONSOLE.trigger_reconnect()
     status = telegram_console_status()
     status["saved"] = True
     status["bot_username"] = str(bot.get("username", status.get("bot_username", "")))

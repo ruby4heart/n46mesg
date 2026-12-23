@@ -350,7 +350,8 @@ class TelegramBotConsole:
                 settings = self.settings()
                 if not settings.enabled:
                     self._set_runtime(connected=False, last_error="Bot 按钮控制台已关闭")
-                    self._wait(600)  # saving the settings ends this wait
+                    # Saving in the program ends this wait; a file edited by hand does not.
+                    self._wait(60)
                     continue
                 try:
                     token = self.token_provider()

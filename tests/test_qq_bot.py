@@ -316,7 +316,7 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(
             names, {f"{qq_bot.PLUGIN_NAME}/{name}" for name in ("main.py", "metadata.yaml", "_conf_schema.json")}
         )
-        self.assertIn(f"name: {qq_bot.PLUGIN_NAME}\n", metadata)
+        self.assertIn(f"name: {qq_bot.PLUGIN_NAME}", metadata.splitlines())
         version = code.split('VERSION = "')[1].split('"')[0]
         self.assertIn(f'version: "{version}"', metadata)
 
