@@ -834,11 +834,12 @@ class TranslationClient:
             raise DownloadError("翻译 API 没有返回中文译文")
         return translation
 
-    def translate_lines(self, lines: list[str]) -> list[str]:
-        """Subtitles, so that every line keeps its own translation."""
+    def translate_lines(self, lines: list[str], what: str = "") -> list[str]:
+        """Subtitles or a conversation, so that every line keeps its own translation."""
+        what = what or "一段日文偶像语音的听写，按顺序分成了几行。听写可能有同音错字，请按上下文理解。"
         result = self._ask(
-            "下面是一段日文偶像语音的听写，按顺序分成了几行。翻译成自然简体中文，保留语气和称呼。"
-            "听写可能有同音错字，请按上下文理解。每一行单独翻译，行数和顺序必须和原来一样，不要补充解释。"
+            f"下面是{what}翻译成自然简体中文，保留语气和称呼。"
+            "每一行单独翻译，行数和顺序必须和原来一样，不要补充解释。"
             "只返回 JSON：{\"lines\":[\"第一行译文\",\"第二行译文\"]}\n\n"
             + json.dumps(lines, ensure_ascii=False)
         ).get("lines")

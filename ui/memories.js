@@ -13,6 +13,7 @@ const memoriesUrl = (path, values = {}) =>
 
 function resetMemories() {
   Object.assign(memories, { group: "", kind: "", opened: "", year: "", data: null, view: null });
+  resetMeets();
 }
 
 /* The member is chosen once for all tabs. */
@@ -22,7 +23,7 @@ function drawMemberChoice() {
     h("option", { value: String(member.group_id) }, member.name)));
   if (!memoriesMember()) memories.group = "";
   select.value = memories.group;
-  select.hidden = memories.place === "then";
+  select.hidden = memories.place === "then" || memories.place === "meets";
   $("memoriesYear").hidden = memories.place !== "footprint";
 }
 
@@ -41,6 +42,7 @@ async function openMemories(tab = memories.tab) {
     }[tab];
     const data = await localApi(memoriesUrl(path, values));
     if (tab === "favorites") data.articles = await favoriteArticles();
+    if (tab === "then") await meetsLoaded();
     if (asked !== memories.asked) return;
     site.elsewhere = data.articles || data.blogs || [];
     memories.data = data;
@@ -169,15 +171,20 @@ function drawThen(data) {
     h("header", { class: "moment-head" }, h("h2", {}, "以前的这一天写的博客")),
     h("div", { class: "article-lines" }, data.blogs.map((article) => articleLine(article, `${article.years} 年前`)))
   ] : [];
+  const met = meets.list.filter((meet) => meet.day.slice(5) === data.day.slice(5) && meet.day < data.day);
+  const reports = met.length ? [
+    h("header", { class: "moment-head" }, h("h2", {}, "以前的这一天见过面")),
+    h("div", { class: "article-lines" }, met.map((meet) => meetLine(meet, `${data.day.slice(0, 4) - meet.day.slice(0, 4)} 年前`)))
+  ] : [];
   $("thenCount").textContent = total ? `以前的这一天，一共收到过 ${total} 条消息` : "以前的这一天";
-  if (!total && blogs.length) $("thenLetters").replaceChildren(...blogs);
+  if (!total && (reports.length || blogs.length)) $("thenLetters").replaceChildren(...reports, ...blogs);
   else if (!total) {
     $("thenLetters").replaceChildren(h("div", { class: "memory-empty" }, icon("history"),
       h("h2", {}, "这一天还没有过去的消息"),
       h("p", {}, "把以前的消息都整理进来以后，每天都可以在这里看到往年的今天。"),
       h("button", { type: "button", class: "btn", onclick: () => goTo("days") }, "去整理")));
   } else {
-    $("thenLetters").replaceChildren(...moments.flatMap((moment) => [
+    $("thenLetters").replaceChildren(...reports, ...moments.flatMap((moment) => [
       h("header", { class: "moment-head" },
         h("h2", {}, moment.label),
         h("button", { type: "button", class: "link", onclick: () => openDay(moment.day) }, `${niceDay(moment.day)} · ${moment.messages.length} 条`)),

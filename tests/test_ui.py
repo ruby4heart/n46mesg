@@ -68,13 +68,13 @@ class MemoriesPageTests(unittest.TestCase):
         return source
 
     def test_every_element_the_scripts_use_is_on_the_page(self):
-        for name in ("memories", "player", "finder", "review", "schedule", "subtitles", "front"):
+        for name in ("memories", "player", "finder", "review", "schedule", "subtitles", "front", "pictures", "meets"):
             used = set(re.findall(r'\$\("(\w+)"\)', self.script(name)))
             self.assertEqual({item for item in used if f'id="{item}"' not in PAGE}, set())
 
     def test_every_picture_a_script_asks_for_exists(self):
         scripts = APP + DAYS + "".join(
-            map(self.script, ("memories", "player", "finder", "site", "settings", "guide", "qq"))
+            map(self.script, ("memories", "player", "finder", "site", "settings", "guide", "qq", "pictures", "meets"))
         )
         used = set(re.findall(r'\bicon\("(\w+)"\)', scripts)) | set(re.findall(r'#i-(\w+)"/>', PAGE))
         used |= set(re.findall(r'\bplace\([^,]+, "(\w+)"', scripts))
@@ -85,6 +85,11 @@ class MemoriesPageTests(unittest.TestCase):
         for name in ("moreFavorites", "drawThen"):
             self.assertIn("letterNode(message, ", function_body(source, name))
         self.assertIn('class="timeline plain" id="thenLetters"', section("memories"))
+
+    def test_reports_do_not_touch_the_look_of_the_messages(self):
+        style = (ROOT / "ui" / "app.css").read_text(encoding="utf-8")
+        part = style[style.index("/* Meet-and-greets"):style.index(".foot-pair {")]
+        self.assertNotRegex(part, r"\.(?:letter|bubble|msg|timeline)\b")
 
     def test_the_heart_does_not_change_the_look_of_a_message(self):
         style = (ROOT / "ui" / "app.css").read_text(encoding="utf-8")

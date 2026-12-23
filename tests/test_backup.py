@@ -110,6 +110,20 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(reader["quiet_hours"], ["23:00", "07:00"])
         self.assertEqual(set(self.new.saved("state/favorites.json")), {"nogizaka:5:1", "nogizaka:5:2"})
 
+    def test_reports_with_their_own_photos_come_along(self):
+        def meet(changed, note):
+            return {"service": "nogizaka", "changed": changed, "note": note}
+
+        self.old.put("state/meets.json", {"a": meet("2026-03-04", "old"), "b": meet("2026-03-04", "there")})
+        self.new.put("state/meets.json", {"a": meet("2026-03-05", "here")})
+        photo = self.old.root / "downloads" / "meets" / f"{'a' * 20}.jpg"
+        photo.parent.mkdir(parents=True)
+        photo.write_bytes(b"photo")
+        self.move()
+        notes = {name: item["note"] for name, item in self.new.saved("state/meets.json").items()}
+        self.assertEqual(notes, {"a": "here", "b": "there"})
+        self.assertEqual((self.new.root / "downloads" / "meets" / photo.name).read_bytes(), b"photo")
+
     def test_articles_point_at_this_computer_and_are_not_sent_again(self):
         self.old.articles([
             ("a", "一", "completed", r"C:\Users\downloads\AppData\sakamichimsg\downloads\blog\2026-03-04\井上和\a", "[1]"),

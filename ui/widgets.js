@@ -171,6 +171,7 @@ const localMoment = (date) =>
    calendar.  Reading and setting the field's value keeps working. */
 function momentField(input) {
   const optional = input.hasAttribute("data-optional");
+  const onlyDay = input.hasAttribute("data-day"); /* holds "2026-05-26" */
   const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
   const words = h("span");
   const button = h("button", { type: "button", class: "moment", "aria-haspopup": "dialog" }, words);
@@ -182,8 +183,10 @@ function momentField(input) {
     button.setAttribute("aria-labelledby", `${label.id} ${words.id}`);
   }
   const draw = () => {
-    const date = input.value ? new Date(input.value) : null;
-    words.textContent = date
+    const date = input.value ? new Date(onlyDay ? `${input.value}T00:00` : input.value) : null;
+    words.textContent = date && onlyDay
+      ? `${date.getFullYear() === new Date().getFullYear() ? "" : `${date.getFullYear()}年`}${date.getMonth() + 1}月${date.getDate()}日 周${"日一二三四五六"[date.getDay()]}`
+      : date
       ? `${date.getFullYear() === new Date().getFullYear() ? "" : `${date.getFullYear()}年`}${date.getMonth() + 1}月${date.getDate()}日 ${pad(date.getHours())}:${pad(date.getMinutes())}`
       : optional ? "不限" : "选择时间";
   };
@@ -192,19 +195,19 @@ function momentField(input) {
     get() { return native.get.call(this); },
     set(value) { native.set.call(this, value); draw(); }
   });
-  button.addEventListener("click", () => openCalendar(input, button, optional));
+  button.addEventListener("click", () => openCalendar(input, button, optional, onlyDay));
   input.after(button);
   draw();
 }
 
-function openCalendar(input, button, optional) {
+function openCalendar(input, button, optional, onlyDay = false) {
   if (button.nextElementSibling?.classList.contains("calendar")) return;
-  let chosen = input.value ? new Date(input.value) : new Date();
+  let chosen = input.value ? new Date(onlyDay ? `${input.value}T00:00` : input.value) : new Date();
   let month = new Date(chosen.getFullYear(), chosen.getMonth(), 1);
   const box = h("div", { class: "calendar", role: "dialog", "aria-label": "选择日期和时间" });
   const set = (date) => {
     chosen = date;
-    input.value = localMoment(date);
+    input.value = localMoment(date).slice(0, onlyDay ? 10 : 16);
   };
   const step = (label, months, text) => h("button", {
     type: "button", "aria-label": label,
@@ -235,14 +238,15 @@ function openCalendar(input, button, optional) {
           month = new Date(day.getFullYear(), day.getMonth(), 1);
           day.setHours(chosen.getHours(), chosen.getMinutes());
           set(day);
-          draw();
+          if (onlyDay) { close(); input.dispatchEvent(new Event("change")); }
+          else draw();
         }
       }, String(day.getDate()));
     });
     box.replaceChildren(
       h("header", {}, step("上个月", -1, "‹"), h("b", {}, `${month.getFullYear()}年${month.getMonth() + 1}月`), step("下个月", 1, "›")),
       h("div", { class: "days" }, [..."一二三四五六日"].map((name) => h("i", {}, name)), days),
-      h("footer", {},
+      onlyDay ? "" : h("footer", {},
         time("小时", "Hours", 23), ":", time("分钟", "Minutes", 59),
         optional ? h("button", { type: "button", class: "btn secondary", onclick: () => { input.value = ""; close(); } }, "不限") : null,
         h("button", { type: "button", class: "btn", onclick: () => { if (!input.value) set(chosen); close(); } }, "确定")));

@@ -42,6 +42,7 @@ function finderPlaces() {
     place("那年今天", "history", "nanianjintian", () => goTo("memories", "then")),
     place("收藏", "heart", "shoucang", () => goTo("memories", "favorites")),
     place("足迹", "steps", "zuji tongji", () => goTo("memories", "footprint")),
+    place("咪咕力 repo", "chat", "miguli repo meet migu", () => goTo("memories", "meets")),
     place("首页", "home", "shouye", () => goTo("home")),
     place("消息", "chat", "xiaoxi", () => goTo("messages")),
     place("相册", "photo", "xiangce zhaopian", () => goTo("album")),
@@ -106,6 +107,18 @@ function finderArticle(article) {
     note: [article.kind === "blog" ? article.member_name : article.category_name, articleShortDate(article)].join(" · "),
     run: () => visitArticle(article)
   };
+}
+
+function finderMeets(text) {
+  const needle = text.toLowerCase();
+  const has = (words) => words && words.toLowerCase().includes(needle);
+  return meets.list.map((meet) => {
+    const line = wordsIn(meet).find(({ text: words, zh }) => has(words) || has(zh));
+    return line || has(meet.note) || has(meet.event) ? { meet, words: line || { text: has(meet.note) ? meet.note : meet.event } } : null;
+  }).filter(Boolean).slice(0, 4).map(({ meet, words }) => ({
+    face: { name: meet.member, avatar_url: faceUrl(meet.member) }, label: excerpt({ text: words.text, translation_zh: words.zh || "" }, needle), japanese: true,
+    note: `咪咕力 · ${plainDay(meet.day)}`, run: () => void visitMeet(meet.id)
+  }));
 }
 
 function finderGroups(text) {
@@ -175,8 +188,9 @@ async function runFinder() {
   if (asked !== finder.asked) return;
   try {
     const query = new URLSearchParams({ service: app.world, q: text, limit: FINDER_MESSAGES });
-    const [data, articles] = await Promise.all([localApi(`/api/library/messages?${query}`), findArticles(text)]);
-    if (asked !== finder.asked || !(data.total || articles.length)) return;
+    const [data, articles] = await Promise.all([localApi(`/api/library/messages?${query}`), findArticles(text), meetsLoaded()]);
+    const met = finderMeets(text);
+    if (asked !== finder.asked || !(data.total || articles.length || met.length)) return;
     const { active } = finder;
     const found = data.messages.reverse().map((message) => finderMessage(message, text.toLowerCase()));
     if (data.total > found.length) {
@@ -185,7 +199,7 @@ async function runFinder() {
         run: () => { days.query = $("daysSearch").value = text; goTo("days"); }
       });
     }
-    drawFinder([...groups, ["博客和新闻", articles.map(finderArticle)], ["消息", found]]);
+    drawFinder([...groups, ["咪咕力", met], ["博客和新闻", articles.map(finderArticle)], ["消息", found]]);
     markFound(active);
   } catch (error) {
     toast(error.message, "error");

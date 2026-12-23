@@ -44,6 +44,7 @@ ARCHIVE = "https://web.archive.org/web/{0:%Y%m%d%H%M%S}id_/{1}"
 KNOWN = "assets/portraits.json"
 ADDRESS = re.compile(r"(?:nogizaka46\.com/images/46|hinatazaka46\.com/images/14)/([0-9a-f]{3})/([0-9a-f]{29})\b")
 LOOK_AGAIN = timedelta(days=1)
+FACES_AGAIN = timedelta(days=7)
 TRY_AGAIN = timedelta(minutes=30)
 # New photos come every four months.  Two that are closer have none in between.
 CLOSE = timedelta(days=100)
@@ -174,6 +175,7 @@ class Portraits:
         self.now = now
         self.lock = threading.RLock()
         self.pauses: dict[str, datetime] = {}  # what did not answer, and when to ask again
+        self.checking: dict[str, threading.Lock] = {}  # one for each member
         with (RESOURCE_ROOT / KNOWN).open(encoding="utf-8") as file:
             self.known = {
                 plain_name(name): [Photo(key, moment(since), moment(seen)) for since, seen, key in rows]
@@ -247,8 +249,10 @@ class Portraits:
     def _check(self, service: str, name: str) -> None:
         """See whether the photo of a member is still the same, and keep it if not."""
         with self.lock:
-            index, now = self._index(service), self.now()
-            member = index["members"].get(name)
+            one = self.checking.setdefault(f"{service}/{name}", threading.Lock())
+        # Those of several members may be fetched at the same time.
+        with one:
+            member, now = self._index(service)["members"].get(name), self.now()
             if not member or not member.get("key") or self._paused(f"{service}/{name}"):
                 return
             key, address = member["key"], PICTURES[service].format(member["key"][:3], member["key"][3:])
@@ -263,9 +267,11 @@ class Portraits:
             except (OSError, ValueError):
                 self.pauses[f"{service}/{name}"] = now + TRY_AGAIN
                 return
-            self._note(member, photo)
-            member["checked"] = now.isoformat()
-            self._write(service, index)
+            with self.lock:
+                index = self._index(service)
+                self._note(index["members"][name], photo)
+                index["members"][name]["checked"] = now.isoformat()
+                self._write(service, index)
 
     def _file(self, service: str, photo_id: str) -> Path:
         return self.folder / service / f"{photo_id}.jpg"
@@ -366,6 +372,14 @@ class Portraits:
             }
         return None
 
+    def people(self, service: str) -> list[dict[str, Any]]:
+        """Everybody in the list of the site; those who left come last."""
+        found = [
+            {"name": person["name"], "kana": person.get("kana", ""), "active": bool(person.get("active"))}
+            for person in self.look(service)["members"].values() if person.get("name")
+        ]
+        return sorted(found, key=lambda person: (not person["active"], person["kana"]))
+
     def file(self, service: str, photo_id: str) -> Path | None:
         """The picture itself; those of the old days are fetched when they are wanted."""
         found = re.fullmatch(r"([0-9a-f]{3})([0-9a-f]{29})-\d{8}", photo_id)
@@ -381,6 +395,17 @@ class Portraits:
         except (OSError, ValueError):
             return None
         return path
+
+    def face(self, member: str, day: str) -> Path | None:
+        """Like picture_for, but a photo that was looked up in the last days is good enough."""
+        name, when = plain_name(member), min(moment(day) or self.now(), self.now())
+        for service in LISTS:
+            index = self._index(service)
+            checked = moment(index["members"].get(name, {}).get("checked"))
+            photos = self._photos(service, name, index)
+            if photos and checked and self.now() - checked < FACES_AGAIN:
+                return self.file(service, choose(photos, when)[0].id)
+        return self.picture_for(member, day)
 
     def picture_for(self, member: str, published: str, link: str = "") -> Path | None:
         found = self.of(member, published, link)

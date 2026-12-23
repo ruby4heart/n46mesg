@@ -19,6 +19,7 @@ from typing import Any, Iterable
 
 from history import SUFFIX, History
 from library import SPOKEN
+from meets import merged as merged_meets
 from nogizaka_downloader import DownloadError, atomic_write_json, load_json
 from portraits import merged_index
 
@@ -31,7 +32,7 @@ DATABASES = {
     "blog-rss.sqlite3": ("blog_entries", "blog_deliveries"),
     "telegram-deliveries.sqlite3": ("deliveries",),
 }
-LISTS = ("reader.json", "favorites.json", "reminders.json")
+LISTS = ("reader.json", "favorites.json", "reminders.json", "meets.json")
 # Where a config holds something that only belongs to one computer.
 SECRETS = (
     ("watch", "translation", "api_key"),
@@ -291,6 +292,9 @@ def read_in(root: Path, source: Path) -> dict[str, Any]:
             if isinstance(item, dict) and item.get("id")
         }
         atomic_write_json(state / "reminders.json", list(reminders.values()))
+        if there := from_backup("state/meets.json", {}):
+            here = load_json(state / "meets.json") if (state / "meets.json").is_file() else {}
+            atomic_write_json(state / "meets.json", merged_meets(here, there))
         return added | {
             "created": manifest.get("created", ""),
             "nickname": str(manifest.get("nickname") or ""),

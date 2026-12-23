@@ -55,6 +55,7 @@ from nogizaka_downloader import (
 from organizer import Organizer
 from names import plain_name
 from official_schedule import OfficialSchedule, calendar_file, is_told
+from meets import Meets, is_meeting, short_event, split_talk
 from portraits import Portraits
 from qq_bot import PLUGIN_NAME, QqBotQueue, message_parts, plugin_archive
 from reminders import Reminders, due_text
@@ -109,7 +110,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.9.0"
+APP_VERSION = "1.10.0"
 DOWNLOAD_ROOT = ROOT / "downloads"
 LOCAL_CONFIG_PATH = ROOT / "config.local.json"
 TOKEN_VAULT = TokenVault(ROOT / "state" / "message-tokens.dpapi.json")
@@ -675,6 +676,7 @@ SHOW_WINDOW: Callable[[], None] | None = None
 # Set by the desktop program: shows a message and its title beside the tray.
 DESKTOP_NOTICE: Callable[[str, str], None] | None = None
 REMINDERS = Reminders(ROOT / "state" / "reminders.json")
+MEETS = Meets(ROOT / "state" / "meets.json", ROOT / "downloads" / "meets")
 QQ_BOT = QqBotQueue(ROOT / "state" / "qq-bot.sqlite3")
 CONFIG_WRITE_LOCK = threading.RLock()
 
@@ -3613,8 +3615,40 @@ def site_overview(service_id: str) -> dict[str, Any]:
         "blogs": manager.page(f"{service_id}:blog", limit=6, names=names)["articles"],
         "news": manager.page(f"{service_id}:news", limit=6, names=names)["articles"],
         "upcoming": upcoming(service_id, today, until)[:8],
+        "meets": MEETS.coming(service_id, today, f"{date.fromisoformat(today) + timedelta(days=45):%Y-%m-%d}"),
         "reminders": [item for item in REMINDERS.list() if item["service"] == service_id],
     }
+
+
+def meets_of(service_id: str) -> dict[str, Any]:
+    """The reports, and the events of the official schedule they may be about."""
+    service_id = get_service_profile(service_id).service_id
+    SCHEDULE.refresh_soon(service_id)
+    events: dict[str, list[str]] = {}
+    for item in SCHEDULE.items(service_id):
+        if item["kind"] in {"event", "other"} and is_meeting(item["title"]):
+            names = events.setdefault(item["day"], [])
+            if (name := short_event(item["title"])) not in names:
+                names.append(name)
+    MEETS.tidy()
+    return {"meets": MEETS.list(service_id), "events": events}
+
+
+def change_meet(action: str, body: dict[str, Any]) -> dict[str, Any]:
+    if action == "save":
+        return {"meet": MEETS.save(get_service_profile(str(body.get("service") or "")).service_id, body)}
+    if action == "picture":
+        return {"id": MEETS.keep_picture(str(body.get("data") or ""))}
+    if action == "remove":
+        MEETS.remove(str(body.get("id") or ""))
+        return {"ok": True}
+    if action == "split":
+        first = "member" if body.get("first") == "member" else "me"
+        return {"lines": split_talk(str(body.get("text") or "")[:20_000], str(body.get("member") or ""), first)}
+    translator = message_translator()
+    return {"meet": MEETS.translate(str(body.get("id") or ""), lambda lines: translator.translate_lines(
+        lines, "一位粉丝和日本偶像在咪咕力（见面会）上的对话，按顺序分成了几行。"
+    ))}
 
 
 def official_schedule(service_id: str, first_day: str, last_day: str = "9999") -> list[dict[str, Any]]:
@@ -3916,7 +3950,7 @@ def backup_config(there: dict[str, Any]) -> list[str]:
 def restore_backup(source: Path) -> dict[str, Any]:
     get_blog_manager()  # makes sure that its tables exist
     try:
-        with LIBRARY.reader.lock, LIBRARY.favorites.lock, REMINDERS.lock:
+        with LIBRARY.reader.lock, LIBRARY.favorites.lock, REMINDERS.lock, MEETS.lock:
             result = backup.read_in(ROOT, source)
             LIBRARY.favorites.forget()
         result["again"] = backup_config(result.pop("config"))
@@ -4507,6 +4541,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, blog_translation_config_status())
             elif parsed.path == "/api/blog/article":
                 self._json(HTTPStatus.OK, get_blog_manager().for_studio(parse_qs(parsed.query).get("id", [""])[0]))
+            elif parsed.path == "/api/meets":
+                self._json(HTTPStatus.OK, meets_of(parse_qs(parsed.query).get("service", [""])[0]))
+            elif parsed.path == "/api/meets/picture":
+                self._send_file(MEETS.picture(parse_qs(parsed.query).get("id", [""])[0]), max_age=31536000)
+            elif parsed.path == "/api/meets/people":
+                service = get_service_profile(parse_qs(parsed.query).get("service", [""])[0]).service_id
+                self._json(HTTPStatus.OK, {"people": PORTRAITS.people(service)})
             elif parsed.path == "/api/blog/portraits":
                 wanted = {name: values[0] for name, values in parse_qs(parsed.query).items()}
                 self._json(HTTPStatus.OK, {"found": PORTRAITS.of(
@@ -4515,7 +4556,10 @@ class Handler(BaseHTTPRequestHandler):
                 )})
             elif parsed.path == "/api/blog/portrait":
                 params = parse_qs(parsed.query)
-                portrait = PORTRAITS.file(params.get("service", [""])[0], params.get("id", [""])[0])
+                if "member" in params:  # the one of that day
+                    portrait = PORTRAITS.face(params["member"][0], params.get("day", [""])[0])
+                else:
+                    portrait = PORTRAITS.file(params.get("service", [""])[0], params.get("id", [""])[0])
                 if not portrait:
                     raise DownloadError("这张公式照现在取不到，请检查网络后再试")
                 self._send_file(portrait, max_age=86400)
@@ -4724,6 +4768,8 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == "/api/site/read-all":
                 get_blog_manager().store.mark_read(source=site_source(str(body.get("source") or "")))
                 self._json(HTTPStatus.OK, {"ok": True})
+            elif parsed.path in {f"/api/meets/{action}" for action in ("save", "remove", "split", "translate", "picture")}:
+                self._json(HTTPStatus.OK, change_meet(parsed.path.rpartition("/")[2], body))
             elif parsed.path == "/api/site/reminder":
                 self._json(HTTPStatus.OK, change_reminder(body))
             elif parsed.path == "/api/blog/start":

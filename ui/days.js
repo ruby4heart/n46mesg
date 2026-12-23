@@ -27,6 +27,7 @@ function fileSize(bytes) {
 async function openDays() {
   void refreshOrganizer(true);
   try {
+    await meetsLoaded();
     await loadCounts();
     const known = Object.keys(days.counts).sort();
     if (days.query) await searchDays();
@@ -174,6 +175,8 @@ function drawDay() {
   if (view.articles?.length) {
     nodes.push(h("div", { class: "day-articles" }, view.articles.map((article) => articleLine(article, KIND_NAMES[article.kind]))));
   }
+  const met = days.query ? [] : meets.list.filter((meet) => meet.day === days.day && (!days.group || String(memberCalled(meet.member)?.group_id) === String(days.group)));
+  if (met.length) nodes.push(h("div", { class: "day-articles" }, met.map((meet) => meetLine(meet))));
   for (const message of view.messages) {
     const current = tokyo(message.published_at)?.day || "";
     if (days.query && current !== day) {

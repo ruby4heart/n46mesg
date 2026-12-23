@@ -1,5 +1,7 @@
 """Blogs and news as the program itself offers them: to the pages, to QQ and as notifications."""
 
+import base64
+import io
 import json
 import sys
 import threading
@@ -14,10 +16,13 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
+from PIL import Image
+
 import blog_rss
 import server
 from history import JAPAN
 from library import MessageLibrary
+from meets import Meets
 from nogizaka_downloader import atomic_write_json, format_timestamp
 from official_schedule import OfficialSchedule
 from reminders import Reminders
@@ -38,12 +43,14 @@ class SiteCase(ArticleCase):
         super().setUp()
         self.reminders = Reminders(self.root / "state" / "reminders.json")
         self.library = MessageLibrary(self.root / "downloads", self.root / "state" / "reader.json", None)
+        self.meets = Meets(self.root / "state" / "meets.json", self.root / "downloads" / "meets")
         self.notices = []
         context = ExitStack()
         self.addCleanup(context.close)
         for name, value in {
             "get_blog_manager": lambda: self.manager,
             "REMINDERS": self.reminders,
+            "MEETS": self.meets,
             "LIBRARY": self.library,
             "DESKTOP_NOTICE": lambda text, title: self.notices.append((title, text)),
             "member_names": lambda service: NAMES[service],
@@ -93,6 +100,12 @@ class FakePortraits:
         self.asked.append(post)
         return self.photo
 
+    def face(self, member, day):
+        return self.photo if member else None
+
+    def people(self, service):
+        return [{"name": "井上 和", "kana": "いのうえ なぎ", "active": True}]
+
 
 class PagesTests(SiteCase):
     def setUp(self):
@@ -121,6 +134,37 @@ class PagesTests(SiteCase):
             self.ask("/api/blog/article?id=blog-11")
         self.assertIn("只有博客", json.loads(news.exception.read())["error"])
 
+    def test_a_report_from_the_first_word_to_the_translation(self):
+        soon = (datetime.now(server.JAPAN) + timedelta(days=3)).date().isoformat()
+        with patch.object(server.SCHEDULE, "items", lambda service: [
+            {"kind": "event", "day": soon, "title": "42ndシングル『X』発売記念 オンラインミート＆グリート"},
+            {"kind": "event", "day": soon, "title": "写真展"},
+        ]):
+            self.assertEqual(self.ask("/api/meets?service=nogizaka"), {"meets": [], "events": {soon: ["42nd「X」オンラインミーグリ"]}})
+        lines = self.ask("/api/meets/split", {"text": "僕「やあ」\n和「はい！」", "member": "井上 和"})["lines"]
+        self.assertEqual([line["who"] for line in lines], ["me", "member"])
+        meet = self.ask("/api/meets/save", {"service": "nogizaka", "member": "井上 和", "day": soon, "lines": lines})["meet"]
+        overview = self.ask("/api/site/overview?service=nogizaka")
+        self.assertEqual([item["id"] for item in overview["meets"]], [meet["id"]])
+        told = []
+
+        class Translator:
+            def translate_lines(self, lines, what):
+                told.append(what)
+                return ["嗨", "在！"]
+
+        with patch.object(server, "message_translator", Translator):
+            done = self.ask("/api/meets/translate", {"id": meet["id"]})["meet"]
+        self.assertEqual([line["zh"] for line in done["lines"]], ["嗨", "在！"])
+        self.assertIn("粉丝", told[0])
+        buffer = io.BytesIO()
+        Image.new("RGB", (4, 5)).save(buffer, "JPEG")
+        photo = self.ask("/api/meets/picture", {"data": "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode()})["id"]
+        with urlopen(f"{self.address}/api/meets/picture?id={photo}", timeout=5) as response:
+            self.assertEqual((response.headers["Content-Type"], response.read()), ("image/jpeg", buffer.getvalue()))
+        self.ask("/api/meets/remove", {"id": meet["id"]})
+        self.assertEqual(self.ask("/api/meets?service=nogizaka")["meets"], [])
+
     def test_the_official_photo_of_that_time(self):
         portraits = FakePortraits(self.root)
         with patch.object(server, "PORTRAITS", portraits):
@@ -132,6 +176,9 @@ class PagesTests(SiteCase):
                 self.assertEqual((response.headers["Content-Type"], response.read()), ("image/jpeg", PICTURE))
             with self.assertRaises(HTTPError):
                 urlopen(f"{self.address}/api/blog/portrait?service=nogizaka&id=b", timeout=5)
+            with urlopen(f"{self.address}/api/blog/portrait?member={quote('井上 和')}&day=2025-05-01", timeout=5) as response:
+                self.assertEqual(response.read(), PICTURE)
+            self.assertEqual(self.ask("/api/meets/people?service=nogizaka")["people"][0]["name"], "井上 和")
         self.assertEqual(portraits.asked[:2], [
             ("井上 和", "2025-05-01T00:00:00Z", "https://x", False), ("井上 和", "2025-05-01T00:00:00Z", "https://x", True),
         ])

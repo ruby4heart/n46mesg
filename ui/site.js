@@ -767,7 +767,8 @@ function upcomingBlock() {
   const entry = (item) => item.official?.id || item.article.entry_id;
   const dates = (site.overview?.upcoming || []).filter(isComing)
     .filter((item, index, all) => all.findIndex((other) => other.day === item.day && entry(other) === entry(item)) === index);
-  const rows = [
+  const soonest = (one, other) => one.day.localeCompare(other.day);
+  const others = [
     ...birthdaysWithin(BIRTHDAY_NOTICE.own, BIRTHDAY_NOTICE.others).map((item) => ({ day: item.day, node: () => birthdayRow(item, true) })),
     ...dates.map((item) => ({ day: item.day, node: () => {
       const [, month, day] = item.day.split("-").map(Number);
@@ -782,7 +783,16 @@ function upcomingBlock() {
         h("span", { class: "coming-words" }, h("b", { lang: "ja" }, articleTitle(item.article)),
           h("span", { lang: "ja" }, [item.time, item.deadline ? "截止" : "", dateText(item, item.article) || item.article.category_name].filter(Boolean).join(" · "))));
     } }))
-  ].sort((one, other) => one.day.localeCompare(other.day)).slice(0, 5);
+  ].sort(soonest);
+  /* What the user is going to do comes before what else there is. */
+  const own = comingMeets().slice(0, 3).map((meet) => ({ day: meet.day, node: () => {
+    const [, month, day] = meet.day.split("-").map(Number);
+    return h("button", { type: "button", class: "coming", onclick: () => void visitMeet(meet.id) },
+      h("span", { class: `coming-day ${daysUntil(meet.day) ? "" : "now"}` }, h("b", {}, String(day)), h("small", {}, `${month}月`)),
+      h("span", { class: "coming-words" }, h("b", {}, "和 ", h("span", { lang: "ja" }, meet.member), " 见面"),
+        h("span", { lang: "ja" }, [partWords(meet), `${meet.tickets} 张`, meet.event].filter(Boolean).join(" · "))));
+  } }));
+  const rows = [...own, ...others.slice(0, 5 - own.length)].sort(soonest);
   return rows.length ? homeSection("接下来", "全部日程", () => openPlan(),
     h("div", { class: "lines" }, rows.map(({ node }) => node()))) : null;
 }

@@ -20,32 +20,36 @@ function sheetColours() {
   return colours;
 }
 
-async function newSheet(light = false) {
+/* With a height of its own, or as a light page below a coloured top. */
+async function newSheet(light = false, height = SHEET.height, banner = 0) {
   await Promise.all(["400", "600", "700"].flatMap((weight) =>
     ["Bundled Noto Sans SC", "Nogizaka Message Noto Sans JP"].map((family) => document.fonts.load(`${weight} 40px "${family}"`))));
-  const { width, height } = SHEET;
+  const { width } = SHEET;
   const canvas = h("canvas", { width, height });
   const context = canvas.getContext("2d");
   const colours = sheetColours();
+  const deep = banner || height;
   const slope = (name, alpha, points) => {
     context.fillStyle = colours[name];
     context.globalAlpha = alpha;
     context.beginPath();
-    points.forEach(([x, y]) => context.lineTo(x * width, y * height));
+    points.forEach(([x, y]) => context.lineTo(x * width, y * deep));
     context.fill();
     context.globalAlpha = 1;
   };
   if (light) {
     context.fillStyle = colours.paper;
     context.fillRect(0, 0, width, height);
+  }
+  if (light && !banner) {
     slope("tint", 0.8, [[0, 0.93], [0.36, 0.93], [0.6, 0.84], [0.8, 0.84], [1, 0.74], [1, 1], [0, 1]]);
   } else {
-    const sky = context.createLinearGradient(0, 0, width * 0.4, height);
+    const sky = context.createLinearGradient(0, 0, width * 0.4, deep);
     sky.addColorStop(0, colours["shell-top"]);
     sky.addColorStop(0.5, colours.shell);
     sky.addColorStop(1, colours["shell-low"]);
     context.fillStyle = sky;
-    context.fillRect(0, 0, width, height);
+    context.fillRect(0, 0, width, deep);
     slope("slope-far", 0.32, [[0, 0.86], [0.3, 0.86], [0.52, 0.72], [0.72, 0.72], [1, 0.52], [1, 1], [0, 1]]);
     slope("slope-near", 0.26, [[0, 0.95], [0.36, 0.95], [0.6, 0.83], [0.8, 0.83], [1, 0.7], [1, 1], [0, 1]]);
   }
@@ -93,7 +97,7 @@ async function newSheet(light = false) {
     context.arc(x + size / 2, y + size / 2, size / 2, 0, Math.PI * 2);
     picture(image, x, y, size, size);
   };
-  return { ...SHEET, canvas, context, colours, light, font, write, fit, lines, picture, face };
+  return { ...SHEET, height, canvas, context, colours, light, font, write, fit, lines, picture, face };
 }
 
 function signSheet({ context, colours, font, write, light, width, height, margin }) {
@@ -152,7 +156,7 @@ async function storyNumbers(data, member) {
   const active = Object.keys(data.days).length;
   const rows = [
     ["照片", number(data.kinds.photo), "张"], ["语音", number(data.kinds.audio), "条"], ["视频", number(data.kinds.video), "个"],
-    ["写下的字", number(data.letters), "个"], ["我收藏的", number(data.favorites), "条"]
+    ["写下的字", number(data.letters), "个"], ["我收藏的", number(data.favorites), "条"], ["咪咕力", number(data.meets || 0), "次"]
   ].filter(([, value]) => value !== "0");
   rows.forEach(([label, value, unit], index) => {
     const y = 610 + index * 118;
@@ -364,6 +368,8 @@ async function openStory(member, year = yearToReview()) {
   const asked = ++story.asked;
   try {
     const data = await localApi(`/api/library/review?${new URLSearchParams({ service: member.service_id, group: member.group_id, year })}`);
+    await meetsLoaded();
+    data.meets = meetsWith(member.name, year).length;
     if (asked !== story.asked) return;
     if (!data.total) {
       toast(`${year} 年没有收着${member.name}的消息`);

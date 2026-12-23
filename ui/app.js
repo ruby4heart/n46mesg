@@ -191,7 +191,7 @@ function goTo(wanted, tab = "") {
   if (page === "home") void renderHome();
   if (page === "album") void openAlbum();
   if (page === "days") void openDays();
-  if (page === "memories") void openMemories(place);
+  if (page === "memories") void (place === "meets" ? openMeets() : openMemories(place));
   if (page === "blog" || page === "news") void openSitePage(page);
   if (page === "settings") void refreshSettings().catch((error) => toast(error.message, "error"));
   if (page === "messages") {
@@ -1356,6 +1356,8 @@ function describeTarget(target) {
       "-", { label: "关闭", key: "Esc", run: leaveViewer }
     ];
   }
+  const written = target.closest(".talk-line");
+  if (written) return lineMenu(meets.open, meets.open.lines[Number(written.dataset.line)]);
   const member = target.closest("[data-member]");
   if (member) return memberMenu(worldMembers().find((item) => String(item.group_id) === member.dataset.member));
   const listed = target.closest("[data-entry]");
@@ -1565,6 +1567,7 @@ function connectEvents() {
   connectMemories();
   connectPlayer();
   connectStory();
+  connectMeets();
   connectSubtitles();
   connectFinder();
   connectSite();

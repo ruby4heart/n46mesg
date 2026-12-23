@@ -152,6 +152,7 @@
           <button type="button" data-tab="favorites">收藏</button>
           <button type="button" data-tab="then">那年今天</button>
           <button type="button" data-tab="footprint">足迹</button>
+          <button type="button" data-tab="meets">咪咕力</button>
         </nav>
         <select id="memoriesYear" aria-label="年份"></select>
         <select id="memoriesMember" aria-label="成员"></select>
@@ -205,6 +206,16 @@
       </div>
       <div class="memory" data-tab-of="memories" data-tab="footprint" hidden>
         <div class="scroll"><div class="footprint" id="footprint"></div></div>
+      </div>
+      <div class="memory split" data-tab-of="memories" data-tab="meets" hidden>
+        <div class="side" id="meetSide">
+          <div class="meet-tools">
+            <button type="button" class="btn" id="meetNew"><svg><use href="#i-studio"/></svg>写 repo</button>
+            <select id="meetsWho" aria-label="成员"></select>
+          </div>
+          <div class="side-list" id="meetList" role="listbox" aria-label="咪咕力 repo"></div>
+        </div>
+        <div class="meet-pane" id="meetPane"></div>
       </div>
     </section>
 
@@ -834,6 +845,8 @@
   <script src="/ui/days.js"></script>
   <script src="/ui/memories.js"></script>
   <script src="/ui/review.js"></script>
+  <script src="/ui/pictures.js"></script>
+  <script src="/ui/meets.js"></script>
   <script src="/ui/player.js"></script>
   <script src="/ui/subtitles.js"></script>
   <script src="/ui/finder.js"></script>
