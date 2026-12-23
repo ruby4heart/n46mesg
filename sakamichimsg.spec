@@ -41,7 +41,10 @@ a = Analysis(
         ("ui", "ui"),
         ("blog-studio", "blog-studio"),
         ("assets", "assets"),
+        ("astrbot-plugin", "astrbot-plugin"),
     ],
+    # Only the tray icon needs Pillow; this codec alone would take 8 MB.
+    excludes=["PIL._avif", "PIL._imagingtk", "tkinter"],
     # pystray picks its backend at run time, which PyInstaller cannot see.
     hiddenimports=["pystray._win32"] if sys.platform == "win32" else [],
 )

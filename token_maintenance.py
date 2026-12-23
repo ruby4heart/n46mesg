@@ -40,6 +40,10 @@ ConfigProvider = Callable[[], dict[str, Any]]
 Notification = Callable[[str], None]
 
 
+class SiteUnreachableError(RuntimeError):
+    """The computer is offline, or the site does not answer."""
+
+
 class TokenMaintenanceError(RuntimeError):
     pass
 
@@ -224,6 +228,7 @@ class TokenMaintenanceManager:
         validator: Validator,
         notification: Notification,
         capture_factory: Callable[[TokenMaintenanceSettings], TokenCapture] | None = None,
+        reachable: Callable[[str], bool] = lambda service_id: True,
     ) -> None:
         self.root = root
         self.token_vault = token_vault
@@ -231,6 +236,7 @@ class TokenMaintenanceManager:
         self.validator = validator
         self.notification = notification
         self.capture_factory = capture_factory or self._browser_capture
+        self.reachable = reachable
         self.store = TokenMaintenanceStore(root / "state" / "token-maintenance.sqlite3")
         self.stop_event = threading.Event()
         self.wake_event = threading.Event()
@@ -339,6 +345,20 @@ class TokenMaintenanceManager:
             "history": self.store.list(20),
         }
 
+    def renews_itself(self, service_id: str) -> bool:
+        """Whether an expired sign-in should come back without the user's help."""
+        try:
+            settings = self._settings()
+        except TokenMaintenanceError:
+            return False
+        if not settings.enabled or not settings.service_enabled(service_id):
+            return False
+        if not self.store.signed_in_at(service_id):
+            return False
+        with self.lock:
+            item = self.runtime[service_id]
+            return item.get("state") != "needs_login" and int(item.get("failure_count", 0) or 0) < 3
+
     def _enqueue(self, service_id: str, reason: str) -> None:
         with self.lock:
             if self.active and self.active[0] == service_id:
@@ -442,8 +462,19 @@ class TokenMaintenanceManager:
             if reason == "login":
                 capture.login(service_id, timeout=LOGIN_TIMEOUT_SECONDS)
                 self._set_runtime(service_id, state="refreshing")
+            elif reason == "automatic" and not self.reachable(service_id):
+                raise SiteUnreachableError("暂时连不上官网，稍后自动重试")
             token = capture.capture(service_id, timeout=CAPTURE_TIMEOUT_SECONDS)
             self._accept_token(service_id, token, reason)
+        except SiteUnreachableError as exc:
+            # Usual right after the computer starts, so nobody needs to know.
+            retry_at = datetime.now(tz=UTC) + timedelta(minutes=1)
+            self._set_runtime(
+                service_id,
+                state="retrying",
+                last_error=str(exc),
+                next_retry_at=format_timestamp(retry_at),
+            )
         except Exception as exc:
             if not self.stop_event.is_set():
                 # No token at all means the saved session is gone; anything else
@@ -461,6 +492,9 @@ class TokenMaintenanceManager:
             failures = int(item.get("failure_count", 0) or 0) + 1
             should_notify = failures == 1 or item.get("last_notified_error") != detail
             delay_minutes = min(30, 5 * (2 ** min(failures - 1, 3)))
+            if state == "needs_login" and failures > 3:
+                # Only the user can sign in again; do not keep starting a browser.
+                delay_minutes = 6 * 60
             retry_at = datetime.now(tz=UTC) + timedelta(minutes=delay_minutes)
             item.update(
                 {

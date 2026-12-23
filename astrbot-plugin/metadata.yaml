@@ -1,0 +1,12 @@
+name: astrbot_plugin_sakamichimsg
+display_name: 坂道消息
+author: ruby4heart
+version: "1.0.0"
+short_desc: 把 sakamichimsg 收到的乃木坂46、日向坂46 消息发到 QQ
+desc: 连接同一台电脑上的 sakamichimsg，把新消息、译文、照片、视频和语音发到订阅的 QQ 群或私聊。发送“/坂道 订阅”开始使用。
+repo: https://github.com/ruby4heart/n46mesg
+support_platforms:
+  - qq_official
+  - qq_official_webhook
+  - aiocqhttp
+astrbot_version: ">=4.26" # earlier versions cannot send to a group on their own

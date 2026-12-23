@@ -1,0 +1,8 @@
+{
+  "address": {
+    "type": "string",
+    "description": "sakamichimsg 的地址",
+    "hint": "两个程序在同一台电脑上时不用改。AstrBot 装在这台电脑的 Docker 里时填 http://host.docker.internal:5173",
+    "default": "http://127.0.0.1:5173"
+  }
+}

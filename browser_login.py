@@ -253,21 +253,24 @@ class BrowserTokenCapture:
             "about:blank",
         ]
 
-    def _start_process(self, arguments: list[str]) -> None:
+    def _start_process(self, arguments: list[str], *, visible: bool) -> None:
         self.profile_directory.mkdir(parents=True, exist_ok=True)
+        # Renewals happen while the user is busy with something else.
+        priority = 0 if os.name != "nt" else 0x20 if visible else 0x4000
         try:
             self.process = subprocess.Popen(
                 arguments,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                creationflags=priority,
             )
         except OSError as exc:
             raise BrowserUnavailableError(f"无法启动登录浏览器：{exc}") from exc
 
     def login(self, service_id: str, *, timeout: float) -> None:
         """Open the sign-in window and return once the user has closed it."""
-        self._start_process(self.login_arguments(service_id))
+        self._start_process(self.login_arguments(service_id), visible=True)
         deadline = time.monotonic() + timeout
         try:
             while self.process and self.process.poll() is None:
@@ -282,7 +285,7 @@ class BrowserTokenCapture:
         """Open the Message page headlessly and return the bearer token it uses."""
         port_file = self.profile_directory / "DevToolsActivePort"
         port_file.unlink(missing_ok=True)
-        self._start_process(self.capture_arguments())
+        self._start_process(self.capture_arguments(), visible=False)
         browser_socket = ""
         try:
             port, browser_socket = self._wait_debug_port(port_file)

@@ -3,9 +3,11 @@ import json
 import tempfile
 import time
 import unittest
+import unittest.mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import watcher as watcher_module
 from secure_store import DPAPI_SECRET_MARKER, TokenVault
 from watcher import BackgroundWatcher, WatchSettings
 
@@ -303,6 +305,101 @@ class BackgroundWatcherTests(unittest.TestCase):
             self.assertEqual(service["groups_discovered"], 3)
             self.assertEqual(service["subscriptions_found"], 2)
             self.assertFalse((root / "downloads" / "nogizaka" / "group-58").exists())
+
+    def make(self, root, client=FakeClient, token="test-token", **options):
+        write_config(root / "config.local.json")
+        notifications = []
+        watcher = BackgroundWatcher(
+            root=root,
+            token_vault=MemoryVault({"nogizaka": token}),
+            delivery=options.pop("delivery", lambda *_: None),
+            notification=notifications.append,
+            client_factory=client,
+            translator_factory=FakeTranslator,
+            **options,
+        )
+        return watcher, WatchSettings.load(root / "config.local.json"), notifications
+
+    def test_quiet_checks_leave_the_disk_and_the_site_alone(self):
+        calls = []
+
+        class QuietClient(FakeClient):
+            silent = False
+
+            def members(self):
+                calls.append("members")
+                return super().members()
+
+            def timeline(self, cursor):
+                calls.append(cursor)
+                if not QuietClient.silent:
+                    return super().timeline(cursor)
+                return {"queried_at": QuietClient.now, "messages": []}
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            watcher, settings, _ = self.make(root, QuietClient)
+            watcher.run_once(settings)
+            QuietClient.silent = True
+            QuietClient.now = "2026-07-17T01:30:00Z"
+            watcher.run_once(settings)
+            state = {
+                path: path.stat().st_mtime_ns
+                for path in root.rglob("*")
+                if path.is_file() and path.suffix != ".sqlite3"
+            }
+            time.sleep(0.02)
+            QuietClient.now = "2026-07-17T01:32:00Z"
+            with unittest.mock.patch.object(watcher_module.Archive, "export", side_effect=self.fail):
+                watcher.run_once(settings)
+            changed = [path.name for path, time_ in state.items() if path.stat().st_mtime_ns != time_]
+            self.assertEqual(changed, [])
+            self.assertEqual(calls.count("members"), 1)
+            self.assertEqual(calls[-1], calls[-2], "the position is only moved on now and then")
+
+    def test_complete_message_is_handed_on_even_if_telegram_fails(self):
+        def broken(*_):
+            raise OSError("no connection to Telegram")
+
+        with tempfile.TemporaryDirectory() as directory:
+            watcher, settings, _ = self.make(Path(directory), delivery=broken)
+            ready = []
+            watcher.message_ready = lambda service, group, message: ready.append(
+                (service, group["id"], message["id"], message["translation_zh"])
+            )
+            watcher.run_once(settings)
+            self.assertEqual(ready, [("nogizaka", 56, 1001, "今天也辛苦了！")])
+
+        def also_broken(*_):
+            raise RuntimeError("QQ")
+
+        with tempfile.TemporaryDirectory() as directory:
+            delivered = []
+            watcher, settings, _ = self.make(
+                Path(directory), delivery=lambda *_: delivered.append(1)
+            )
+            watcher.message_ready = also_broken
+            watcher.run_once(settings)
+            self.assertEqual(delivered, [1])
+
+    def test_expired_token_that_renews_itself_is_no_alarm(self):
+        expired = self.jwt_with_expiry(datetime.now(tz=UTC) - timedelta(hours=9))
+        renewing = [True]
+        with tempfile.TemporaryDirectory() as directory:
+            watcher, settings, notifications = self.make(
+                Path(directory), token=expired, renews_itself=lambda service_id: renewing[0]
+            )
+            shown = []
+            watcher.sign_in_needed = shown.append
+            watcher.run_once(settings)
+            self.assertEqual(watcher.status()["services"]["nogizaka"]["state"], "renewing")
+            self.assertEqual((notifications, shown), ([], []))
+            renewing[0] = False
+            watcher.run_once(settings)
+            watcher.run_once(settings)
+            self.assertEqual(len(notifications), 1)
+            self.assertEqual(len(shown), 1)
+            self.assertIn("乃木坂46", shown[0])
 
     def test_expired_token_notifies_without_calling_api(self):
         expired = self.jwt_with_expiry(datetime.now(tz=UTC) - timedelta(hours=1))

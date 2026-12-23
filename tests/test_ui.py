@@ -32,6 +32,19 @@ def function_body(source, name):
     return match.group("body")
 
 
+class QqPageTests(unittest.TestCase):
+    def test_every_element_the_script_uses_is_on_the_page(self):
+        script = (ROOT / "ui" / "qq.js").read_text(encoding="utf-8")
+        page = section("settings")
+        for name in set(re.findall(r'\$\("(\w+)"\)', script)):
+            self.assertIn(f'id="{name}"', page)
+        self.assertLess(PAGE.index("/ui/qq.js"), PAGE.index("/ui/app.js"))
+
+    def test_startup_switch_is_only_shown_where_it_works(self):
+        self.assertIn('id="startupSetting" hidden', PAGE)
+        self.assertIn("startup.supported", function_body(APP, "renderStartup"))
+
+
 class MessageServiceSelectionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -1,0 +1,325 @@
+import http.client
+import json
+import tempfile
+import threading
+import time
+import unittest
+import zipfile
+from datetime import datetime
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import patch
+
+import qq_bot
+import server
+from nogizaka_downloader import DownloadError
+
+
+GROUP = "qqbot:GroupMessage:G1"
+OTHER = "qqbot:GroupMessage:G2"
+PLUGIN = {"version": "1.0.0", "robots": [{"id": "qqbot", "name": "qq_official"}]}
+NOON = datetime(2026, 12, 23, 12, tzinfo=qq_bot.CHINA_STANDARD_TIME).timestamp()
+HOUR = 3600
+
+
+def text(value):
+    return qq_bot.message_parts(value, None, "text")
+
+
+class QueueTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.now = NOON
+        self.queue = qq_bot.QqBotQueue(Path(folder.name) / "state" / "qq.sqlite3", lambda: self.now)
+
+    def subscribe(self, umo=GROUP, platform="qq_official"):
+        self.queue.request_chat(umo, "测试群", platform, "group")
+        self.queue.change_chat(umo, "on")
+
+    def send(self, message="nogizaka:7:1", value="おはよう", age=0):
+        self.queue.enqueue(message, "山下 美月", self.now - age, text(value))
+
+    def next(self, plugin=PLUGIN):
+        return self.queue.next_job(0, plugin)
+
+    def record(self):
+        return self.queue.status()["records"][0]
+
+    def test_only_allowed_chats_receive_messages_and_only_once(self):
+        self.assertFalse(self.queue.has_chats())
+        self.assertEqual(self.queue.request_chat(GROUP, "", "qq_official", "group"), ("pending", True))
+        self.assertEqual(self.queue.request_chat(GROUP, "", "qq_official", "group"), ("pending", False))
+        self.send()
+        self.assertIsNone(self.next())
+        self.assertFalse(self.queue.has_chats())
+        self.queue.change_chat(GROUP, "on")
+        self.assertIsNone(self.next(), "messages from before are not sent later")
+        self.send()
+        self.send()
+        job = self.next()
+        self.assertEqual((job["umo"], job["text"], job["scene"]), (GROUP, "おはよう", "group"))
+        self.queue.finish(job["id"], ok=True)
+        self.send()
+        self.assertIsNone(self.next())
+        self.assertEqual(self.queue.status()["counts"], {"sent": 1})
+
+    def test_robot_that_is_not_signed_in_costs_no_attempt(self):
+        self.subscribe()
+        self.send()
+        self.assertIsNone(self.next({"robots": []}))
+        self.assertIsNone(self.next({"robots": [{"id": "another"}]}))
+        self.assertEqual(self.record()["status"], "waiting")
+        self.assertIsNotNone(self.next())
+
+    def test_failure_is_retried_later_without_holding_up_the_rest(self):
+        self.subscribe()
+        self.send("nogizaka:7:1")
+        self.send("nogizaka:7:2")
+        broken = self.next()
+        self.queue.finish(broken["id"], ok=False, error="upload failed")
+        self.assertNotEqual(self.next()["id"], broken["id"])
+        for wait in qq_bot.RETRY_SECONDS:
+            self.now += wait + 1
+            job = self.next()
+            self.assertEqual(job["id"], broken["id"])
+            self.queue.finish(job["id"], ok=False, error="upload failed")
+        self.now += 2 * HOUR
+        self.assertIsNone(self.next())
+        self.assertEqual(self.record()["status"], "failed")
+        self.queue.retry(broken["id"])
+        self.assertEqual(self.next()["id"], broken["id"])
+
+    def test_missing_permission_holds_the_chat_and_explains_it(self):
+        self.subscribe()
+        self.subscribe(OTHER)
+        self.send()
+        self.queue.finish(self.next()["id"], ok=False, error="主动消息失败, 无权限")
+        self.assertEqual(self.next()["umo"], OTHER)
+        self.assertIsNone(self.next())
+        chat = self.queue.chat(GROUP)
+        self.assertIn("机器人主动在群聊内发言", chat["problem"])
+        for _ in range(6):
+            self.now += qq_bot.PERMISSION_RETRY_SECONDS + 1
+            job = self.next()
+            self.queue.finish(job["id"], ok=False, error="主动消息失败, 无权限")
+        self.now += qq_bot.PERMISSION_RETRY_SECONDS + 1
+        self.queue.finish(self.next()["id"], ok=True)
+        self.assertEqual(self.queue.chat(GROUP)["problem"], "")
+
+    def test_night_is_waited_out_by_official_robots_only(self):
+        self.now = NOON + 14 * HOUR  # two in the morning
+        self.subscribe()
+        self.send()
+        self.queue.finish(self.next()["id"], ok=False, error="主动消息失败")
+        self.assertIn("6 点", self.queue.chat(GROUP)["problem"])
+        self.now += 3 * HOUR
+        self.assertIsNone(self.next())
+        self.now += HOUR + 120
+        self.assertIsNotNone(self.next())
+        self.assertEqual(qq_bot.night_end(NOON), 0)
+
+        self.now = NOON + 14 * HOUR
+        self.subscribe(OTHER, "aiocqhttp")
+        self.send("nogizaka:7:2")
+        job = next(job for job in iter(self.next, None) if job["umo"] == OTHER)
+        self.queue.finish(job["id"], ok=False, error="offline")
+        self.assertEqual(self.queue.chat(OTHER)["hold_until"], 0)
+
+    def test_nothing_is_sent_twice_when_the_outcome_is_unknown(self):
+        self.subscribe()
+        self.send()
+        self.queue.finish(self.next()["id"], ok=False, uncertain=True, error="timeout")
+        self.assertIsNone(self.next())
+        self.assertEqual(self.record()["status"], "uncertain")
+        self.send("nogizaka:7:2")
+        job = self.next()
+        self.assertIsNone(self.next(), "the plugin came back without a report")
+        self.assertEqual(self.record()["status"], "uncertain")
+        self.queue.finish(job["id"], ok=True)
+        self.assertEqual(self.record()["status"], "sent")
+        self.send("nogizaka:7:3")
+        self.queue.give_back(self.next()["id"])
+        self.assertIsNotNone(self.next())
+
+    def test_old_messages_are_no_news(self):
+        self.subscribe()
+        self.send(age=25 * HOUR)
+        self.assertEqual(self.queue.status()["records"], [])
+        self.send()
+        self.now += 25 * HOUR
+        self.assertIsNone(self.next())
+        self.assertEqual(self.record()["status"], "skipped")
+        self.now += qq_bot.KEEP_SECONDS
+        self.next()
+        self.assertEqual(self.queue.status()["records"], [])
+
+    def test_pausing_and_removing_a_chat(self):
+        self.subscribe()
+        self.send()
+        self.queue.change_chat(GROUP, "off")
+        self.assertIsNone(self.next())
+        self.queue.change_chat(GROUP, "test")
+        self.assertIn("测试成功", self.next()["text"])
+        self.queue.change_chat(GROUP, "remove")
+        self.assertIsNone(self.queue.chat(GROUP))
+        for umo, action in ((GROUP, "on"), (GROUP, "nonsense")):
+            with self.assertRaises(DownloadError):
+                self.queue.change_chat(umo, action)
+
+    def test_waiting_plugin_is_told_at_once(self):
+        self.subscribe()
+        found = []
+        thread = threading.Thread(target=lambda: found.append(self.queue.next_job(20, PLUGIN)))
+        thread.start()
+        while not self.queue.waiting:
+            time.sleep(0.01)
+        self.assertTrue(self.queue.connected)
+        self.send()
+        thread.join(5)
+        self.assertEqual(found[0]["text"], "おはよう")
+        self.now += 2 * qq_bot.CONNECTED_SECONDS
+        self.assertFalse(self.queue.connected)
+
+    def test_messages_are_divided_the_way_qq_shows_them(self):
+        photo = qq_bot.message_parts("写真", Path("a.jpg"), "photo")
+        self.assertEqual([(part["kind"], part["text"]) for part in photo], [("photo", "写真")])
+        voice = qq_bot.message_parts("声", Path("a.m4a"), "audio")
+        self.assertEqual([(part["kind"], part["text"]) for part in voice], [("text", "声"), ("audio", "")])
+        long = "\n".join(["あ" * 100] * 40)
+        parts = qq_bot.split_text(long)
+        self.assertTrue(all(len(part) <= qq_bot.TEXT_LIMIT for part in parts))
+        self.assertEqual("\n".join(parts), long)
+        self.assertEqual("".join(qq_bot.split_text("あ" * 4000)), "あ" * 4000)
+        self.assertEqual(qq_bot.split_text("  "), [])
+
+
+class ServiceTests(unittest.TestCase):
+    """Requests as the plugin and the settings page make them."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        archive = self.root / "nogizaka" / "group-7"
+        for name in ("metadata", "media"):
+            (archive / name).mkdir(parents=True)
+        self.group = {"id": 7, "name": "山下 美月"}
+        self.message = {
+            "id": 1,
+            "type": "picture",
+            "text": "%%%、写真",
+            "translation_zh": "%%%，照片",
+            "file": "https://example.com/a.jpg",
+            "published_at": server.format_timestamp(datetime.now(tz=server.timezone.utc)),
+        }
+        (archive / "group.json").write_text(json.dumps(self.group), encoding="utf-8")
+        (archive / "metadata" / "1.json").write_text(json.dumps(self.message), encoding="utf-8")
+        (archive / "media" / "1_file.jpg").write_bytes(b"jpeg")
+        library = server.MessageLibrary(self.root, self.root / "reader.json", None)
+        self.notices = []
+        for name, value in (
+            ("QQ_BOT", qq_bot.QqBotQueue(self.root / "qq.sqlite3")),
+            ("DOWNLOAD_ROOT", self.root),
+            ("LIBRARY", library),
+            ("LOCAL_CONFIG_PATH", self.root / "config.local.json"),
+            ("DESKTOP_NOTICE", lambda *notice: self.notices.append(notice)),
+        ):
+            patcher = patch.object(server, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.httpd = server.LocalHttpServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
+
+    def request(self, method, path, body=None, status=200):
+        connection = http.client.HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=10)
+        connection.request(method, path, json.dumps(body) if body is not None else None)
+        response = connection.getresponse()
+        data = response.read()
+        connection.close()
+        self.assertEqual(response.status, status, data)
+        return data if path.endswith(".zip") or path.startswith("/archive") else json.loads(data)
+
+    def command(self, value):
+        body = {"umo": GROUP, "text": value, "platform": "qq_official", "scene": "group", "name": "群"}
+        return self.request("POST", "/api/qq/plugin/command", body)["parts"]
+
+    def test_from_the_subscription_to_the_delivery(self):
+        self.assertIn("还没有订阅", self.command("最新")[0]["text"])
+        self.assertIn("允许", self.command("订阅")[0]["text"])
+        self.command("订阅")
+        self.assertEqual(len(self.notices), 1)
+        self.assertIn("等待允许", self.command("最新")[0]["text"])
+        self.request("POST", "/api/qq", {"umo": GROUP, "action": "on"})
+        self.assertIn("已经订阅", self.command("订阅")[0]["text"])
+
+        server.queue_for_qq("nogizaka", self.group, self.message)
+        job = self.request("POST", "/api/qq/plugin/next", {"wait": 0, "plugin": PLUGIN})["job"]
+        self.assertEqual(job["kind"], "photo")
+        self.assertIn("你，照片", job["text"])
+        self.assertIn("あなた、写真", job["text"])
+        self.assertEqual(self.request("GET", job["url"]), b"jpeg")
+        self.request("POST", "/api/qq/plugin/result", {"id": job["id"], "ok": True})
+        status = self.request("GET", "/api/qq")
+        self.assertEqual(status["counts"], {"sent": 1})
+        self.assertEqual(status["chats"][0]["label"], "群")
+
+        newest = self.command("最新 山下美月")
+        self.assertEqual([part["kind"] for part in newest], ["photo"])
+        self.assertIn("山下 美月", self.command("最新 知らない")[0]["text"])
+        self.assertIn("/坂道 最新", self.command("帮助")[0]["text"])
+
+        self.request("POST", "/api/qq", {"send_media": False})
+        newest = self.command("最新")
+        self.assertEqual([part["kind"] for part in newest], ["text"])
+        self.assertIn("照片可在电脑上的程序里查看", newest[0]["text"])
+
+    def test_nothing_is_given_to_a_plugin_that_went_away(self):
+        self.command("订阅")
+        self.request("POST", "/api/qq", {"umo": GROUP, "action": "on"})
+        connection = http.client.HTTPConnection("127.0.0.1", self.httpd.server_port)
+        connection.request("POST", "/api/qq/plugin/next", json.dumps({"wait": 20, "plugin": PLUGIN}))
+        while not server.QQ_BOT.waiting:
+            time.sleep(0.01)
+        connection.close()
+        server.queue_for_qq("nogizaka", self.group, self.message)
+        while server.QQ_BOT.waiting:
+            time.sleep(0.01)
+        self.assertEqual(server.QQ_BOT.status()["counts"], {"waiting": 1})
+
+    def test_status_names_a_site_that_needs_attention(self):
+        watcher = type("Watcher", (), {})()
+        watcher.status = lambda: {
+            "running": True,
+            "last_cycle_finished": "2026-12-23T04:00:00Z",
+            "services": {"nogizaka": {"last_error": "需要重新登录"}, "hinatazaka": {"last_error": ""}},
+        }
+        with patch.object(server, "get_background_watcher", return_value=watcher):
+            text = server.qq_status_text()
+        self.assertIn("12-23 12:00", text)
+        self.assertIn("乃木坂46", text)
+        self.assertNotIn("日向坂46", text)
+
+    def test_websites_cannot_use_it(self):
+        connection = http.client.HTTPConnection("127.0.0.1", self.httpd.server_port)
+        connection.request("POST", "/api/qq", "{}", {"Origin": "https://example.com"})
+        self.assertEqual(connection.getresponse().status, 403)
+        connection.close()
+
+    def test_plugin_file_is_what_astrbot_expects(self):
+        with zipfile.ZipFile(BytesIO(self.request("GET", "/api/qq/plugin.zip"))) as archive:
+            names = set(archive.namelist())
+            metadata = archive.read(f"{qq_bot.PLUGIN_NAME}/metadata.yaml").decode()
+            code = archive.read(f"{qq_bot.PLUGIN_NAME}/main.py").decode()
+        self.assertEqual(
+            names, {f"{qq_bot.PLUGIN_NAME}/{name}" for name in ("main.py", "metadata.yaml", "_conf_schema.json")}
+        )
+        self.assertIn(f"name: {qq_bot.PLUGIN_NAME}\n", metadata)
+        version = code.split('VERSION = "')[1].split('"')[0]
+        self.assertIn(f'version: "{version}"', metadata)
+
+
+if __name__ == "__main__":
+    unittest.main()

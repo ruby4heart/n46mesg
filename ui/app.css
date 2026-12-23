@@ -658,6 +658,11 @@ input[type="checkbox"]:checked::after {
 .with-unit { display: flex; align-items: center; gap: 8px; flex: none; white-space: nowrap; }
 .with-unit input { width: 84px; text-align: center; }
 .panel .accounts { margin-top: 20px; }
+.steps { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.steps li { position: relative; padding-left: 40px; color: var(--muted); font-size: 13px; line-height: 1.7; counter-increment: step; }
+.steps li::before { content: counter(step); position: absolute; left: 0; top: 1px; width: 26px; height: 26px; border-radius: 50%; background: var(--tint); color: var(--accent-dark); font-weight: 700; line-height: 26px; text-align: center; }
+.steps b { display: block; color: var(--ink); font-size: 14px; }
+.steps .btn { display: flex; margin-top: 8px; }
 .about { display: flex; align-items: center; gap: 16px; margin-top: 30px; color: var(--accent); }
 .about svg { width: 44px; height: 44px; flex: none; stroke: none; }
 .about b { color: var(--ink); }

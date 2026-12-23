@@ -186,6 +186,23 @@ class TokenMaintenanceTests(unittest.TestCase):
         self.assertEqual(len(self.notifications), 1)
         self.assertIn("重新登录", self.notifications[0])
 
+    def test_no_network_after_starting_the_computer_is_no_failure(self):
+        self.manager.store.mark_signed_in("nogizaka")
+        self.vault.tokens["nogizaka"] = jwt_with_expiry(-60)
+        self.assertTrue(self.manager.renews_itself("nogizaka"))
+        self.assertFalse(self.manager.renews_itself("hinatazaka"), "never signed in")
+        self.manager.reachable = lambda service_id: False
+        service = self.run_queue()["nogizaka"]
+        self.assertEqual(service["state"], "retrying")
+        self.assertEqual((self.browser.calls, self.notifications), ([], []))
+        self.assertTrue(self.manager.renews_itself("nogizaka"))
+
+        self.manager.reachable = lambda service_id: True
+        self.manager.runtime["nogizaka"]["next_retry_at"] = ""
+        self.browser.results = [BrowserCaptureTimeout("官网没有生成 Token")]
+        self.assertEqual(self.run_queue()["nogizaka"]["state"], "needs_login")
+        self.assertFalse(self.manager.renews_itself("nogizaka"))
+
     def test_worker_thread_survives_a_failure_and_handles_the_next_login(self):
         self.browser.results = [RuntimeError("browser crashed"), jwt_with_expiry(60)]
         for expected in ("retrying", "ready"):

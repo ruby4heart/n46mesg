@@ -1,5 +1,5 @@
 ; Installer for the current Windows user, no administrator rights needed.
-; makensis -INPUTCHARSET UTF8 -DVERSION=1.2.1 -DSOURCE=<dist\sakamichimsg> -DOUTPUT=<setup.exe> installer.nsi
+; makensis -INPUTCHARSET UTF8 -DVERSION=1.3.0 -DSOURCE=<dist\sakamichimsg> -DOUTPUT=<setup.exe> installer.nsi
 
 Unicode true
 ManifestDPIAware true
@@ -9,10 +9,13 @@ SetCompressor /SOLID lzma
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 !include "Sections.nsh"
+!include "WordFunc.nsh"
 
 !define APP "sakamichimsg"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP}"
-; The name install-startup-task.ps1 uses as well.
+; autostart.py reads and changes the same entry.
+!define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
+; Used before version 1.3 and by install-startup-task.ps1.
 !define STARTUP_LINK "$SMSTARTUP\sakamichimsg-background-watcher.lnk"
 
 Name "${APP}"
@@ -36,7 +39,7 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" ""
 !define MUI_WELCOMEPAGE_TEXT "将安装 ${APP} ${VERSION}。$\r$\n$\r$\n它会把你在乃木坂46、日向坂46 Message 里订阅的消息、照片、视频和语音保存到这台电脑，方便随时翻看。$\r$\n$\r$\n这是粉丝自制的非官方软件，与两个团体及其运营方无关。"
 !define MUI_COMPONENTSPAGE_NODESC
 !define MUI_FINISHPAGE_TITLE "安装完成"
-!define MUI_FINISHPAGE_TEXT "可以从桌面或开始菜单打开 ${APP}。$\r$\n$\r$\n关闭窗口后它会留在右下角托盘里继续接收消息，右键托盘图标可以退出。"
+!define MUI_FINISHPAGE_TEXT "可以从桌面或开始菜单打开 ${APP}。$\r$\n$\r$\n关闭窗口后它会留在右下角托盘里继续接收消息，右键托盘图标可以退出。是否开机自动接收，随时可以在“设置 → 接收消息”里更改。"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP}.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "现在打开"
 
@@ -94,16 +97,30 @@ Section "桌面快捷方式" SectionDesktop
   CreateShortCut "$DESKTOP\${APP}.lnk" "$INSTDIR\${APP}.exe"
 SectionEnd
 
-Section /o "登录 Windows 后自动在托盘里接收消息" SectionStartup
-  CreateShortCut "${STARTUP_LINK}" "$INSTDIR\${APP}.exe" "--minimized"
+Section "开机后自动在后台接收消息" SectionStartup
+  WriteRegStr HKCU "${RUN_KEY}" "${APP}" '"$INSTDIR\${APP}.exe" --minimized'
+  Delete "${STARTUP_LINK}"
+SectionEnd
+
+Section "-WithoutStartup"
+  ${IfNot} ${SectionIsSelected} ${SectionStartup}
+    DeleteRegValue HKCU "${RUN_KEY}" "${APP}"
+    Delete "${STARTUP_LINK}"
+  ${EndIf}
 SectionEnd
 
 Function .onInit
   ; An update keeps what was chosen before.
-  ${If} ${FileExists} "${STARTUP_LINK}"
-    !insertmacro SelectSection ${SectionStartup}
-  ${EndIf}
   ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "DisplayVersion"
+  ${If} $0 != ""
+    ReadRegStr $1 HKCU "${RUN_KEY}" "${APP}"
+    ; Versions before 1.3 left it switched off without asking.
+    ${VersionCompare} "$0" "1.3.0" $2
+    ${If} $1 == ""
+    ${AndIf} $2 != 2
+      !insertmacro UnselectSection ${SectionStartup}
+    ${EndIf}
+  ${EndIf}
   ${If} $0 != ""
   ${AndIfNot} ${FileExists} "$DESKTOP\${APP}.lnk"
     !insertmacro UnselectSection ${SectionDesktop}
@@ -115,6 +132,7 @@ Section "Uninstall"
   Delete "$DESKTOP\${APP}.lnk"
   Delete "$SMPROGRAMS\${APP}.lnk"
   Delete "${STARTUP_LINK}"
+  DeleteRegValue HKCU "${RUN_KEY}" "${APP}"
   RMDir /r "$INSTDIR\_internal"
   Delete "$INSTDIR\${APP}.exe"
   Delete "$INSTDIR\README.md"

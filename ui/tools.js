@@ -1,3 +1,66 @@
+/* ---------- work that a closed window still has to finish ---------- */
+
+const work = { running: 0, unsaved: false, told: false, timer: 0 };
+
+function tellWork() {
+  window.clearTimeout(work.timer);
+  const busy = work.running > 0 || work.unsaved;
+  const tell = () => {
+    const program = window.pywebview?.api;
+    if (busy === work.told || !program?.set_unfinished) return;
+    work.told = busy;
+    void program.set_unfinished(busy);
+  };
+  /* Longer work consists of many requests with short pauses between them. */
+  if (busy) tell();
+  else work.timer = window.setTimeout(tell, 1500);
+}
+
+function countWork(send) {
+  return async (address, options = {}) => {
+    if ((options.method || "GET") === "GET") return send(address, options);
+    work.running += 1;
+    tellWork();
+    try {
+      return await send(address, options);
+    } finally {
+      work.running -= 1;
+      tellWork();
+    }
+  };
+}
+
+window.fetch = countWork(window.fetch.bind(window));
+
+const COMPOSER_STORAGE = "sakamichimsg_composer";
+
+/* Closing the window ends the page, so the picture being made is kept. */
+function keepComposer() {
+  const { memberName, defaultTime, avatarDataUrl, messages } = state;
+  try {
+    localStorage.setItem(COMPOSER_STORAGE, JSON.stringify({ memberName, defaultTime, avatarDataUrl, messages }));
+    work.unsaved = false;
+  } catch {
+    /* Too large to keep, usually because of big pictures: the page has to stay. */
+    localStorage.removeItem(COMPOSER_STORAGE);
+    work.unsaved = true;
+  }
+  tellWork();
+}
+
+function restoreComposer() {
+  try {
+    const kept = JSON.parse(localStorage.getItem(COMPOSER_STORAGE));
+    if (!Array.isArray(kept?.messages)) return;
+    Object.assign(state, kept);
+    els.memberName.value = state.memberName;
+    els.defaultTime.value = state.defaultTime;
+    if (state.avatarDataUrl) els.avatarPreview.src = state.avatarDataUrl;
+  } catch {
+    localStorage.removeItem(COMPOSER_STORAGE);
+  }
+}
+
 const state = {
   memberName: "中西 アルノ",
   defaultTime: "5/26 18:03",
@@ -820,6 +883,7 @@ function watchStateLabel(value) {
     disabled: "已禁用",
     waiting_token: "等待 Token",
     token_expired: "Token 已过期",
+    renewing: "正在自动续期",
     error: "发生错误"
   }[value] || value || "尚未检查";
 }
@@ -3175,6 +3239,7 @@ function tinyButton(text, title, action, tone = "secondary") {
 function renderAll() {
   renderPreview();
   renderMessageList();
+  keepComposer();
 }
 
 function loadImage(src) {
@@ -3744,6 +3809,7 @@ void refreshOperations();
 window.setInterval(() => void refreshOperations(), 15000);
 initializeMessageImport();
 loadLocalOpenAiSettings();
+restoreComposer();
 setType("text");
 resetEditor();
 renderAll();

@@ -1,0 +1,413 @@
+"""Messages for QQ chats, handed to the plugin that runs inside AstrBot.
+
+AstrBot keeps the connection to QQ.  Its plugin (astrbot-plugin/) asks this
+program for the next thing to send and reports what became of it, so there is
+nothing to sign in to here.  What still has to be sent is kept on disk: neither
+AstrBot nor this program needs to be running when the other one starts.
+"""
+
+from __future__ import annotations
+
+import io
+import re
+import sqlite3
+import threading
+import time
+import zipfile
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+from nogizaka_downloader import DownloadError
+
+
+CHINA_STANDARD_TIME = timezone(timedelta(hours=8))
+PLUGIN_NAME = "astrbot_plugin_sakamichimsg"
+TEXT_LIMIT = 1500
+MAX_PENDING_CHATS = 30
+# A message this old is no news any more, for example after a week's holiday.
+STALE_SECONDS = 24 * 60 * 60
+KEEP_SECONDS = 30 * 24 * 60 * 60
+RETRY_SECONDS = (60, 300, 1800, 7200)
+PERMISSION_RETRY_SECONDS = 30 * 60
+CONNECTED_SECONDS = 60
+MAX_WAIT_SECONDS = 25
+NIGHT_HOURS = 6  # official robots may not start a conversation before 6:00
+
+NO_PERMISSION = re.compile(r"4003410[05]|40034035|主动消息.*无权限|无权限.*主动消息")
+PERMISSION_HINT = (
+    "QQ 不允许机器人主动发言。请群主在手机 QQ 的群机器人设置里打开"
+    "“机器人主动在群聊内发言”，程序每半小时会自动重试"
+)
+NIGHT_HINT = "QQ 官方机器人在 0 点到 6 点之间不能主动发消息，6 点后自动补发"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS chats (
+    umo TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    scene TEXT NOT NULL,
+    state TEXT NOT NULL,
+    problem TEXT NOT NULL DEFAULT '',
+    hold_until REAL NOT NULL DEFAULT 0,
+    created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    umo TEXT NOT NULL,
+    message TEXT NOT NULL,
+    part INTEGER NOT NULL,
+    member TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    text TEXT NOT NULL,
+    path TEXT NOT NULL,
+    status TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_try REAL NOT NULL DEFAULT 0,
+    error TEXT NOT NULL DEFAULT '',
+    created REAL NOT NULL,
+    updated REAL NOT NULL,
+    UNIQUE (umo, message, part)
+);
+CREATE INDEX IF NOT EXISTS jobs_by_status ON jobs (status, id);
+CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+"""
+
+
+def split_text(text: str, limit: int = TEXT_LIMIT) -> list[str]:
+    """Cut a long text at line ends where possible."""
+    parts = []
+    text = text.strip()
+    while len(text) > limit:
+        cut = text.rfind("\n", limit // 2, limit)
+        cut = cut if cut > 0 else limit
+        parts.append(text[:cut].rstrip())
+        text = text[cut:].lstrip("\n")
+    return [*parts, text] if text else parts
+
+
+def message_parts(text: str, media: Path | None, kind: str) -> list[dict[str, str]]:
+    """What to send for one message, one entry per message in QQ.
+
+    A picture carries the text along; QQ shows video and voice on their own.
+    """
+    parts = [{"kind": "text", "text": item, "path": ""} for item in split_text(text)]
+    if media is None:
+        return parts
+    if kind == "photo" and len(parts) <= 1:
+        caption = parts[0]["text"] if parts else ""
+        return [{"kind": "photo", "text": caption, "path": str(media)}]
+    return [*parts, {"kind": kind, "text": "", "path": str(media)}]
+
+
+def night_end(now: float) -> float:
+    """When the coming morning lets robots speak again, or 0 during the day."""
+    local = datetime.fromtimestamp(now, CHINA_STANDARD_TIME)
+    if local.hour >= NIGHT_HOURS:
+        return 0
+    # A little later, so that a clock that is slightly off does no harm.
+    return local.replace(hour=NIGHT_HOURS, minute=1, second=0, microsecond=0).timestamp()
+
+
+def plugin_archive(directory: Path) -> bytes:
+    """The plugin as the zip file that AstrBot installs."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(directory.iterdir()):
+            if path.is_file():
+                archive.write(path, f"{PLUGIN_NAME}/{path.name}")
+    return buffer.getvalue()
+
+
+class QqBotQueue:
+    """Chats that asked for messages, and what is still to be sent to them."""
+
+    def __init__(self, path: Path, clock: Callable[[], float] = time.time) -> None:
+        self.path = path
+        self.clock = clock
+        self.changed = threading.Condition(threading.RLock())
+        self.seen = 0.0
+        self.waiting = 0
+        self.plugin: dict[str, Any] = {}
+        self.ready = False
+
+    def _connect(self) -> closing[sqlite3.Connection]:
+        if not self.ready:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with closing(sqlite3.connect(self.path)) as connection, connection:
+                connection.executescript(SCHEMA)
+            self.ready = True
+        connection = sqlite3.connect(self.path, timeout=10)
+        connection.row_factory = sqlite3.Row
+        return closing(connection)
+
+    # -- settings ----------------------------------------------------------
+
+    @property
+    def send_media(self) -> bool:
+        with self.changed, self._connect() as db:
+            row = db.execute("SELECT value FROM settings WHERE name = 'send_media'").fetchone()
+        return row is None or row["value"] == "1"
+
+    def set_send_media(self, enabled: bool) -> None:
+        with self.changed, self._connect() as db, db:
+            db.execute(
+                "INSERT OR REPLACE INTO settings VALUES ('send_media', ?)", ("1" if enabled else "0",)
+            )
+
+    # -- chats -------------------------------------------------------------
+
+    def chat(self, umo: str) -> dict[str, Any] | None:
+        with self.changed, self._connect() as db:
+            row = db.execute("SELECT * FROM chats WHERE umo = ?", (umo,)).fetchone()
+        return dict(row) if row else None
+
+    def request_chat(self, umo: str, label: str, platform: str, scene: str) -> tuple[str, bool]:
+        """A chat asks for messages; returns its state and whether it is new."""
+        if umo.count(":") < 2 or len(umo) > 300:
+            raise DownloadError("会话标识无效")
+        label = " ".join(label.split())[:40]
+        with self.changed, self._connect() as db, db:
+            row = db.execute("SELECT * FROM chats WHERE umo = ?", (umo,)).fetchone()
+            if row:
+                db.execute(
+                    "UPDATE chats SET label = ?, platform = ?, scene = ? WHERE umo = ?",
+                    (label or row["label"], platform, scene or row["scene"], umo),
+                )
+                return row["state"], False
+            pending = db.execute("SELECT COUNT(*) FROM chats WHERE state = 'pending'").fetchone()[0]
+            if pending >= MAX_PENDING_CHATS:
+                raise DownloadError("等待允许的会话太多了，请先在程序里处理")
+            kind = "QQ 私聊" if ":FriendMessage:" in umo else "QQ 群"
+            db.execute(
+                "INSERT INTO chats (umo, label, platform, scene, state, created)"
+                " VALUES (?, ?, ?, ?, 'pending', ?)",
+                (umo, label or f"{kind} {umo[-6:]}", platform, scene, self.clock()),
+            )
+            return "pending", True
+
+    def change_chat(self, umo: str, action: str) -> None:
+        with self.changed, self._connect() as db, db:
+            if not db.execute("SELECT 1 FROM chats WHERE umo = ?", (umo,)).fetchone():
+                raise DownloadError("找不到这个 QQ 会话")
+            if action == "remove":
+                db.execute("DELETE FROM chats WHERE umo = ?", (umo,))
+                db.execute("DELETE FROM jobs WHERE umo = ? AND status = 'waiting'", (umo,))
+            elif action in {"on", "off"}:
+                db.execute(
+                    "UPDATE chats SET state = ?, problem = '', hold_until = 0 WHERE umo = ?",
+                    (action, umo),
+                )
+                if action == "off":
+                    self._skip(db, "umo = ?", (umo,), "已暂停推送")
+            elif action == "test":
+                self._insert(
+                    db,
+                    umo,
+                    f"test:{self.clock()}",
+                    "测试消息",
+                    [{"kind": "text", "text": "测试成功，以后的新消息会发到这里。", "path": ""}],
+                )
+                db.execute("UPDATE chats SET problem = '', hold_until = 0 WHERE umo = ?", (umo,))
+            else:
+                raise DownloadError("不支持的操作")
+            self.changed.notify_all()
+
+    # -- queue -------------------------------------------------------------
+
+    def has_chats(self) -> bool:
+        if not self.path.exists():
+            return False
+        with self.changed, self._connect() as db:
+            return bool(db.execute("SELECT 1 FROM chats WHERE state = 'on'").fetchone())
+
+    def _insert(
+        self, db: sqlite3.Connection, umo: str, message: str, member: str, parts: list[dict[str, str]]
+    ) -> None:
+        now = self.clock()
+        db.executemany(
+            "INSERT OR IGNORE INTO jobs"
+            " (umo, message, part, member, kind, text, path, status, created, updated)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)",
+            [
+                (umo, message, index, member, part["kind"], part["text"], part["path"], now, now)
+                for index, part in enumerate(parts)
+            ],
+        )
+
+    def enqueue(
+        self, message: str, member: str, published: float, parts: list[dict[str, str]]
+    ) -> None:
+        """Send a message to every chat that is switched on, once."""
+        if not parts or published < self.clock() - STALE_SECONDS:
+            return
+        with self.changed, self._connect() as db, db:
+            for row in db.execute("SELECT umo FROM chats WHERE state = 'on'").fetchall():
+                self._insert(db, row["umo"], message, member, parts)
+            self.changed.notify_all()
+
+    def _skip(self, db: sqlite3.Connection, where: str, values: tuple[Any, ...], why: str) -> None:
+        db.execute(
+            f"UPDATE jobs SET status = 'skipped', error = ?, updated = ?"
+            f" WHERE status = 'waiting' AND {where}",
+            (why, self.clock(), *values),
+        )
+
+    def _recover(self, db: sqlite3.Connection) -> None:
+        now = self.clock()
+        # The plugin reports each job before it asks for the next one.  If it did
+        # not, it was stopped while sending, and the message may have arrived.
+        if db.execute("SELECT 1 FROM jobs WHERE status = 'sending'").fetchone():
+            db.execute(
+                "UPDATE jobs SET status = 'uncertain', error = ?, updated = ?"
+                " WHERE status = 'sending'",
+                ("发送途中 AstrBot 停止了，不确定是否已经发出", now),
+            )
+        stale = now - STALE_SECONDS
+        old = "SELECT 1 FROM jobs WHERE status = 'waiting' AND created < ?"
+        if db.execute(old, (stale,)).fetchone():
+            self._skip(db, "created < ?", (stale,), "超过一天没能发出")
+        if db.execute("SELECT 1 FROM jobs WHERE created < ?", (now - KEEP_SECONDS,)).fetchone():
+            db.execute("DELETE FROM jobs WHERE created < ?", (now - KEEP_SECONDS,))
+
+    def _claim(self, robots: list[str]) -> dict[str, Any] | None:
+        now = self.clock()
+        with self._connect() as db, db:
+            self._recover(db)
+            row = db.execute(
+                "SELECT jobs.*, chats.scene FROM jobs JOIN chats USING (umo)"
+                " WHERE jobs.status = 'waiting' AND jobs.next_try <= ?"
+                " AND chats.state != 'pending' AND chats.hold_until <= ?"
+                f" AND substr(umo, 1, instr(umo, ':') - 1) IN ({', '.join('?' * len(robots))})"
+                " ORDER BY jobs.id LIMIT 1",
+                (now, now, *robots),
+            ).fetchone()
+            if row is None:
+                return None
+            db.execute(
+                "UPDATE jobs SET status = 'sending', updated = ? WHERE id = ?", (now, row["id"])
+            )
+            return {key: row[key] for key in ("id", "umo", "scene", "kind", "text", "path")}
+
+    def next_job(
+        self, wait: float, plugin: dict[str, Any], still_there: Callable[[], bool] = lambda: True
+    ) -> dict[str, Any] | None:
+        """The next thing to send, waiting for one if there is none yet.
+
+        Only for robots that are signed in, so that starting up costs no attempt.
+        A plugin that has gone away while waiting must not be given anything.
+        """
+        robots = [str(robot.get("id")) for robot in plugin.get("robots") or []]
+        deadline = time.monotonic() + min(max(wait, 0), MAX_WAIT_SECONDS)
+        with self.changed:
+            self.plugin = plugin
+            self.waiting += 1
+            try:
+                while True:
+                    if not still_there():
+                        return None
+                    job = self._claim(robots)
+                    remaining = deadline - time.monotonic()
+                    if job or remaining <= 0:
+                        return job
+                    self.changed.wait(remaining)
+            finally:
+                self.waiting -= 1
+                self.seen = self.clock()
+
+    def give_back(self, job_id: int) -> None:
+        """The job never reached the plugin."""
+        with self.changed, self._connect() as db, db:
+            db.execute(
+                "UPDATE jobs SET status = 'waiting' WHERE id = ? AND status = 'sending'", (job_id,)
+            )
+
+    def finish(self, job_id: int, *, ok: bool, uncertain: bool = False, error: str = "") -> None:
+        """What became of a job that next_job() handed out."""
+        now = self.clock()
+        error = " ".join(error.split())[:300]
+        with self.changed, self._connect() as db, db:
+            self.seen = now
+            job = db.execute(
+                "SELECT jobs.*, chats.platform FROM jobs LEFT JOIN chats USING (umo)"
+                " WHERE id = ? AND status IN ('sending', 'uncertain')",
+                (job_id,),
+            ).fetchone()
+            if job is None:
+                return
+            status, next_try, attempts, hold, problem = "waiting", 0.0, job["attempts"], 0.0, error
+            official = str(job["platform"] or "").startswith("qq_official")
+            if ok:
+                status, error, problem = "sent", "", ""
+            elif uncertain:
+                status, problem = "uncertain", ""
+            elif NO_PERMISSION.search(error):
+                hold, problem = now + PERMISSION_RETRY_SECONDS, PERMISSION_HINT
+            elif official and night_end(now):
+                hold, problem = night_end(now), NIGHT_HINT
+            else:
+                attempts += 1
+                if attempts > len(RETRY_SECONDS):
+                    status = "failed"
+                else:
+                    next_try = now + RETRY_SECONDS[attempts - 1]
+            db.execute(
+                "UPDATE jobs SET status = ?, next_try = ?, attempts = ?, error = ?, updated = ?"
+                " WHERE id = ?",
+                (status, next_try, attempts, error, now, job_id),
+            )
+            db.execute(
+                "UPDATE chats SET problem = ?, hold_until = ? WHERE umo = ?",
+                (problem, hold, job["umo"]),
+            )
+
+    def retry(self, job_id: int) -> None:
+        """Send something again because the user asked for it."""
+        now = self.clock()
+        with self.changed, self._connect() as db, db:
+            job = db.execute(
+                "SELECT umo FROM jobs WHERE id = ? AND status != 'sending'", (job_id,)
+            ).fetchone()
+            if job is None:
+                raise DownloadError("这条记录不存在，或者正在发送")
+            if not db.execute("SELECT 1 FROM chats WHERE umo = ?", (job["umo"],)).fetchone():
+                raise DownloadError("这个 QQ 会话已经移除")
+            db.execute(
+                "UPDATE jobs SET status = 'waiting', next_try = 0, attempts = 0, error = '',"
+                " created = ?, updated = ? WHERE id = ?",
+                (now, now, job_id),
+            )
+            db.execute("UPDATE chats SET problem = '', hold_until = 0 WHERE umo = ?", (job["umo"],))
+            self.changed.notify_all()
+
+    # -- for the settings page ---------------------------------------------
+
+    @property
+    def connected(self) -> bool:
+        return self.waiting > 0 or self.clock() - self.seen < CONNECTED_SECONDS
+
+    def status(self, limit: int = 60) -> dict[str, Any]:
+        with self.changed, self._connect() as db:
+            chats = [dict(row) for row in db.execute("SELECT * FROM chats ORDER BY created")]
+            records = [
+                dict(row)
+                for row in db.execute(
+                    "SELECT id, umo, member, kind, text, status, error, attempts, updated"
+                    " FROM jobs ORDER BY updated DESC, id DESC LIMIT ?",
+                    (limit,),
+                )
+            ]
+            counts = dict(db.execute("SELECT status, COUNT(*) FROM jobs GROUP BY status").fetchall())
+        labels = {chat["umo"]: chat["label"] for chat in chats}
+        for record in records:
+            record["label"] = labels.get(record["umo"], "已移除的会话")
+            record["text"] = record["text"][:80]
+        return {
+            "connected": self.connected,
+            "plugin": self.plugin if self.connected else {},
+            "send_media": self.send_media,
+            "chats": chats,
+            "records": records,
+            "counts": counts,
+        }

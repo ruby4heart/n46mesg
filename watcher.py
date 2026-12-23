@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import sqlite3
@@ -42,8 +43,17 @@ from reporting import (
 UTC = timezone.utc
 CHINA_STANDARD_TIME = timezone(timedelta(hours=8))
 DEFAULT_SERVICES = ("nogizaka", "hinatazaka")
+PROFILE_INTERVAL_SECONDS = 6 * 60 * 60
+CURSOR_STEP = timedelta(hours=1)
 DeliveryCallback = Callable[[str, dict[str, Any], dict[str, Any]], None]
 NotificationCallback = Callable[[str], None]
+
+
+def cursor_is_stale(cursor: str, queried_at: str) -> bool:
+    try:
+        return parse_timestamp(queried_at) - parse_timestamp(cursor) >= CURSOR_STEP
+    except (argparse.ArgumentTypeError, ValueError):
+        return True
 
 
 @dataclass(frozen=True)
@@ -215,11 +225,10 @@ class WatchState:
             services = data["services"]
             service = services.setdefault(service_id, {"groups": {}})
             groups = service.setdefault("groups", {})
-            group = groups.setdefault(
-                str(group_id),
-                {"cursor": initial_cursor, "delivered_ids": []},
-            )
-            self._write(data)
+            if str(group_id) not in groups:
+                groups[str(group_id)] = {"cursor": initial_cursor, "delivered_ids": []}
+                self._write(data)
+            group = groups[str(group_id)]
             return {
                 "cursor": str(group.get("cursor", initial_cursor)),
                 "delivered_ids": [int(value) for value in group.get("delivered_ids", [])],
@@ -921,6 +930,7 @@ class BackgroundWatcher:
         token_expiry_notification: NotificationCallback | None = None,
         report_store: DailyReportStore | None = None,
         report_delivery: NotificationCallback | None = None,
+        renews_itself: Callable[[str], bool] = lambda service_id: False,
     ) -> None:
         self.root = root
         self.config_path = root / "config.local.json"
@@ -930,6 +940,11 @@ class BackgroundWatcher:
         self.token_expiry_notification = token_expiry_notification or notification
         self.report_delivery = report_delivery or notification
         self.delivery_targets = delivery_targets or (lambda: [])
+        self.renews_itself = renews_itself
+        # Called once when a site cannot be read until the user signs in again.
+        self.sign_in_needed: NotificationCallback | None = None
+        # Called for each message that is complete, before it goes to Telegram.
+        self.message_ready: DeliveryCallback | None = None
         # Set by the desktop program to announce messages as they arrive.
         self.new_messages: Callable[[str, dict[str, Any], list[dict[str, Any]]], None] | None = None
         self.client_factory = client_factory
@@ -944,6 +959,7 @@ class BackgroundWatcher:
         self.run_lock = threading.Lock()
         self.status_lock = threading.RLock()
         self.thread: threading.Thread | None = None
+        self.profiles_due: dict[tuple[str, int], float] = {}
         self.runtime: dict[str, Any] = {
             "running": False,
             "cycle_running": False,
@@ -1127,6 +1143,16 @@ class BackgroundWatcher:
         if self._notify(message, notification):
             self.state.mark_notice(key)
 
+    def _report_sign_in_needed(self, service_id: str, key: str, message: str) -> None:
+        self._notify_once(key, message)
+        if self.sign_in_needed is None or self.state.has_notice(f"{key}:here"):
+            return
+        self.state.mark_notice(f"{key}:here")
+        try:
+            self.sign_in_needed(f"{get_service_profile(service_id).name}的登录已失效，请打开程序重新登录。")
+        except Exception as exc:
+            print(f"登录提醒失败：{exc}")
+
     @staticmethod
     def _token_notice_id(token: str) -> str:
         return hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
@@ -1275,6 +1301,14 @@ class BackgroundWatcher:
         expiry_text = format_timestamp(expiry) if expiry else ""
         notice_id = self._token_notice_id(token)
         now = datetime.now(tz=UTC)
+        if expiry and expiry <= now and self.renews_itself(service_id):
+            self._set_service_status(
+                service_id,
+                state="renewing",
+                token_expires_at=expiry_text,
+                last_error="登录已到期，正在自动续期",
+            )
+            return
         if expiry and expiry <= now:
             error = f"{profile.name} Message Token 已过期，请重新登录"
             self._set_service_status(
@@ -1283,7 +1317,8 @@ class BackgroundWatcher:
                 token_expires_at=expiry_text,
                 last_error=error,
             )
-            self._notify_once(
+            self._report_sign_in_needed(
+                service_id,
                 f"{service_id}:{notice_id}:expired",
                 (
                     f"{profile.name} Message Token 已过期，该站点抓取已暂停。\n"
@@ -1295,7 +1330,7 @@ class BackgroundWatcher:
         if expiry:
             remaining = expiry - now
             warning_minutes = 5
-            if remaining <= timedelta(minutes=warning_minutes):
+            if remaining <= timedelta(minutes=warning_minutes) and not self.renews_itself(service_id):
                 self._notify_once(
                     f"{service_id}:{notice_id}:{warning_minutes}m",
                     (
@@ -1345,13 +1380,34 @@ class BackgroundWatcher:
                 checked_at=format_timestamp(datetime.now(tz=UTC)),
             )
             if state == "token_expired":
-                self._notify_once(
+                self._report_sign_in_needed(
+                    service_id,
                     f"{service_id}:{notice_id}:401",
                     (
                         f"{profile.name} Message Token 已失效，该站点抓取已暂停。\n"
                         f"请在 sakamichimsg 窗口中点击“登录{profile.name}”重新登录。"
                     ),
                 )
+
+    def _save_profiles(
+        self,
+        client: ApiClient,
+        archive: Archive,
+        service_id: str,
+        group: dict[str, Any],
+    ) -> None:
+        """Keep name and picture of a member; they hardly ever change."""
+        key = (service_id, int(group["id"]))
+        if time.monotonic() < self.profiles_due.get(key, 0.0):
+            return
+        try:
+            members = client.members()
+        except DownloadError:
+            if not (archive.root / "group.json").exists():
+                archive.save_group_info(group, [])
+            return
+        archive.save_group_info(group, members)
+        self.profiles_due[key] = time.monotonic() + PROFILE_INTERVAL_SECONDS
 
     def _poll_group(
         self,
@@ -1364,11 +1420,7 @@ class BackgroundWatcher:
         config = self._config(token, service_id, group_id)
         client = self.client_factory(config)
         archive = Archive(config.output, group_id)
-        try:
-            members = client.members()
-        except DownloadError:
-            members = []
-        archive.save_group_info(group, members)
+        self._save_profiles(client, archive, service_id, group)
         initial = format_timestamp(
             datetime.now(tz=UTC) - timedelta(hours=settings.initial_lookback_hours)
         )
@@ -1387,10 +1439,13 @@ class BackgroundWatcher:
                 key=message_sort_key,
             )
             if not page:
+                # Asking again from the old position gives the same empty answer,
+                # so moving it on now and then is enough.
                 queried_at = data.get("queried_at")
-                if isinstance(queried_at, str):
+                if isinstance(queried_at, str) and cursor_is_stale(cursor, queried_at):
                     self.state.set_cursor(service_id, group_id, queried_at)
                 break
+            archived = False
             updated_values: list[str] = []
             for message in page:
                 updated = message.get("updated_at") or message.get("published_at")
@@ -1406,6 +1461,7 @@ class BackgroundWatcher:
                     continue
                 if self.failures.is_active_identity(service_id, group_id, message_id):
                     continue
+                archived = True
                 try:
                     self._process_message(
                         service_id,
@@ -1441,7 +1497,8 @@ class BackgroundWatcher:
                 delivered.add(message_id)
                 self._record_report_metric("message", service_id, group, message)
                 received.append(message)
-            archive.export()
+            if archived:
+                archive.export()
             if updated_values:
                 cursor = next_timestamp(max(updated_values))
                 self.state.set_cursor(service_id, group_id, cursor)
@@ -1509,6 +1566,11 @@ class BackgroundWatcher:
             and not str(message.get("translation_zh", "")).strip()
         ):
             raise PipelineStageError("translation", "消息尚未完成中文翻译")
+        if self.message_ready:
+            try:
+                self.message_ready(service_id, group, message)
+            except Exception as exc:
+                print(f"无法把消息交给 QQ 机器人：{exc}")
         if settings.send_telegram:
             if stage_callback:
                 stage_callback("telegram")
@@ -1620,11 +1682,7 @@ class BackgroundWatcher:
                 config = self._config(token, service_id, group_id)
                 client = self.client_factory(config)
                 archive = Archive(config.output, group_id)
-                try:
-                    members = client.members()
-                except DownloadError:
-                    members = []
-                archive.save_group_info(group, members)
+                self._save_profiles(client, archive, service_id, group)
                 translator = self.translator_factory(retry_settings.translation)
 
                 def update_stage(stage: str) -> None:

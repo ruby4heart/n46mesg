@@ -18,14 +18,37 @@ function Wait-Until([scriptblock]$Condition, [int]$Seconds, [string]$Failure) {
 $installer = Start-Process $setup "/S" -Wait -PassThru
 if ($installer.ExitCode -ne 0) { throw "The setup program failed with exit code $($installer.ExitCode)" }
 
-$app = Start-Process (Join-Path $program "sakamichimsg.exe") -PassThru
+$run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+$exe = Join-Path $program "sakamichimsg.exe"
+function Get-Startup { (Get-ItemProperty -Path $run -ErrorAction SilentlyContinue).sakamichimsg }
+function Get-Running { @(Get-Process sakamichimsg -ErrorAction SilentlyContinue) }
+if ((Get-Startup) -ne "`"$exe`" --minimized") { throw "The setup program registered this start: $(Get-Startup)" }
+
+# The way Windows starts it after signing in: a tray icon and nothing else.
+$app = Start-Process $exe "--minimized" -PassThru
 try {
-    # Only the page's own script asks for this, so the window has shown and run it.
-    Wait-Until { (Test-Path $log) -and (Select-String -Quiet -SimpleMatch "GET /api/library " $log) } 90 "The window did not load the page"
-    Start-Sleep -Seconds 5
+    Wait-Until { (Test-Path $log) -and (Select-String -Quiet -SimpleMatch "http://127.0.0.1:" $log) } 60 "The background did not start"
+    Start-Sleep -Seconds 8
     $app.Refresh()
-    if ($app.HasExited) { throw "The program ended with exit code $($app.ExitCode)" }
-    Write-Host "Window: '$($app.MainWindowTitle)'"
+    if ($app.HasExited) { throw "The background ended with exit code $($app.ExitCode)" }
+    if ((Get-Running).Count -ne 1) { throw "Starting with Windows opened a window" }
+    $cpu = $app.TotalProcessorTime.TotalSeconds
+    Start-Sleep -Seconds 10
+    $app.Refresh()
+    Write-Host ("Background: {0:N0} MB private, {1:N0} MB working set, {2:N2} s of processor time in 10 s, priority {3}" -f ($app.PrivateMemorySize64 / 1MB), ($app.WorkingSet64 / 1MB), ($app.TotalProcessorTime.TotalSeconds - $cpu), $app.PriorityClass)
+    if ($app.PriorityClass -ne "BelowNormal") { throw "The background does not give way to other programs" }
+
+    # Opening the program again shows the window of the copy that is running.
+    $second = Start-Process $exe -PassThru -Wait
+    if ($second.ExitCode -ne 0) { throw "The second start failed with exit code $($second.ExitCode)" }
+    # Only the page's own script asks for this, so the window has shown and run it.
+    Wait-Until { Select-String -Quiet -SimpleMatch "GET /api/library " $log } 90 "The window did not load the page"
+    Start-Sleep -Seconds 5
+    $window = Get-Running | Where-Object Id -ne $app.Id
+    if (-not $window) { throw "There is no window" }
+    Write-Host "Window: '$($window.MainWindowTitle)'"
+    $app.Refresh()
+    if ($app.PriorityClass -ne "Normal") { throw "The open window is slowed down" }
 } finally {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $bitmap = [Drawing.Bitmap]::new([Windows.Forms.Screen]::PrimaryScreen.Bounds.Width, [Windows.Forms.Screen]::PrimaryScreen.Bounds.Height)
@@ -37,13 +60,22 @@ try {
         $bitmap.Save($jpeg, [Drawing.Imaging.ImageFormat]::Jpeg)
         [Convert]::ToBase64String($jpeg.ToArray()) -split "(.{4000})" | Where-Object { $_ } | ForEach-Object { Write-Host "JPEG:$_" }
     }
+    # Closing the window frees its memory but keeps the background.
+    if ($window) {
+        $null = $window.CloseMainWindow()
+        try { Wait-Until { $window.Refresh(); $window.HasExited } 20 "The window did not close" } catch { $problem = $_ }
+        $app.Refresh()
+        if ($app.HasExited) { $problem = "Closing the window ended the background" }
+    }
     if (Test-Path $log) { Get-Content -Encoding utf8 $log | Write-Host }
     Stop-Process -InputObject $app -Force -ErrorAction SilentlyContinue
 }
+if ($problem) { throw $problem }
 if (Select-String -Quiet "WebView2 initialization failed|Traceback|无法" $log -Encoding utf8) { throw "The program reported a problem" }
 
 $app.WaitForExit()
 Start-Process (Join-Path $program "uninstall.exe") "/S" -Wait
 Wait-Until { -not (Test-Path $program) } 30 "The program was not uninstalled"
+if (Get-Startup) { throw "The program would still start with Windows" }
 if (-not (Test-Path $log)) { throw "Uninstalling removed the user's data" }
 Write-Host "Installed, opened and uninstalled."

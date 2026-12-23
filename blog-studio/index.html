@@ -194,6 +194,7 @@
 
     <script src="/ui/widgets.js"></script>
     <script>connectMenus(); leaveBrowserBehind();</script>
+    <script>if (parent.countWork) window.fetch = parent.countWork(window.fetch.bind(window));</script>
     <script src="./app.js?v=20260731-http-download-1" defer></script>
     <script src="./cloudflare-patch.js" defer></script>
   </body>

@@ -120,11 +120,15 @@ def validate_token(token: str) -> None:
 
 
 def atomic_write_json(path: Path, data: Any) -> None:
+    text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    try:
+        if path.read_text(encoding="utf-8") == text:
+            return  # the background repeats most of its writes unchanged
+    except (OSError, UnicodeDecodeError):
+        pass
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(
-        json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    temporary.write_text(text, encoding="utf-8")
     temporary.replace(path)
 
 
@@ -442,6 +446,23 @@ class Archive:
         messages.sort(key=message_sort_key)
         return messages
 
+    def _media_names(self) -> dict[str, str]:
+        """File name of each finished download, by name without its extension.
+
+        Looking for the files of one message at a time would read the whole
+        directory again for every message.
+        """
+        names: dict[str, str] = {}
+        try:
+            entries = sorted(entry.name for entry in os.scandir(self.media_dir))
+        except OSError:
+            return names
+        for name in entries:
+            stem, _, extension = name.partition(".")
+            if extension and not extension.endswith("part"):
+                names.setdefault(stem, name)
+        return names
+
     def export(self) -> int:
         messages = self.all_messages()
         atomic_write_json(self.root / "messages.json", messages)
@@ -459,6 +480,7 @@ class Archive:
             "file_local",
             "thumbnail_local",
         ]
+        local = self._media_names()
         csv_path = self.root / "messages.csv"
         temporary = csv_path.with_suffix(".csv.tmp")
         with temporary.open("w", encoding="utf-8-sig", newline="") as handle:
@@ -468,11 +490,8 @@ class Archive:
                 row = {field: message.get(field, "") for field in fields}
                 message_id = int(message["id"])
                 for key in MEDIA_KEYS:
-                    candidates = list(self.media_dir.glob(f"{message_id}_{key}.*"))
-                    candidates = [p for p in candidates if p.suffix != ".part"]
-                    row[f"{key}_local"] = (
-                        str(candidates[0].relative_to(self.root)) if candidates else ""
-                    )
+                    name = local.get(f"{message_id}_{key}")
+                    row[f"{key}_local"] = str(Path("media") / name) if name else ""
                 writer.writerow(row)
         temporary.replace(csv_path)
         return len(messages)

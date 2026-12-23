@@ -91,7 +91,7 @@ def main(part):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     import webview
 
-    import desktop
+    import main_window
     import server
 
     home = Path(os.environ["SAKAMICHIMSG_HOME"])
@@ -100,7 +100,7 @@ def main(part):
         port = probe.getsockname()[1]
     service = server.LocalService(port=port)
     service.start(watch=False)
-    app = desktop.DesktopApp(webview, service.url, start_hidden=False)
+    app = main_window.MainWindow(webview, service.url)
     problems = []
 
     def run_check():
@@ -112,7 +112,7 @@ def main(part):
         finally:
             app.quit()
 
-    app._start_tray = run_check
+    app._listen = run_check
     app.run()
     service.stop()
     print("\n".join(problems))

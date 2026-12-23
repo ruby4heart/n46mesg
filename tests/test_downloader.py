@@ -1,5 +1,7 @@
 import argparse
+import csv
 import json
+import os
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -119,6 +121,33 @@ class ArchiveTests(unittest.TestCase):
                 (Path(directory) / "messages.json").read_text(encoding="utf-8")
             )
             self.assertEqual([item["id"] for item in exported], [1, 2])
+
+    def test_export_names_finished_downloads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = nd.Archive(Path(directory), 56)
+            for message_id in (1, 11):
+                archive.save_message({"id": message_id, "group_id": 56, "text": ""})
+            media = Path(directory) / "media"
+            media.mkdir(exist_ok=True)
+            for name in ("11_file.jpg", "11_file.jpg.part", "11_thumbnail.png", "1_file.mp4.part"):
+                (media / name).write_bytes(b"x")
+            archive.export()
+            with (Path(directory) / "messages.csv").open(encoding="utf-8-sig", newline="") as file:
+                rows = {row["id"]: row for row in csv.DictReader(file)}
+        self.assertEqual(rows["11"]["file_local"], str(Path("media") / "11_file.jpg"))
+        self.assertEqual(rows["11"]["thumbnail_local"], str(Path("media") / "11_thumbnail.png"))
+        self.assertEqual(rows["1"]["file_local"], "")
+
+    def test_unchanged_file_is_not_written_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            nd.atomic_write_json(path, {"名前": 1})
+            os.utime(path, (1, 1))
+            nd.atomic_write_json(path, {"名前": 1})
+            self.assertEqual(path.stat().st_mtime, 1)
+            nd.atomic_write_json(path, {"名前": 2})
+            self.assertEqual(nd.load_json(path), {"名前": 2})
+            self.assertGreater(path.stat().st_mtime, 1)
 
     def test_first_run_requires_start(self):
         with tempfile.TemporaryDirectory() as directory:

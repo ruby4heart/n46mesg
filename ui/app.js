@@ -250,6 +250,21 @@ function renderReceiving() {
   if (!toggle.disabled) toggle.checked = enabled;
 }
 
+function renderStartup(startup) {
+  $("startupSetting").hidden = !startup.supported;
+  $("startupSwitch").checked = startup.enabled;
+}
+
+async function setStartup(enabled) {
+  try {
+    renderStartup(await post("/api/app/startup", { enabled }));
+    toast(enabled ? "以后登录 Windows 后会自动在后台接收" : "不再随 Windows 启动");
+  } catch (error) {
+    $("startupSwitch").checked = !enabled;
+    toast(error.message, "error");
+  }
+}
+
 async function setReceiving(enabled) {
   const toggle = $("receiveSwitch");
   toggle.disabled = true;
@@ -1292,6 +1307,8 @@ function connectEvents() {
     void post("/api/library/notifications", { enabled: event.target.checked })
       .catch((error) => toast(error.message, "error"));
   });
+  $("startupSwitch").addEventListener("change", (event) => void setStartup(event.target.checked));
+  connectQq();
   $("nickname").addEventListener("input", () => {
     app.nickname = $("nickname").value.trim();
     localStorage.setItem(NICKNAME_STORAGE, app.nickname);
@@ -1323,6 +1340,7 @@ async function start() {
     const [watch, status] = await Promise.all([localApi("/api/watch/status"), localApi("/api/status")]);
     app.watch = watch;
     $("appVersion").textContent = status.version;
+    renderStartup(await localApi("/api/app/startup"));
     await refreshBlogShelf();
     await refreshLibrary();
   } catch (error) {
@@ -1331,7 +1349,10 @@ async function start() {
   renderReceiving();
   goTo("home");
   $("splash").classList.add("done");
-  window.setInterval(() => void refreshLibrary().catch(() => {}), 5000);
+  window.setInterval(() => {
+    void refreshLibrary().catch(() => {});
+    if ($("qqChats").offsetParent) void refreshQq().catch(() => {});
+  }, 5000);
 }
 
 void start();

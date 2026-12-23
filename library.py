@@ -52,6 +52,11 @@ def message_kind(message: dict[str, Any], file_name: str) -> str:
     return "photo" if file_name else "text"
 
 
+def fill_nickname(text: str, *, translated: bool) -> str:
+    """The site puts the subscriber's nickname at this mark."""
+    return text.replace("%%%", "你" if translated else "あなた")
+
+
 @dataclass
 class GroupArchive:
     """Messages of one member, kept in memory and refreshed when files change."""
@@ -158,6 +163,17 @@ class ReaderState:
                 marks[key] = published_at
                 atomic_write_json(self.path, data)
 
+    def first(self, event: str) -> bool:
+        """Whether this happens for the first time, which is then remembered."""
+        with self.lock:
+            data = self._load()
+            seen = data.setdefault("seen", [])
+            if event in seen:
+                return False
+            seen.append(event)
+            atomic_write_json(self.path, data)
+            return True
+
     @property
     def notifications(self) -> bool:
         return self._load().get("notifications") is not False
@@ -181,6 +197,11 @@ class MessageLibrary:
         self.fetch = fetch
         self.lock = threading.RLock()
         self.groups: dict[Path, GroupArchive] = {}
+
+    def release(self) -> None:
+        """Forget the messages held for a window that has been closed."""
+        with self.lock:
+            self.groups.clear()
 
     # -- archive discovery -------------------------------------------------
 

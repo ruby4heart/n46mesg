@@ -10,8 +10,11 @@ import mimetypes
 import os
 import re
 import secrets
+import select
 import shutil
+import socket
 import sqlite3
+import sys
 import threading
 import time
 import webbrowser
@@ -25,10 +28,11 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, unquote, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import Request, getproxies, urlopen
 
+import autostart
 from app_paths import DATA_ROOT, RESOURCE_ROOT
-from library import MessageLibrary, blog_entry_detail
+from library import MessageLibrary, blog_entry_detail, fill_nickname, message_kind
 from nogizaka_downloader import (
     SERVICE_PROFILES,
     ApiClient,
@@ -38,12 +42,14 @@ from nogizaka_downloader import (
     download_page_media,
     format_timestamp,
     get_service_profile,
+    load_json,
     next_timestamp,
     parse_timestamp,
     token_expiry,
     validate_token,
     visible_groups,
 )
+from qq_bot import PLUGIN_NAME, QqBotQueue, message_parts, plugin_archive
 from secure_store import DPAPI_SECRET_MARKER, TokenStoreError, TokenVault
 from watcher import BackgroundWatcher, TranslationClient, WatchSettings
 from reporting import (
@@ -82,7 +88,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.3.0"
 DOWNLOAD_ROOT = ROOT / "downloads"
 LOCAL_CONFIG_PATH = ROOT / "config.local.json"
 TOKEN_VAULT = TokenVault(ROOT / "state" / "message-tokens.dpapi.json")
@@ -639,6 +645,9 @@ BLOG_MANAGER: BlogRssManager | None = None
 BLOG_MANAGER_LOCK = threading.RLock()
 # Set by the desktop program so that a second launch can raise its window.
 SHOW_WINDOW: Callable[[], None] | None = None
+# Set by the desktop program: shows a message and its title beside the tray.
+DESKTOP_NOTICE: Callable[[str, str], None] | None = None
+QQ_BOT = QqBotQueue(ROOT / "state" / "qq-bot.sqlite3")
 CONFIG_WRITE_LOCK = threading.RLock()
 
 
@@ -2663,7 +2672,9 @@ def get_background_watcher() -> BackgroundWatcher:
                 token_expiry_notification=watcher_token_expiry_warning_notification,
                 report_store=DAILY_REPORT_STORE,
                 report_delivery=watcher_daily_report_notification,
+                renews_itself=lambda service_id: get_token_maintenance().renews_itself(service_id),
             )
+            WATCHER.message_ready = queue_for_qq
         return WATCHER
 
 
@@ -2677,6 +2688,17 @@ def validate_automatic_message_token(service_id: str, token: str) -> dict[str, A
     }
 
 
+def service_reachable(service_id: str) -> bool:
+    """Whether the site answers at all; right after starting there may be no network."""
+    address = urlparse(get_service_profile(service_id).origin)
+    try:
+        with socket.create_connection((address.hostname, address.port or 443), timeout=8):
+            return True
+    except OSError:
+        # Behind a proxy only the proxy itself can be reached directly.
+        return bool(getproxies().get("https"))
+
+
 def get_token_maintenance() -> TokenMaintenanceManager:
     global TOKEN_MAINTENANCE
     with TOKEN_MAINTENANCE_LOCK:
@@ -2687,6 +2709,7 @@ def get_token_maintenance() -> TokenMaintenanceManager:
                 config_provider=load_local_config,
                 validator=validate_automatic_message_token,
                 notification=watcher_token_expiry_warning_notification,
+                reachable=service_reachable,
             )
         return TOKEN_MAINTENANCE
 
@@ -3307,6 +3330,148 @@ def library_overview() -> dict[str, Any]:
     )
 
 
+def qq_parts(
+    service_id: str, group: dict[str, Any], message: dict[str, Any], *, media: bool
+) -> list[dict[str, str]]:
+    """A message the way it appears in QQ."""
+    message = message | {
+        "text": fill_nickname(str(message.get("text") or ""), translated=False),
+        "translation_zh": fill_nickname(str(message.get("translation_zh") or ""), translated=True),
+    }
+    path = telegram_media_path(int(group["id"]), int(message["id"]), service_id)
+    kind = message_kind(message, path.name if path else str(message.get("file") or ""))
+    text = telegram_message_text(message, str(group.get("name") or ""), service_id)
+    if kind != "text" and not (media and path):
+        name = {"photo": "照片", "video": "视频", "audio": "语音"}[kind]
+        text += f"\n（{name}可在电脑上的程序里查看）"
+    return message_parts(text, path if media else None, kind)
+
+
+def queue_for_qq(service_id: str, group: dict[str, Any], message: dict[str, Any]) -> None:
+    """Called by the watcher for every message that is complete."""
+    if not QQ_BOT.has_chats():
+        return
+    QQ_BOT.enqueue(
+        f"{service_id}:{group['id']}:{message['id']}",
+        str(group.get("name") or ""),
+        parse_timestamp(str(message.get("published_at") or "")).timestamp(),
+        qq_parts(service_id, group, message, media=QQ_BOT.send_media),
+    )
+
+
+def newest_for_qq(name: str) -> list[dict[str, str]]:
+    """The newest message of a member whose name contains these characters."""
+    wanted = "".join(name.split()).casefold()
+    members = [item for item in LIBRARY.overview({})["members"] if item["latest"]]
+    LIBRARY.release()
+    if not members:
+        return message_parts("电脑上还没有接收到任何消息。", None, "text")
+    found = [item for item in members if wanted in "".join(item["name"].split()).casefold()]
+    if not found:
+        names = "、".join(item["name"] for item in members)
+        return message_parts(f"没有找到“{name}”。可以查询：{names}", None, "text")
+    item = found[0]
+    latest = item["latest"]
+    paths = [
+        root / "metadata" / f"{latest['id']}.json"
+        for root in archive_roots(item["service_id"], item["group_id"])
+    ]
+    message = load_json(next(path for path in paths if path.is_file()))
+    group = {"id": item["group_id"], "name": item["name"]}
+    return qq_parts(item["service_id"], group, message, media=QQ_BOT.send_media)
+
+
+def qq_status_text() -> str:
+    status = get_background_watcher().status()
+    lines = ["接收新消息：" + ("运行中" if status.get("running") else "已停止")]
+    checked = str(status.get("last_cycle_finished") or "")
+    if checked:
+        local = parse_timestamp(checked).astimezone(timezone(timedelta(hours=8)))
+        lines.append(f"上次检查：{local:%m-%d %H:%M}（北京时间）")
+    for service_id, service in (status.get("services") or {}).items():
+        if service.get("last_error"):
+            lines.append(f"{get_service_profile(service_id).name}：{service['last_error']}")
+    return "\n".join(lines)
+
+
+QQ_HELP = (
+    "/坂道 最新　　　　最新一条消息\n"
+    "/坂道 最新 名字　　这位成员的最新消息\n"
+    "/坂道 状态　　　　接收是否正常\n"
+    "/坂道 订阅　　　　把新消息发到这里"
+)
+
+
+def qq_command(body: dict[str, Any]) -> list[dict[str, str]]:
+    """Answer to a command that somebody sent to the robot."""
+    umo = str(body.get("umo") or "")
+    command, _, argument = str(body.get("text") or "").strip().partition(" ")
+    argument = argument.strip()
+    if command == "订阅":
+        state, is_new = QQ_BOT.request_chat(
+            umo,
+            argument or str(body.get("name") or ""),
+            str(body.get("platform") or ""),
+            str(body.get("scene") or ""),
+        )
+        if is_new and DESKTOP_NOTICE:
+            DESKTOP_NOTICE("有 QQ 会话想接收新消息，请到“设置 → QQ 机器人”里允许。", "QQ 机器人")
+        answer = {
+            "pending": "已收到。请在电脑上打开程序，到“设置 → QQ 机器人”里允许，之后新消息会发到这里。",
+            "on": "这里已经订阅，新消息会自动发过来。",
+            "off": "推送已在程序里暂停，请到“设置 → QQ 机器人”里重新打开。",
+        }[state]
+        return message_parts(answer, None, "text")
+    chat = QQ_BOT.chat(umo)
+    if chat is None:
+        return message_parts("这里还没有订阅。请先发送：/坂道 订阅", None, "text")
+    if chat["state"] == "pending":
+        return message_parts("还在等待允许，请到电脑程序的“设置 → QQ 机器人”里确认。", None, "text")
+    if chat["state"] == "off":
+        return message_parts("这里的推送已在电脑上的程序里暂停。", None, "text")
+    if command in {"最新", "最近"}:
+        return newest_for_qq(argument)
+    if command == "状态":
+        return message_parts(qq_status_text(), None, "text")
+    return message_parts(QQ_HELP, None, "text")
+
+
+def for_qq_plugin(part: dict[str, Any]) -> dict[str, Any]:
+    """Add an address, for an AstrBot that cannot open the file itself (Docker)."""
+    if part.get("path"):
+        relative = Path(part["path"]).resolve().relative_to(DOWNLOAD_ROOT.resolve())
+        return part | {"url": "/archive/" + "/".join(quote(item) for item in relative.parts)}
+    return part | {"url": ""}
+
+
+def handle_qq_plugin(action: str, body: dict[str, Any]) -> dict[str, Any]:
+    if action == "result":
+        QQ_BOT.finish(
+            int(body.get("id") or 0),
+            ok=body.get("ok") is True,
+            uncertain=body.get("uncertain") is True,
+            error=str(body.get("error") or ""),
+        )
+        return {"ok": True}
+    if action == "command":
+        return {"parts": [for_qq_plugin(part) for part in qq_command(body)]}
+    raise DownloadError("不支持的操作")
+
+
+def change_qq_settings(body: dict[str, Any]) -> dict[str, Any]:
+    if "send_media" in body:
+        QQ_BOT.set_send_media(body["send_media"] is True)
+    if "umo" in body:
+        QQ_BOT.change_chat(str(body["umo"]), str(body.get("action") or ""))
+    if "retry" in body:
+        QQ_BOT.retry(int(body["retry"]))
+    return QQ_BOT.status()
+
+
+def startup_status() -> dict[str, bool]:
+    return {"supported": autostart.supported(), "enabled": autostart.is_enabled()}
+
+
 def library_messages(params: dict[str, list[str]]) -> dict[str, Any]:
     def value(name: str, default: str = "") -> str:
         return params.get(name, [default])[0]
@@ -3382,9 +3547,19 @@ def static_file_path(url_path: str) -> Path:
 class Handler(BaseHTTPRequestHandler):
     server_version = f"sakamichimsg-local/{APP_VERSION}"
 
+    logged: set[str] = set()
+
+    def log_request(self, code: Any = "-", size: Any = "-") -> None:
+        """The window asks for the same things all the time; note each only once."""
+        request = f"{self.command} {self.path.split('?', 1)[0]}"
+        if int(code) < 400:
+            if request in self.logged or not self.path.startswith("/api/"):
+                return
+            self.logged.add(request)
+        print(f"{datetime.now():%m-%d %H:%M:%S} {request} {int(code)}")
+
     def log_message(self, format_string: str, *args: Any) -> None:
-        path = self.path.split("?", 1)[0]
-        print(f"{self.address_string()} - {format_string % ((args[0].split('?')[0],) + args[1:])}")
+        print(f"{datetime.now():%m-%d %H:%M:%S} {format_string % args}")
 
     def _host_allowed(self) -> bool:
         host = self.headers.get("Host", "").split(":", 1)[0].strip("[]").lower()
@@ -3436,6 +3611,17 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, library_overview())
             elif parsed.path == "/api/library/messages":
                 self._json(HTTPStatus.OK, library_messages(parse_qs(parsed.query)))
+            elif parsed.path == "/api/qq":
+                self._json(HTTPStatus.OK, QQ_BOT.status())
+            elif parsed.path == "/api/qq/plugin.zip":
+                self._send_attachment(
+                    plugin_archive(RESOURCE_ROOT / "astrbot-plugin"),
+                    f"{PLUGIN_NAME}.zip",
+                    "application/zip",
+                    1,
+                )
+            elif parsed.path == "/api/app/startup":
+                self._json(HTTPStatus.OK, startup_status())
             elif parsed.path == "/api/library/avatar":
                 params = parse_qs(parsed.query)
                 self._send_file(
@@ -3857,6 +4043,16 @@ class Handler(BaseHTTPRequestHandler):
                     service_id=service_id,
                 )
                 self._json(HTTPStatus.OK, result)
+            elif parsed.path == "/api/qq":
+                self._json(HTTPStatus.OK, change_qq_settings(body))
+            elif parsed.path == "/api/qq/plugin/next":
+                self._send_qq_job(body)
+            elif parsed.path.startswith("/api/qq/plugin/"):
+                action = parsed.path.removeprefix("/api/qq/plugin/")
+                self._json(HTTPStatus.OK, handle_qq_plugin(action, body))
+            elif parsed.path == "/api/app/startup":
+                autostart.set_enabled(body.get("enabled") is True)
+                self._json(HTTPStatus.OK, startup_status())
             elif parsed.path == "/api/app/show":
                 if SHOW_WINDOW is None:
                     self._error(HTTPStatus.CONFLICT, "当前没有桌面窗口")
@@ -4066,6 +4262,29 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _still_connected(self) -> bool:
+        """Whether the other side is still waiting for the answer."""
+        try:
+            if not select.select([self.connection], [], [], 0)[0]:
+                return True
+            return bool(self.connection.recv(1, socket.MSG_PEEK))
+        except OSError:
+            return False
+
+    def _send_qq_job(self, body: dict[str, Any]) -> None:
+        plugin = body.get("plugin")
+        job = QQ_BOT.next_job(
+            float(body.get("wait") or 0),
+            plugin if isinstance(plugin, dict) else {},
+            self._still_connected,
+        )
+        try:
+            self._json(HTTPStatus.OK, {"job": for_qq_plugin(job) if job else None})
+        except OSError:
+            if job:
+                QQ_BOT.give_back(job["id"])
+            raise
+
     def _send_attachment(
         self,
         data: bytes,
@@ -4107,6 +4326,11 @@ class Handler(BaseHTTPRequestHandler):
 class LocalHttpServer(ThreadingHTTPServer):
     # On Windows this option would let a second copy share the port unnoticed.
     allow_reuse_address = os.name != "nt"
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        # A window that is closed does not wait for its last answers.
+        if not isinstance(sys.exception(), ConnectionError):
+            super().handle_error(request, client_address)
 
 
 class ServiceStartError(RuntimeError):

@@ -1,6 +1,9 @@
 import io
+import subprocess
+import sys
 import tempfile
 import threading
+import time
 import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -8,8 +11,14 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import app_paths
+import background
 import desktop
+import desktop_common
+import main_window
 import server
+
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class FakeEvent:
@@ -64,31 +73,42 @@ class FakeTray:
         self.notices.append((title, message))
 
 
-class DesktopAppTests(unittest.TestCase):
+class MainWindowTests(unittest.TestCase):
     def setUp(self):
         self.webview = FakeWebview()
-        self.app = desktop.DesktopApp(self.webview, "http://127.0.0.1:5173/", start_hidden=False)
+        self.app = main_window.MainWindow(self.webview, "http://127.0.0.1:5173/")
         self.window = self.app.window
 
-    def test_closing_the_window_keeps_running_in_the_tray(self):
-        self.app.tray = FakeTray()
-        for _ in range(2):
-            self.assertEqual(self.window.events.closing.fire(), [False])
-        self.assertEqual(self.window.calls, ["hide", "hide"])
-        self.assertEqual(len(self.app.tray.notices), 1)
-
-    def test_closing_the_window_quits_when_nothing_could_bring_it_back(self):
+    def test_closing_the_window_ends_it(self):
         self.assertEqual(self.window.events.closing.fire(), [True])
-        self.app.tray = FakeTray()
-        with patch.object(desktop, "windows_is_shutting_down", return_value=True):
-            self.assertEqual(self.window.events.closing.fire(), [True])
         self.assertEqual(self.window.calls, [])
 
-    def test_quit_closes_the_window(self):
-        self.app.tray = FakeTray()
+    def test_unfinished_work_is_completed_in_the_background(self):
+        api = self.window.options["js_api"]
+        api.set_unfinished(True)
+        self.assertEqual(self.window.events.closing.fire(), [False])
+        self.app.show()
+        api.set_unfinished(False)
+        self.assertEqual(self.window.calls, ["hide", "show"])
+        api.set_unfinished(True)
+        self.assertEqual(self.window.events.closing.fire(), [False])
+        api.set_unfinished(False)
+        self.assertEqual(self.window.calls[2:], ["hide", "destroy"])
+        self.assertEqual(self.window.events.closing.fire(), [True])
+
+    def test_nothing_delays_quitting_or_shutting_down(self):
+        self.app.set_unfinished(True)
+        with patch.object(main_window, "windows_is_shutting_down", return_value=True):
+            self.assertEqual(self.window.events.closing.fire(), [True])
         self.app.quit()
         self.assertEqual(self.window.events.closing.fire(), [True])
-        self.assertEqual(self.window.calls, ["destroy"])
+
+    def test_commands_come_from_the_background_program(self):
+        for sent, calls in ((b"show\nquit\n", ["show", "destroy"]), (b"show\n", ["show", "destroy"])):
+            self.window.calls.clear()
+            with patch.object(main_window, "open", lambda *_, **__: io.BytesIO(sent), create=True):
+                self.app._listen()
+            self.assertEqual(self.window.calls, calls)
 
     def test_showing_does_not_undo_a_maximized_window(self):
         self.window.events.maximized.fire()
@@ -99,7 +119,7 @@ class DesktopAppTests(unittest.TestCase):
         self.assertEqual(self.window.calls, ["show", "show", "restore"])
 
     def test_page_draws_no_window_buttons_when_the_system_frame_stays(self):
-        with patch.object(desktop.os, "name", "posix"):
+        with patch.object(main_window.os, "name", "posix"):
             self.window.events.before_show.fire()
         api = self.window.options["js_api"]
         self.assertIsNone(api.frame())
@@ -112,16 +132,41 @@ class DesktopAppTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "state" / "window.json"
             path.parent.mkdir()
-            with patch.object(desktop, "DATA_ROOT", Path(directory)):
+            with patch.object(main_window, "DATA_ROOT", Path(directory)):
                 for broken in ("", "[]", '{"bounds": [1, 2]}', '{"bounds": [1, 2, 3, "x"]}'):
                     path.write_text(broken, encoding="utf-8")
-                    self.assertEqual(desktop.load_placement(), {})
+                    self.assertEqual(main_window.load_placement(), {})
                 place = {"bounds": [10, 20, 1250, 840], "maximized": True}
                 self.app.frame = SimpleNamespace(remember=lambda: place)
                 self.window.events.closing.fire()
-                app = desktop.DesktopApp(self.webview, "http://127.0.0.1:5173/", start_hidden=False)
+                app = main_window.MainWindow(self.webview, "http://127.0.0.1:5173/")
         self.assertEqual(app.placement, place)
         self.assertTrue(app.window.options["maximized"])
+
+    def test_internet_explorer_fallback_is_refused(self):
+        self.assertEqual(self.window.events.initialized.fire("mshtml"), [False])
+        self.assertTrue(self.app.failed)
+        self.assertEqual(self.window.events.initialized.fire("edgechromium"), [True])
+
+
+class FakeWindowProcess:
+    def __init__(self):
+        self.calls = []
+        self.is_open = False
+
+    def show(self):
+        self.calls.append("show")
+        self.is_open = True
+
+    def close(self):
+        self.calls.append("close")
+        self.is_open = False
+
+
+class BackgroundAppTests(unittest.TestCase):
+    def setUp(self):
+        self.app = background.BackgroundApp("http://127.0.0.1:5173/")
+        self.app.window = FakeWindowProcess()
 
     def test_new_messages_are_announced_unless_switched_off(self):
         self.app.tray = FakeTray()
@@ -148,40 +193,138 @@ class DesktopAppTests(unittest.TestCase):
         with patch("builtins.print") as printed:
             self.app.announce("nogizaka", {"name": "x"}, [{"text": "a" * 500}])
         printed.assert_called_once()
-        self.assertLess(len(desktop.notification_text([{"text": "a" * 500}])), 200)
+        self.assertLess(len(background.notification_text([{"text": "a" * 500}])), 200)
 
-    def test_tray_can_never_keep_the_process_alive(self):
-        started = threading.Event()
-        daemon = []
+    def test_tray_stays_when_the_window_is_closed(self):
+        self.app.tray = FakeTray()
+        first = iter((True, False))
+        library = SimpleNamespace(
+            release=lambda: None, reader=SimpleNamespace(first=lambda event: next(first))
+        )
+        with patch.object(server, "LIBRARY", library):
+            self.app._on_window_closed(0)
+            self.app._on_window_closed(0)
+            self.assertFalse(self.app.stopped.is_set())
+            self.assertEqual(len(self.app.tray.notices), 1)
+            # Nothing could bring the window back without a tray icon.
+            self.app.tray = None
+            self.app._on_window_closed(0)
+        self.assertTrue(self.app.stopped.is_set())
 
-        class Icon(FakeTray):
-            def __init__(self, *args):
-                super().__init__()
-
-            def run(self):
-                daemon.append(threading.current_thread().daemon)
-                started.set()
-
+    def run_with_tray(self, icon, start_hidden=True):
         module = SimpleNamespace(
-            Icon=Icon,
+            Icon=icon,
             Menu=type("Menu", (), {"SEPARATOR": None, "__init__": lambda self, *args: None}),
             MenuItem=lambda *args, **options: None,
         )
         with patch.dict("sys.modules", {"pystray": module}):
-            self.app._start_tray()
-        self.assertTrue(started.wait(2))
-        self.assertEqual(daemon, [True])
+            thread = threading.Thread(
+                target=self.app.run, kwargs={"start_hidden": start_hidden}, daemon=True
+            )
+            thread.start()
+        return thread
 
-    def test_missing_tray_shows_a_hidden_window(self):
-        with patch.dict("sys.modules", {"pystray": None}):
-            self.app._start_tray()
-        self.assertIsNone(self.app.tray)
-        self.assertEqual(self.window.calls, ["show"])
+    def test_starting_with_windows_shows_only_the_tray_icon(self):
+        shown = threading.Event()
+        ended = threading.Event()
 
-    def test_internet_explorer_fallback_is_refused(self):
-        self.assertEqual(self.window.events.initialized.fire("mshtml"), [False])
-        self.assertTrue(self.app.failed)
-        self.assertEqual(self.window.events.initialized.fire("edgechromium"), [True])
+        class Icon(FakeTray):
+            attempts = 0
+
+            def __init__(self, *args):
+                super().__init__()
+
+            @property
+            def visible(self):
+                return shown.is_set()
+
+            @visible.setter
+            def visible(self, value):
+                # The taskbar is not there yet right after signing in.
+                Icon.attempts += 1
+                if Icon.attempts < 3:
+                    raise OSError("no taskbar")
+                shown.set()
+
+            def run(self, setup):
+                setup(self)
+                ended.wait(5)
+
+            def stop(self):
+                ended.set()
+
+        with patch.object(self.app.stopped, "wait", side_effect=lambda *_: self.app.stopped.is_set()):
+            thread = self.run_with_tray(Icon)
+            self.assertTrue(shown.wait(5))
+            self.assertEqual(self.app.window.calls, [])
+            self.app.quit()
+            thread.join(5)
+        self.assertEqual(self.app.window.calls, ["close"])
+
+    def test_missing_tray_shows_the_window(self):
+        class Icon(FakeTray):
+            def __init__(self, *args):
+                raise OSError("no tray")
+
+        thread = self.run_with_tray(Icon)
+        for _ in range(100):
+            if self.app.window.calls:
+                break
+            time.sleep(0.02)
+        self.assertEqual(self.app.window.calls, ["show"])
+        self.app.quit()
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+
+
+class WindowProcessTests(unittest.TestCase):
+    """Runs a small program in place of the real window."""
+
+    PROGRAM = (
+        "import sys\n"
+        "for line in sys.stdin:\n"
+        "    open(sys.argv[1], 'a').write(line)\n"
+        "    if line == 'quit\\n': break\n"
+        "open(sys.argv[1], 'a').write('closed')\n"
+    )
+
+    def test_one_window_is_reused_and_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            notes = Path(directory) / "notes"
+            codes = []
+            closed = threading.Event()
+            window = background.WindowProcess(
+                "http://127.0.0.1:5173/", lambda code: (codes.append(code), closed.set())
+            )
+            command = [sys.executable, "-c", self.PROGRAM, str(notes)]
+            with patch.object(window, "command", lambda: command):
+                window.show()
+                first = window.process
+                window.show()
+                self.assertIs(window.process, first)
+                window.close()
+                self.assertTrue(closed.wait(10))
+                self.assertEqual(notes.read_text(), "show\nquit\nclosed")
+                self.assertFalse(window.is_open)
+                window.show()
+                self.assertIsNot(window.process, first)
+                window.close()
+            self.assertEqual(codes[0], 0)
+
+    def test_window_uses_the_same_program(self):
+        window = background.WindowProcess("http://x/", print)
+        self.assertEqual(window.command()[-2:], ["--window", "http://x/"])
+        self.assertTrue(window.command()[1].endswith("desktop.py"))
+        with patch.object(sys, "frozen", True, create=True):
+            self.assertEqual(window.command(), [sys.executable, "--window", "http://x/"])
+
+
+class StartTests(unittest.TestCase):
+    def test_window_does_not_load_the_service_nor_the_service_the_window(self):
+        for module, other in (("main_window", "server"), ("background", "webview")):
+            code = f"import sys, {module}; sys.exit({other!r} in sys.modules)"
+            result = subprocess.run([sys.executable, "-c", code], cwd=ROOT)
+            self.assertEqual(result.returncode, 0, module)
 
     def test_old_startup_shortcut_arguments_are_still_accepted(self):
         args = desktop.build_parser().parse_args(
@@ -197,14 +340,16 @@ class SingleInstanceTests(unittest.TestCase):
         url = f"http://127.0.0.1:{httpd.server_port}/"
         shown = threading.Event()
         try:
-            self.assertFalse(desktop.show_running_instance(url))
+            self.assertFalse(background.ask_running_instance(url, show=True))
             with patch.object(server, "SHOW_WINDOW", shown.set):
-                self.assertTrue(desktop.show_running_instance(url))
+                self.assertTrue(background.ask_running_instance(url, show=False))
+                self.assertFalse(shown.is_set())
+                self.assertTrue(background.ask_running_instance(url, show=True))
         finally:
             httpd.shutdown()
             httpd.server_close()
         self.assertTrue(shown.is_set())
-        self.assertFalse(desktop.show_running_instance(url))
+        self.assertFalse(background.ask_running_instance(url, show=True))
 
     def test_occupied_port_is_reported(self):
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
@@ -224,16 +369,16 @@ class LogTests(unittest.TestCase):
             root = Path(directory)
             narrow = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
             with (
-                patch.object(desktop, "DATA_ROOT", root),
-                patch.object(desktop.sys, "stdout", narrow),
-                patch.object(desktop.sys, "stderr", narrow),
+                patch.object(desktop_common, "DATA_ROOT", root),
+                patch.object(desktop_common.sys, "stdout", narrow),
+                patch.object(desktop_common.sys, "stderr", narrow),
             ):
-                desktop.redirect_output()
-                self.assertIs(desktop.sys.stdout, narrow)
-                with patch.object(desktop.sys, "frozen", True, create=True):
-                    desktop.redirect_output()
+                desktop_common.redirect_output()
+                self.assertIs(desktop_common.sys.stdout, narrow)
+                with patch.object(desktop_common.sys, "frozen", True, create=True):
+                    desktop_common.redirect_output()
                 print("已启动")
-                desktop.sys.stdout.close()
+                desktop_common.sys.stdout.close()
             log = (root / "state" / "sakamichimsg.log").read_text(encoding="utf-8")
             self.assertEqual(log, "已启动\n")
 

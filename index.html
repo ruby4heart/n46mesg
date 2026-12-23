@@ -352,6 +352,8 @@
           <button type="button" data-tab="template"><svg><use href="#i-text"/></svg>消息格式</button>
           <button type="button" data-tab="console"><svg><use href="#i-remote"/></svg>远程控制台</button>
           <button type="button" data-tab="records"><svg><use href="#i-history"/></svg>发送记录</button>
+          <h2>QQ 推送</h2>
+          <button type="button" data-tab="qq"><svg><use href="#i-chat"/></svg>QQ 机器人</button>
           <hr>
           <button type="button" data-tab="app"><svg><use href="#i-info"/></svg>程序</button>
         </nav>
@@ -426,6 +428,10 @@
               <label class="setting">
                 <span class="setting-name">新消息通知<small>收到新消息时在桌面右下角提醒。</small></span>
                 <span class="switch"><input id="notifySwitch" type="checkbox" role="switch"><i></i></span>
+              </label>
+              <label class="setting" id="startupSetting" hidden>
+                <span class="setting-name">开机后自动在后台接收<small>登录 Windows 后只出现托盘图标，不打开窗口，也不影响正在用的其他程序。</small></span>
+                <span class="switch"><input id="startupSwitch" type="checkbox" role="switch"><i></i></span>
               </label>
             </div>
           </section>
@@ -694,6 +700,38 @@
             <div class="operation-list" id="deliveryLedger" aria-live="polite"></div>
           </section>
         </div>
+        <div class="tab panel" data-tab-of="settings" data-tab="qq" hidden>
+          <h1>QQ 机器人</h1>
+          <p class="lead">新消息会自动发到 QQ 群或私聊，由同一台电脑上的 AstrBot 连接 QQ 官方机器人。</p>
+          <div class="ai-status" id="qqState">正在读取状态...</div>
+          <details class="group" id="qqGuide">
+            <summary>怎么连接</summary>
+            <ol class="steps">
+              <li><b>准备 AstrBot</b>在电脑上安装并打开 AstrBot（4.26 或更新的版本）。</li>
+              <li><b>创建机器人</b>在 AstrBot 里点“机器人”→“创建机器人”，选“QQ 官方机器人（WebSocket）”和“扫码一键创建”，用手机 QQ 扫码后保存。</li>
+              <li><b>装上插件</b>先在这里保存插件文件，再到 AstrBot 的“插件”页点右下角的“+”，选“从文件安装”。<button class="btn secondary" id="qqPlugin" type="button">保存插件文件</button></li>
+              <li><b>加进群里</b>在手机 QQ 的机器人资料页点“添加到群聊”（需要是群主或管理员），再到群的机器人设置里打开“机器人主动在群聊内发言”。</li>
+              <li><b>订阅</b>在群里 @机器人 并发送“/坂道 订阅”，然后回到这里点“允许”。私聊机器人时直接发送同一句。</li>
+            </ol>
+          </details>
+          <section class="group">
+            <header><h2>发送到</h2></header>
+            <div class="operation-list" id="qqChats" aria-live="polite"></div>
+          </section>
+          <section class="group">
+            <div class="rows">
+              <label class="setting">
+                <span class="setting-name">发送照片、视频和语音<small>关闭后只发送文字和译文。</small></span>
+                <span class="switch"><input id="qqMediaSwitch" type="checkbox" role="switch" checked><i></i></span>
+              </label>
+            </div>
+            <p class="hint">文字使用“消息格式”里的模板。没能发出的消息会自动重试；“状态不明”的请先在 QQ 里确认，再决定要不要重发。</p>
+          </section>
+          <section class="group">
+            <header><h2>发送记录</h2><span class="operation-count" id="qqCount"></span></header>
+            <div class="operation-list" id="qqRecords"></div>
+          </section>
+        </div>
         <div class="tab panel" data-tab-of="settings" data-tab="app" hidden>
           <h1>程序</h1>
           <section class="group">
@@ -750,6 +788,7 @@
 
   <script src="/ui/widgets.js"></script>
   <script src="/ui/tools.js"></script>
+  <script src="/ui/qq.js"></script>
   <script src="/ui/app.js"></script>
 </body>
 </html>
