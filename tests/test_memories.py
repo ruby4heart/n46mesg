@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 
 from app_paths import RESOURCE_ROOT
-from memories import Favorites, footprint, highlights, longest_streak, moods, same_days
+from memories import Favorites, footprint, highlights, latest_at_night, longest_streak, moods, same_days, spread
 from names import plain_name
 
 
@@ -132,6 +132,21 @@ class FootprintTests(unittest.TestCase):
         result = footprint([(message, "text", 1)])
         self.assertEqual((result["first"], result["hours"][0]), ("2025-01-01", 1))
         self.assertTrue(datetime.fromisoformat(message["published_at"]))
+
+    def test_the_latest_message_of_a_night(self):
+        def at(clock):
+            return {"id": int(clock.replace(":", "")), "published_at": f"2025-01-01T{clock}:00+09:00"}
+
+        self.assertEqual(latest_at_night([at("23:50"), at("03:20"), at("05:10"), at("12:00")])["id"], 320)
+        self.assertEqual(latest_at_night([at("05:10"), at("21:00")])["id"], 2100)
+        self.assertIsNone(latest_at_night([]))
+
+    def test_pictures_from_the_whole_year_and_favourites_first(self):
+        photos = [{"id": number, "favorite": number == 7, "cached": number == 2} for number in range(20)]
+        chosen = [photo["id"] for photo in spread(photos, 4)]
+        self.assertEqual(chosen, [2, 7, 10, 15])
+        self.assertEqual([photo["id"] for photo in spread(photos[:3], 9)], [0, 1, 2])
+        self.assertEqual(spread([], 9), [])
 
 
 if __name__ == "__main__":

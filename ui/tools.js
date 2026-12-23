@@ -140,10 +140,8 @@ const els = {
   noAudio: document.querySelector("#noAudio"),
   saveMessageBtn: document.querySelector("#saveMessageBtn"),
   cancelEditBtn: document.querySelector("#cancelEditBtn"),
-  clearBtn: document.querySelector("#clearBtn"),
   renderBtn: document.querySelector("#renderBtn"),
   downloadBtn: document.querySelector("#downloadBtn"),
-  addSampleBtn: document.querySelector("#addSampleBtn"),
   preview: document.querySelector("#preview"),
   messageList: document.querySelector("#messageList"),
   editorTitle: document.querySelector("#editorTitle"),
@@ -1518,6 +1516,7 @@ function resetEditor() {
   state.mediaDraft = null;
   els.editorTitle.textContent = "新增消息";
   els.saveMessageBtn.textContent = "加入预览";
+  els.cancelEditBtn.hidden = true;
   els.messageTime.value = state.defaultTime;
   els.messageText.value = "";
   els.mediaInput.value = "";
@@ -1572,6 +1571,7 @@ function editMessage(id) {
     : null;
   els.editorTitle.textContent = "编辑消息";
   els.saveMessageBtn.textContent = "保存修改";
+  els.cancelEditBtn.hidden = false;
   els.messageTime.value = msg.time;
   els.messageText.value = msg.text || "";
   els.noAudio.checked = msg.noAudio !== false;
@@ -1826,10 +1826,10 @@ function renderMessageList() {
     const actions = document.createElement("div");
     actions.className = "item-actions";
     actions.append(
-      tinyButton("↑", "上移", () => moveMessage(msg.id, -1)),
-      tinyButton("↓", "下移", () => moveMessage(msg.id, 1)),
-      tinyButton("✎", "编辑", () => editMessage(msg.id)),
-      tinyButton("×", "删除", () => deleteMessage(msg.id), "danger")
+      tinyButton("up", "上移", () => moveMessage(msg.id, -1), !index),
+      tinyButton("down", "下移", () => moveMessage(msg.id, 1), index === state.messages.length - 1),
+      tinyButton("studio", "编辑", () => editMessage(msg.id)),
+      tinyButton("close", "删除", () => deleteMessage(msg.id))
     );
 
     item.append(info, actions);
@@ -1837,16 +1837,8 @@ function renderMessageList() {
   });
 }
 
-function tinyButton(text, title, action, tone = "secondary") {
-  const btn = document.createElement("button");
-  btn.className = `btn icon ${tone}`;
-  btn.type = "button";
-  btn.title = title;
-  btn.setAttribute("aria-label", title);
-  btn.textContent = text;
-  btn.addEventListener("click", action);
-  return btn;
-}
+const tinyButton = (sign, title, onclick, disabled = false) =>
+  h("button", { type: "button", class: "icon-button", title, "aria-label": title, onclick, disabled }, icon(sign));
 
 function renderAll() {
   renderPreview();
@@ -2309,14 +2301,12 @@ els.mediaInput.addEventListener("change", async () => {
 });
 els.saveMessageBtn.addEventListener("click", saveMessage);
 els.cancelEditBtn.addEventListener("click", resetEditor);
-els.clearBtn.addEventListener("click", () => {
-  state.messages = [];
-  resetEditor();
-  renderAll();
-});
+document.querySelector("#studioMore").addEventListener("click", (event) => menuBelow(event.currentTarget, [
+  { label: "加入一条示例", run: addSample },
+  { label: "清空图上的消息", disabled: !state.messages.length, run: () => { state.messages = []; resetEditor(); renderAll(); } }
+]));
 els.renderBtn.addEventListener("click", showExport);
 els.downloadBtn.addEventListener("click", downloadImage);
-els.addSampleBtn.addEventListener("click", addSample);
 
 initializeMessageImport();
 loadLocalOpenAiSettings();

@@ -829,14 +829,25 @@ class TranslationClient:
             "不要补充解释。只返回 JSON：{\"translation_zh\":\"中文译文\"}\n\n"
             + original
         )
-        if self.settings.provider == "deepseek":
-            result = self._deepseek(prompt)
-        else:
-            result = self._openai(prompt)
-        translation = str(result.get("translation_zh", "")).strip()
+        translation = str(self._ask(prompt).get("translation_zh", "")).strip()
         if not translation:
             raise DownloadError("翻译 API 没有返回中文译文")
         return translation
+
+    def translate_lines(self, lines: list[str]) -> list[str]:
+        """Subtitles, so that every line keeps its own translation."""
+        result = self._ask(
+            "下面是一段日文偶像语音的听写，按顺序分成了几行。翻译成自然简体中文，保留语气和称呼。"
+            "听写可能有同音错字，请按上下文理解。每一行单独翻译，行数和顺序必须和原来一样，不要补充解释。"
+            "只返回 JSON：{\"lines\":[\"第一行译文\",\"第二行译文\"]}\n\n"
+            + json.dumps(lines, ensure_ascii=False)
+        ).get("lines")
+        if not isinstance(result, list) or len(result) != len(lines):
+            raise DownloadError("翻译 API 返回的行数和字幕不一样，可以再试一次")
+        return [str(line).strip() for line in result]
+
+    def _ask(self, prompt: str) -> dict[str, Any]:
+        return self._deepseek(prompt) if self.settings.provider == "deepseek" else self._openai(prompt)
 
     def _request(self, url: str, payload: dict[str, Any]) -> dict[str, Any]:
         request = Request(

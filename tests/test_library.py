@@ -6,7 +6,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -127,6 +127,18 @@ class MessageLibraryTests(LibraryCase):
         best = self.library.on_this_day("nogizaka", "2026-05-26", limit=2)
         self.assertEqual(([item["id"] for item in best["messages"]], best["total"]), ([3, 1], 3))
         self.assertEqual(self.library.on_this_day("hinatazaka", "2026-05-26")["moments"], [])
+
+    def test_a_year_in_review_shows_pictures_and_what_was_loved(self):
+        archive = self.archive()
+        for number in range(1, 13):
+            self.save(archive, number, f"2025-{number:02}-15T03:00:00Z", type="picture", media=".jpg")
+        self.save(archive, 13, "2024-12-31T14:59:00Z", type="picture", media=".jpg")
+        self.library.set_favorite("nogizaka", 1, 5, True)
+        review = self.library.review("nogizaka", 1, "2025")
+        shown = [photo["id"] for photo in review["photos"]]
+        self.assertEqual((review["total"], len(shown), review["favorites"]), (12, 9, 1))
+        self.assertIn(5, shown)
+        self.assertNotIn(13, shown)
 
     def test_footprint_of_a_member(self):
         archive = self.archive()
@@ -257,6 +269,51 @@ class LibraryEndpointTests(LibraryCase):
                 response, _ = self.request(path)
             self.assertEqual(response.headers.get_content_type(), kind)
 
+    def test_a_voice_is_written_down_translated_and_found(self):
+        archive = self.archive()
+        self.save(archive, 1, moment(hours=1), type="voice", media=".m4a")
+        self.save(archive, 2, moment(hours=2), type="voice", media=".m4a")
+        lines = [{"start": 0.1, "end": 0.9, "text": "お弁当を食べました"}, {"start": 1.2, "end": 2.0, "text": "またね"}]
+
+        def listen(sound, message=1):
+            path = f"/api/library/listen?service=nogizaka&group=1&message={message}"
+            request = Request(f"http://127.0.0.1:{self.httpd.server_port}{path}", sound, {"Content-Type": "audio/wav"})
+            with urlopen(request, timeout=5) as response:
+                return json.loads(response.read())["spoken"]
+
+        with patch.object(server, "SPEECH", Mock(listen=Mock(return_value=lines))):
+            self.assertEqual(listen(b"sound"), lines)
+            with self.assertRaises(HTTPError) as unknown:
+                listen(b"sound", message=99)
+            unknown.exception.close()
+        with patch.object(server, "SPEECH", Mock(listen=Mock(return_value=[]))):
+            with self.assertRaises(HTTPError) as silent:
+                listen(b"sound", message=2)
+            self.assertIn("没有听到", json.loads(silent.exception.read())["error"])
+        about = {"service_id": "nogizaka", "group_id": 1, "message_id": 1}
+        translator = Mock(translate_lines=lambda texts: [f"译{len(text)}" for text in texts])
+        with patch.object(server, "message_translator", return_value=translator):
+            translated = self.json("/api/library/subtitles", about | {"action": "translate"})["spoken"]
+        self.assertEqual([line["zh"] for line in translated], ["译9", "译3"])
+        for text in ("%E5%BC%81%E5%BD%93", "%E8%AF%919"):
+            found = self.json(f"/api/library/messages?service=nogizaka&q={text}")["messages"]
+            self.assertEqual([(item["id"], item["spoken"]) for item in found], [(1, translated)])
+        fresh = MessageLibrary(self.root, self.root / "x.json", self.fetch)
+        self.assertEqual(fresh.messages(service_id="nogizaka", group_id=1)["messages"][-1]["spoken"], translated)
+        self.assertEqual(self.json("/api/library/subtitles", about | {"action": "remove"})["spoken"], [])
+        self.assertEqual(self.json("/api/library/messages?service=nogizaka")["messages"][-1]["spoken"], [])
+
+    def test_the_recognition_is_fetched_only_when_asked(self):
+        kit = Mock(status=Mock(return_value={"state": "loading"}))
+        with patch.object(server, "SPEECH", kit):
+            self.assertEqual(self.json("/api/speech"), {"state": "loading"})
+            kit.install.assert_not_called()
+            self.json("/api/speech", {"action": "install"})
+            kit.install.assert_called_once_with()
+            with self.assertRaises(HTTPError) as wrong:
+                self.json("/api/speech", {"action": "status"})
+            wrong.exception.close()
+
     def test_videos_can_be_read_in_parts(self):
         archive = self.archive()
         self.save(archive, 1, moment(hours=1), type="video", media=".mp4")
@@ -306,6 +363,12 @@ class LibraryEndpointTests(LibraryCase):
         past = self.json("/api/library/on-this-day?service=nogizaka&day=2026-05-26")
         self.assertEqual(past["moments"][0]["day"], "2025-05-26")
         self.assertEqual(self.json("/api/library/footprint?service=nogizaka&group=1")["total"], 1)
+        year = self.json("/api/library/footprint?service=nogizaka&group=1")["years"][0]
+        review = self.json(f"/api/library/review?service=nogizaka&group=1&year={year}")
+        self.assertEqual((review["year"], review["total"]), (year, 1))
+        self.assertEqual(review["latest_at_night"]["id"], self.json("/api/library/messages?service=nogizaka&group=1")["messages"][0]["id"])
+        empty = self.json("/api/library/review?service=nogizaka&group=1&year=1999")
+        self.assertEqual((empty["total"], empty["photos"], empty["latest_at_night"]), (0, [], None))
         self.json("/api/library/favorite", body | {"favorite": False})
         self.assertEqual(self.json("/api/library/favorites?service=nogizaka")["messages"], [])
         for path in ("on-this-day?service=nogizaka&day=x", "favorites?service=x", "footprint?service=x"):

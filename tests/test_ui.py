@@ -68,7 +68,7 @@ class MemoriesPageTests(unittest.TestCase):
         return source
 
     def test_every_element_the_scripts_use_is_on_the_page(self):
-        for name in ("memories", "player", "finder"):
+        for name in ("memories", "player", "finder", "review", "schedule", "subtitles", "front"):
             used = set(re.findall(r'\$\("(\w+)"\)', self.script(name)))
             self.assertEqual({item for item in used if f'id="{item}"' not in PAGE}, set())
 
@@ -161,8 +161,8 @@ class SettingsPageTests(unittest.TestCase):
 
     def test_the_program_starts_light_and_pictures_stay_light(self):
         self.assertIn('|| "light"', function_body(SETTINGS, "chosenLook"))
-        drawing = function_body((ROOT / "ui" / "memories.js").read_text(encoding="utf-8"), "drawCard")
-        self.assertIn('root.dataset.look = "light"', drawing)
+        colours = function_body((ROOT / "ui" / "review.js").read_text(encoding="utf-8"), "sheetColours")
+        self.assertIn('root.dataset.look = "light"', colours)
         # What the studio saves is on white in both looks.
         self.assertIn("--msg-soft: #f7f7f7", re.search(r"#preview \{([^}]*)\}", STYLE)[1])
 

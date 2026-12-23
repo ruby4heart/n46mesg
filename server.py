@@ -54,10 +54,12 @@ from nogizaka_downloader import (
 )
 from organizer import Organizer
 from names import plain_name
+from official_schedule import OfficialSchedule, calendar_file, is_told
 from portraits import Portraits
 from qq_bot import PLUGIN_NAME, QqBotQueue, message_parts, plugin_archive
 from reminders import Reminders, due_text
 from secure_store import DPAPI_SECRET_MARKER, TokenStoreError, TokenVault
+from speech import LONGEST, SpeechKit
 from site_sources import (
     CATEGORY_NAMES,
     SERVICES as SITE_SERVICES,
@@ -107,7 +109,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.8.0"
+APP_VERSION = "1.9.0"
 DOWNLOAD_ROOT = ROOT / "downloads"
 LOCAL_CONFIG_PATH = ROOT / "config.local.json"
 TOKEN_VAULT = TokenVault(ROOT / "state" / "message-tokens.dpapi.json")
@@ -666,6 +668,8 @@ TOKEN_MAINTENANCE_LOCK = threading.RLock()
 BLOG_MANAGER: ArticleManager | None = None
 BLOG_MANAGER_LOCK = threading.RLock()
 PORTRAITS = Portraits(ROOT)
+SCHEDULE = OfficialSchedule(ROOT / "state" / "schedule.json")
+SPEECH = SpeechKit(ROOT / "speech")
 # Set by the desktop program so that a second launch can raise its window.
 SHOW_WINDOW: Callable[[], None] | None = None
 # Set by the desktop program: shows a message and its title beside the tray.
@@ -2825,7 +2829,7 @@ def get_blog_manager() -> ArticleManager:
                 sender=send_blog_telegram_entry,
                 notification=watcher_notification,
                 report_store=DAILY_REPORT_STORE,
-                portraits=PORTRAITS,
+                portraits=PORTRAITS, schedule=SCHEDULE,
             )
             BLOG_MANAGER.article_ready = queue_article_for_qq
         return BLOG_MANAGER
@@ -3600,7 +3604,6 @@ def site_overview(service_id: str) -> dict[str, Any]:
         enabled = manager.settings().enabled
     except BlogRssError:
         enabled = False
-    schedule = manager.schedule(service_id, today, names)
     return {
         "enabled": enabled,
         "checking": status["cycle_running"],
@@ -3609,19 +3612,68 @@ def site_overview(service_id: str) -> dict[str, Any]:
         "authors": manager.authors(f"{service_id}:blog"),
         "blogs": manager.page(f"{service_id}:blog", limit=6, names=names)["articles"],
         "news": manager.page(f"{service_id}:news", limit=6, names=names)["articles"],
-        "upcoming": [item for item in schedule if item["day"] <= until][:8],
+        "upcoming": upcoming(service_id, today, until)[:8],
         "reminders": [item for item in REMINDERS.list() if item["service"] == service_id],
     }
+
+
+def official_schedule(service_id: str, first_day: str, last_day: str = "9999") -> list[dict[str, Any]]:
+    """The schedule of the official site, each entry with the own members in it."""
+    names = {group: plain_name(name) for group, name in member_names(service_id).items()}
+    found = []
+    for item in SCHEDULE.items(service_id, first_day, last_day):
+        about = [plain_name(name) for name in item["members"]] or [plain_name(item["title"])]
+        found.append(item | {"groups": [group for group, name in names.items() if any(name in text for text in about)]})
+    return found
+
+
+def news_dates(service_id: str, first_day: str, official: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What only the news tell, above all until when something can be ordered."""
+    return [
+        item for item in get_blog_manager().schedule(service_id, first_day, member_names(service_id))
+        if not is_told(item, item["article"]["category"], official)
+    ]
+
+
+def upcoming(service_id: str, first_day: str, last_day: str) -> list[dict[str, Any]]:
+    """The few dates worth knowing without looking: own members, concerts and deadlines."""
+    now = f"{datetime.now(JAPAN):%Y-%m-%d %H:%M}"
+    official = official_schedule(service_id, first_day, last_day)
+    chosen = [
+        {"day": item["day"], "time": item["time"], "official": item}
+        for item in official if item["groups"] or item["kind"] in {"live", "event", "release"}
+    ]
+    chosen += [item for item in news_dates(service_id, first_day, official) if item["day"] <= last_day]
+    coming = [item for item in chosen if not item["time"] or f"{item['day']} {item['time']}" >= now]
+    return sorted(coming, key=lambda item: (item["day"], item["time"]))
 
 
 def site_schedule(service_id: str) -> dict[str, Any]:
     service_id = get_service_profile(service_id).service_id
     today = japan_day(format_timestamp(datetime.now(timezone.utc)))
+    checking = SCHEDULE.refresh_soon(service_id)
+    official = official_schedule(service_id, f"{today[:7]}-01")
     return {
         "today": today,
-        "items": get_blog_manager().schedule(service_id, today, member_names(service_id))[:300],
+        "official": official,
+        "checking": checking,
+        "checked": SCHEDULE.checked(service_id),
+        "items": news_dates(service_id, today, official)[:300],
         "reminders": [item for item in REMINDERS.list() if item["service"] == service_id],
     }
+
+
+def schedule_file(service_id: str, only_mine: bool) -> bytes:
+    """The coming dates for the calendar of a phone."""
+    service_id = get_service_profile(service_id).service_id
+    today = japan_day(format_timestamp(datetime.now(timezone.utc)))
+    items = [
+        item for item in official_schedule(service_id, today)
+        if not only_mine or item["groups"] or item["kind"] == "live"
+    ]
+    if not items:
+        raise DownloadError("还没有可以导出的日程")
+    return calendar_file(SITE_SERVICES[service_id], items, datetime.now(timezone.utc)).encode("utf-8")
 
 
 def articles_of_day(service_id: str, day: str, group_id: int = 0) -> list[dict[str, Any]]:
@@ -3678,7 +3730,12 @@ def change_reminder(body: dict[str, Any]) -> dict[str, Any]:
     if body.get("remove"):
         REMINDERS.remove(str(body["remove"]))
         return {"reminders": REMINDERS.list()}
-    article = get_blog_manager().detail(str(body.get("id") or ""))
+    wanted = str(body.get("id") or "")
+    if item := SCHEDULE.find(wanted, str(body.get("day") or "")):
+        title = " ".join(part for part in (item["where"], item["title"]) if part)
+        article = {"entry_id": wanted, "service": wanted.partition(":")[0], "title": title, "title_zh": ""}
+    else:
+        article = get_blog_manager().detail(wanted)
     day, clock_time = str(body.get("day") or ""), str(body.get("time") or "")
     if not is_day(day) or (clock_time and not re.fullmatch(r"\d\d:\d\d", clock_time)):
         raise DownloadError("日期无效")
@@ -3999,20 +4056,34 @@ def newest_news_for_qq(name: str) -> list[dict[str, str]]:
     return message_parts("\n".join(["最近的官方新闻", *lines]), None, "text")
 
 
-def schedule_for_qq() -> list[dict[str, str]]:
-    """What the news announce for the next two weeks, one line for each article and day."""
+def schedule_for_qq(name: str = "") -> list[dict[str, str]]:
+    """What the next two weeks bring: for one member, or whatever is worth knowing."""
     today = japan_day(format_timestamp(datetime.now(timezone.utc)))
     until = f"{date.fromisoformat(today) + timedelta(days=14):%Y-%m-%d}"
+    now, wanted = f"{datetime.now(JAPAN):%Y-%m-%d %H:%M}", plain_name(name)
     lines: dict[tuple[str, str], str] = {}
     for service in SITE_SERVICES:
-        for item in get_blog_manager().schedule(service, today, {}):
-            if item["day"] <= until:
-                title = item["article"]["title_zh"] or item["article"]["title"]
-                when = f"{int(item['day'][5:7])}/{int(item['day'][8:])}{' ' + item['time'] if item['time'] else ''}"
-                what = f"{when}{' 截止' if item['deadline'] else ''} · {title if len(title) <= 40 else title[:39] + '…'}"
-                lines.setdefault((item["day"] + (item["time"] or "99"), item["article"]["entry_id"]), what)
+        if wanted:
+            found = [
+                {"day": item["day"], "time": item["time"], "official": item}
+                for item in SCHEDULE.items(service, today, until)
+                if wanted in plain_name("".join(item["members"]) + item["title"])
+                and (not item["time"] or f"{item['day']} {item['time']}" >= now)
+            ]
+        else:
+            found = upcoming(service, today, until)
+        for item in found:
+            official = item.get("official")
+            title = " ".join(part for part in (official["where"], official["title"]) if part) if official else (
+                item["article"]["title_zh"] or item["article"]["title"]
+            )
+            entry = official["id"] if official else item["article"]["entry_id"]
+            people = "、".join(official["members"][:3]) if official and not wanted else ""
+            when = f"{int(item['day'][5:7])}/{int(item['day'][8:])}{' ' + item['time'] if item['time'] else ''}"
+            what = f"{when}{' 截止' if item.get('deadline') else ''} · {title if len(title) <= 40 else title[:39] + '…'}"
+            lines.setdefault((item["day"] + (item["time"] or "99"), entry), what + (f"（{people}）" if people else ""))
     if not lines:
-        return message_parts("最近的新闻里没有提到两周内的日期。", None, "text")
+        return message_parts(f"两周内没有找到{'“' + name + '”的' if name else ''}日程。", None, "text")
     shown = [lines[key] for key in sorted(lines)]
     more = [f"还有 {len(shown) - 15} 条，在电脑上的程序里"] if len(shown) > 15 else []
     return message_parts("\n".join(["接下来两周（日本时间）", *shown[:15], *more]), None, "text")
@@ -4060,7 +4131,7 @@ QQ_HELP = (
     "/坂道 最新 名字　　这位成员的最新消息\n"
     "/坂道 博客 名字　　最新一篇博客，名字可以不写\n"
     "/坂道 新闻 名字　　最近的官方新闻，名字可以不写\n"
-    "/坂道 日程　　　　两周内的播出、截止和演出\n"
+    "/坂道 日程 名字　　最近的节目、演出和截止，名字可以不写\n"
     "/坂道 状态　　　　接收是否正常\n"
     "/坂道 订阅　　　　把新消息发到这里"
 )
@@ -4100,7 +4171,7 @@ def qq_command(body: dict[str, Any]) -> list[dict[str, str]]:
     if command == "新闻":
         return newest_news_for_qq(argument)
     if command == "日程":
-        return schedule_for_qq()
+        return schedule_for_qq(argument)
     if command == "状态":
         return message_parts(qq_status_text(), None, "text")
     return message_parts(QQ_HELP, None, "text")
@@ -4158,12 +4229,47 @@ def library_messages(params: dict[str, list[str]]) -> dict[str, Any]:
     )
 
 
-def translate_library_message(service_id: str, group_id: int, message_id: int) -> str:
+def message_translator() -> TranslationClient:
     settings = WatchSettings.load(LOCAL_CONFIG_PATH).translation
     if not settings.api_key:
         raise DownloadError("还没有保存翻译 API Key，请先到“设置 → 翻译”填写")
-    translator = TranslationClient(replace(settings, enabled=True))
-    return LIBRARY.translate(service_id, group_id, message_id, translator.translate)
+    return TranslationClient(replace(settings, enabled=True))
+
+
+def translate_library_message(service_id: str, group_id: int, message_id: int) -> str:
+    return LIBRARY.translate(service_id, group_id, message_id, message_translator().translate)
+
+
+def listen_to_message(service_id: str, group_id: int, message_id: int, sound: bytes) -> list[dict[str, Any]]:
+    """Write down what is said in a voice message or a video."""
+    LIBRARY.find(service_id, group_id, message_id)
+    lines = SPEECH.listen(sound)
+    if not lines:
+        raise DownloadError("没有听到说话的声音")
+    LIBRARY.set_spoken(service_id, group_id, message_id, lines)
+    return lines
+
+
+def change_subtitles(service_id: str, group_id: int, message_id: int, action: str) -> list[dict[str, Any]]:
+    """Translate the subtitles of a message, or remove them."""
+    if action not in {"translate", "remove"}:
+        raise DownloadError("请求无效")
+    archive, message = LIBRARY.find(service_id, group_id, message_id)
+    lines = [] if action == "remove" else list(archive.spoken.get(str(message["id"]), []))
+    if lines:
+        translated = message_translator().translate_lines([line["text"] for line in lines])
+        lines = [line | {"zh": text} for line, text in zip(lines, translated)]
+    LIBRARY.set_spoken(service_id, group_id, message_id, lines)
+    return lines
+
+
+def change_speech_kit(action: str) -> dict[str, Any]:
+    """Fetch the recognition, stop fetching it, or remove it again."""
+    actions = {"install": SPEECH.install, "cancel": SPEECH.cancel, "remove": SPEECH.remove}
+    if action not in actions:
+        raise DownloadError("请求无效")
+    actions[action]()
+    return SPEECH.status()
 
 
 def fetch_library_history(service_id: str, group_id: int, updated_from: str) -> dict[str, Any]:
@@ -4313,6 +4419,11 @@ class Handler(BaseHTTPRequestHandler):
                         params.get("year", [""])[0],
                     ),
                 )
+            elif parsed.path == "/api/library/review":
+                wanted = {name: values[0] for name, values in parse_qs(parsed.query).items()}
+                self._json(HTTPStatus.OK, LIBRARY.review(
+                    wanted.get("service", ""), int(wanted.get("group", "0")), wanted.get("year", ""),
+                ))
             elif match := LIBRARY_MEDIA.fullmatch(parsed.path):
                 self._send_library_media(match, original="original" in parse_qs(parsed.query))
             elif parsed.path == "/api/organizer":
@@ -4359,6 +4470,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, site_overview(parse_qs(parsed.query).get("service", [""])[0]))
             elif parsed.path == "/api/site/schedule":
                 self._json(HTTPStatus.OK, site_schedule(parse_qs(parsed.query).get("service", [""])[0]))
+            elif parsed.path == "/api/site/schedule.ics":
+                query = parse_qs(parsed.query)
+                data = schedule_file(query.get("service", [""])[0], bool(query.get("mine")))
+                self._send_attachment(data, "schedule.ics", "text/calendar; charset=utf-8", 1)
             elif parsed.path == "/api/site/picture":
                 params = parse_qs(parsed.query)
                 found = get_blog_manager().picture(
@@ -4371,6 +4486,8 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == "/api/site/thumb":
                 thumb = get_blog_manager().thumb(parse_qs(parsed.query).get("id", [""])[0])
                 self._send_file(thumb, max_age=86400)
+            elif parsed.path == "/api/speech":
+                self._json(HTTPStatus.OK, SPEECH.status())
             elif parsed.path == "/api/blog/health":
                 credentials = blog_translation_config_status()
                 self._json(
@@ -4480,6 +4597,12 @@ class Handler(BaseHTTPRequestHandler):
             except (DownloadError, OSError, ValueError) as exc:
                 self._error(HTTPStatus.BAD_REQUEST, str(exc))
             return
+        if parsed.path == "/api/library/listen":
+            try:
+                self._json(HTTPStatus.OK, {"spoken": self._receive_sound(parsed)})
+            except (DownloadError, OSError, ValueError) as exc:
+                self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            return
         if parsed.path == "/api/blog/manual-upload":
             try:
                 self._handle_blog_manual_upload(parsed)
@@ -4510,6 +4633,14 @@ class Handler(BaseHTTPRequestHandler):
                     int(body.get("message_id", 0)),
                 )
                 self._json(HTTPStatus.OK, {"translation_zh": translation})
+            elif parsed.path == "/api/library/subtitles":
+                lines = change_subtitles(
+                    str(body.get("service_id", "")), int(body.get("group_id", 0)),
+                    int(body.get("message_id", 0)), str(body.get("action", "")),
+                )
+                self._json(HTTPStatus.OK, {"spoken": lines})
+            elif parsed.path == "/api/speech":
+                self._json(HTTPStatus.OK, change_speech_kit(str(body.get("action", ""))))
             elif parsed.path == "/api/library/look-up":
                 self._json(
                     HTTPStatus.OK,
@@ -4999,6 +5130,17 @@ class Handler(BaseHTTPRequestHandler):
                     self.close_connection = True
                     return
                 remaining -= len(chunk)
+
+    def _receive_sound(self, parsed: Any) -> list[dict[str, Any]]:
+        length = int(self.headers.get("Content-Length", "0"))
+        if not 0 < length <= LONGEST:
+            self.close_connection = True
+            raise DownloadError("太长了，最多听写 20 分钟")
+        sound = self.rfile.read(length)
+        wanted = {name: values[0] for name, values in parse_qs(parsed.query).items()}
+        return listen_to_message(
+            wanted.get("service", ""), int(wanted.get("group", "0")), int(wanted.get("message", "0")), sound
+        )
 
     def _handle_blog_manual_upload(self, parsed: Any) -> None:
         content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()

@@ -16,7 +16,7 @@ const newShelf = (kind) => ({
 });
 const site = {
   blog: newShelf("blog"), news: newShelf("news"), overview: null, loaded: 0,
-  view: "list", schedule: null, scheduleFilter: "", settings: null,
+  view: "list", settings: null,
   older: {}, gathering: "" /* what is left to read of single members */,
   forStudio: "" /* the article that the page for long pictures is to open */
 };
@@ -69,6 +69,7 @@ async function refreshSite(force = false) {
   if (app.page === "blog" || app.page === "news") {
     const shelf = site[app.page];
     drawShelfTools(shelf);
+    drawFront(shelf);
     /* Somebody reading further down is not disturbed. */
     if (changed && shelfList(shelf).scrollTop < 40) await loadShelf(shelf, true);
   }
@@ -85,7 +86,8 @@ function drawSiteBadges() {
 
 function resetSite() {
   const { settings } = site;
-  Object.assign(site, { blog: newShelf("blog"), news: newShelf("news"), overview: null, loaded: 0, schedule: null, settings });
+  Object.assign(site, { blog: newShelf("blog"), news: newShelf("news"), overview: null, loaded: 0, settings });
+  resetPlan();
   for (const shelf of [site.blog, site.news]) {
     $(`${shelf.kind}Search`).value = "";
     $(`${shelf.kind}SearchBox`).hidden = true;
@@ -100,8 +102,10 @@ async function openSitePage(kind) {
   const shelf = site[kind];
   drawShelfTools(shelf);
   try {
-    if (kind === "news" && site.view === "schedule") await loadSchedule();
+    if (isSchedule(shelf)) await loadPlan();
     else if (!shelf.items.length) await loadShelf(shelf);
+    /* Read while the schedule was on the page. */
+    else if (!shelfList(shelf).children.length) drawArticles(shelf);
     await refreshSite(true);
   } catch (error) {
     toast(error.message, "error");
@@ -111,7 +115,6 @@ async function openSitePage(kind) {
 /* ---------- the lists ---------- */
 
 const SHELF_FILTERS = { unread: "未读", favorite: "收藏" };
-const SCHEDULE_FILTERS = { deadline: "截止", reminded: "已设提醒" };
 const MINE = "@mine"; /* chosen like a member or a category */
 const isSchedule = (shelf) => shelf.kind === "news" && site.view === "schedule";
 
@@ -119,13 +122,10 @@ function drawShelfTools(shelf) {
   const { kind } = shelf;
   const unread = site.overview?.unread[siteSource(kind)] || 0;
   const planned = isSchedule(shelf);
-  const chosen = planned ? site.scheduleFilter : shelf.filter;
-  $(`${kind}Chips`).replaceChildren(...Object.entries(planned ? SCHEDULE_FILTERS : SHELF_FILTERS).map(([filter, label]) => h("button", {
-    type: "button", "aria-pressed": String(chosen === filter),
+  $(`${kind}Chips`).replaceChildren(...Object.entries(SHELF_FILTERS).map(([filter, label]) => h("button", {
+    type: "button", "aria-pressed": String(shelf.filter === filter),
     onclick: () => {
-      const next = chosen === filter ? "" : filter;
-      if (planned) site.scheduleFilter = next;
-      else shelf.filter = next;
+      shelf.filter = shelf.filter === filter ? "" : filter;
       drawShelfTools(shelf);
       showShelf(shelf);
     }
@@ -145,6 +145,8 @@ function drawShelfTools(shelf) {
     press($("newsView"), "view", site.view);
     $("newsFind").hidden = planned;
     if (planned) $("newsSearchBox").hidden = true;
+    for (const id of ["newsTools", "newsShelf", "newsReader"]) $(id).hidden = planned;
+    for (const id of ["planSide", "plan"]) $(id).hidden = !planned;
   }
 }
 
@@ -164,8 +166,7 @@ function findInShelf(shelf, open) {
 /* After something else was chosen above the list. */
 function showShelf(shelf) {
   shelfList(shelf).scrollTop = 0;
-  if (isSchedule(shelf) && site.schedule) drawSchedule();
-  else void loadShelf(shelf);
+  void loadShelf(shelf);
 }
 
 /* "quietly" replaces the list only once the new one is here. */
@@ -217,6 +218,7 @@ function drawArticles(shelf) {
   list.replaceChildren(...(shelf.items.length
     ? shelf.items.map((article) => articleNode(shelf, article)) : [emptyShelf(shelf)]), ...endOfShelf(shelf));
   list.scrollTop = place;
+  drawFront(shelf);
 }
 
 /* Below the last blog of a member: the server knows some more of them. */
@@ -322,6 +324,7 @@ function shelfMenu(shelf) {
   const mine = app.members.some((member) => member.service_id === app.world);
   return [
     { label: "全部标为已读", disabled: !site.overview?.unread[siteSource(shelf.kind)], run: () => void readAll(shelf) },
+    ...(isSchedule(shelf) ? ["-", ...planMenu(), "-"] : []),
     { label: "现在检查有没有更新", disabled: !site.overview?.enabled, run: () => void checkSite() },
     shelf.kind === "blog" && mine && {
       label: site.gathering ? `正在收进以前的博客（${site.gathering}）` : "收进我的成员以前的博客",
@@ -356,8 +359,9 @@ function closeArticle(shelf) {
   shelf.article = null;
   const reader = shelfReader(shelf);
   reader.classList.remove("open");
-  reader.replaceChildren(h("div", { class: "blank", "data-drag": true }, icon(shelf.kind),
-    h("p", {}, shelf.kind === "blog" ? "选一篇博客开始读" : "选一条新闻看看")));
+  reader.dataset.front = "";
+  markOpen(shelf, "");
+  drawFront(shelf);
 }
 
 /* From anywhere in the program. */
@@ -394,7 +398,7 @@ async function openArticle(entryId, kind) {
 
 function markOpen(shelf, entryId) {
   shelfList(shelf).querySelectorAll("[data-entry]").forEach((post) => {
-    const open = post.dataset.date ? post.dataset.date === site.openDate : post.dataset.entry === entryId;
+    const open = post.dataset.entry === entryId;
     post.setAttribute("aria-selected", String(open));
   });
 }
@@ -699,62 +703,10 @@ async function setReminder(article, values, time = null) {
     toast(time ? `会在 ${localTime(time)} 用桌面通知提醒` : "已取消提醒");
     await refreshSite(true);
     if (site.news.article) await changeArticle(site.news.article, {});
-    if (app.page === "news" && site.view === "schedule") await loadSchedule();
+    if (app.page === "news" && site.view === "schedule") await loadPlan();
   } catch (error) {
     toast(error.message, "error");
   }
-}
-
-async function loadSchedule() {
-  const world = app.world;
-  const data = await localApi(siteUrl("schedule", { service: world }));
-  if (world !== app.world || site.view !== "schedule") return;
-  site.schedule = data;
-  drawSchedule();
-}
-
-function drawSchedule() {
-  const data = site.schedule;
-  const list = $("newsShelf");
-  const place = list.scrollTop;
-  const nodes = [];
-  let day = "";
-  const wanted = {
-    deadline: (item) => item.deadline,
-    reminded: (item) => data.reminders.some((reminder) => reminder.id === reminderKey(item.article.entry_id, item))
-  }[site.scheduleFilter] || (() => true);
-  const coming = data.items.filter(isComing);
-  const { choice } = site.news;
-  const chosen = ({ article }) => !choice || (choice === MINE ? article.members.length : article.category === choice);
-  const birthdays = site.scheduleFilter || (choice && choice !== MINE) ? [] : birthdaysWithin(400, choice ? -1 : 60);
-  const rows = [...birthdays.map((birthday) => ({ day: birthday.day, birthday })), ...coming.filter((one) => wanted(one) && chosen(one))]
-    .sort((one, other) => one.day.localeCompare(other.day));
-  for (const item of rows) {
-    if (item.day !== day) {
-      day = item.day;
-      nodes.push(h("h2", {}, dayFromNow(day)));
-    }
-    if (item.birthday) {
-      nodes.push(birthdayRow(item.birthday, false));
-      continue;
-    }
-    const key = `${item.article.entry_id}|${item.day}|${item.time}`;
-    const row = dateRow(item, item.article, data.reminders, () => {
-      site.openDate = key;
-      void openArticle(item.article.entry_id, "news");
-    });
-    Object.assign(row.dataset, { entry: item.article.entry_id, date: key });
-    nodes.push(row);
-  }
-  list.replaceChildren(...(nodes.length ? nodes : [h("div", { class: "empty-note" },
-    coming.length ? "没有符合的日程" : "新闻里提到的日期会按先后排在这里，比如抽选截止和播出时间。")]));
-  list.scrollTop = place;
-  markOpen(site.news, site.news.article?.entry_id);
-}
-
-function dayFromNow(day) {
-  const distance = Math.round((new Date(`${day}T00:00:00Z`) - new Date(`${today()}T00:00:00Z`)) / 86400000);
-  return `${niceDay(day)} · ${["今天", "明天", "后天"][distance] || `${distance} 天后`}`;
 }
 
 /* ---------- for the other pages ---------- */
@@ -812,19 +764,26 @@ function birthdayRow(item, marked) {
 }
 
 function upcomingBlock() {
+  const entry = (item) => item.official?.id || item.article.entry_id;
   const dates = (site.overview?.upcoming || []).filter(isComing)
-    .filter((item, index, all) => all.findIndex((other) => other.day === item.day && other.article.entry_id === item.article.entry_id) === index);
+    .filter((item, index, all) => all.findIndex((other) => other.day === item.day && entry(other) === entry(item)) === index);
   const rows = [
     ...birthdaysWithin(BIRTHDAY_NOTICE.own, BIRTHDAY_NOTICE.others).map((item) => ({ day: item.day, node: () => birthdayRow(item, true) })),
     ...dates.map((item) => ({ day: item.day, node: () => {
       const [, month, day] = item.day.split("-").map(Number);
-      return h("button", { type: "button", class: "coming", onclick: () => visitArticle(item.article) },
-        h("span", { class: "coming-day" }, h("b", {}, String(day)), h("small", {}, `${month}月`)),
+      const mark = h("span", { class: `coming-day ${daysUntil(item.day) ? "" : "now"}` }, h("b", {}, String(day)), h("small", {}, `${month}月`));
+      const { official } = item;
+      if (official) {
+        return h("button", { type: "button", class: "coming", onclick: () => openPlan(item.day, `${official.id}|${item.day}|${item.time}`) }, mark,
+          h("span", { class: "coming-words" }, h("b", { lang: "ja" }, official.title),
+            h("span", { lang: "ja" }, [item.time, official.where || PLAN_KINDS[official.kind][0], official.members.slice(0, 3).join("、")].filter(Boolean).join(" · "))));
+      }
+      return h("button", { type: "button", class: "coming", onclick: () => visitArticle(item.article) }, mark,
         h("span", { class: "coming-words" }, h("b", { lang: "ja" }, articleTitle(item.article)),
           h("span", { lang: "ja" }, [item.time, item.deadline ? "截止" : "", dateText(item, item.article) || item.article.category_name].filter(Boolean).join(" · "))));
     } }))
   ].sort((one, other) => one.day.localeCompare(other.day)).slice(0, 5);
-  return rows.length ? homeSection("接下来", "全部日程", () => { site.view = "schedule"; goTo("news"); },
+  return rows.length ? homeSection("接下来", "全部日程", () => openPlan(),
     h("div", { class: "lines" }, rows.map(({ node }) => node()))) : null;
 }
 
@@ -842,7 +801,7 @@ function articleOf(entryId) {
   return [
     site.blog.article, site.news.article, ...site.blog.items, ...site.news.items,
     ...(site.overview ? [...site.overview.blogs, ...site.overview.news] : []),
-    ...(site.schedule?.items || []).map((item) => item.article), ...site.elsewhere || []
+    ...(plan.data?.items || []).map((item) => item.article), ...site.elsewhere || []
   ].find((article) => article?.entry_id === entryId);
 }
 
@@ -876,7 +835,7 @@ function connectSite() {
     if (!event.target.dataset.view || event.target.dataset.view === site.view) return;
     site.view = event.target.dataset.view;
     drawShelfTools(site.news);
-    $("newsShelf").scrollTop = 0;
-    void (site.view === "schedule" ? loadSchedule() : loadShelf(site.news)).catch((error) => toast(error.message, "error"));
+    void (site.view === "schedule" ? loadPlan() : loadShelf(site.news)).catch((error) => toast(error.message, "error"));
   });
+  connectPlan();
 }

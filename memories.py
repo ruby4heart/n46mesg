@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
-from history import JAPAN, japan_day, japan_hour
+from history import JAPAN, japan_clock, japan_day, japan_hour
 from nogizaka_downloader import atomic_write_json, load_json, message_sort_key
 
 
@@ -170,6 +170,26 @@ def longest_streak(days: Iterable[str]) -> dict[str, Any]:
         if length > best["days"]:
             best = {"days": length, "first": str(first), "last": day}
     return best
+
+
+def spread(messages: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+    """Some of the messages, evenly from the first to the last; favourites go first."""
+    parts = min(limit, len(messages))
+    borders = [round(index * len(messages) / parts) for index in range(parts + 1)] if parts else []
+    return [
+        max(messages[start:end], key=lambda message: (message["favorite"], bool(message["cached"])))
+        for start, end in zip(borders, borders[1:])
+    ]
+
+
+def latest_at_night(messages: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The message that kept somebody up the longest; a new day begins at five."""
+
+    def lateness(message: dict[str, Any]) -> tuple[int, str]:
+        clock = japan_clock(message_sort_key(message)[0])
+        return (int(clock[:2]) - 5) % 24, clock[3:]
+
+    return max(messages, key=lateness, default=None)
 
 
 def footprint(messages: list[tuple[dict[str, Any], str, int]], year: str = "") -> dict[str, Any]:

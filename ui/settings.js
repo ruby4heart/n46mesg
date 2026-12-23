@@ -595,6 +595,7 @@ function drawSettingsList() {
 }
 
 async function refreshSettings() {
+  void readKit().catch(() => {});
   const [accounts, sites, telegram, qq, watch] = await Promise.all([
     localApi("/api/token-maintenance/status"), localApi("/api/blog/status"), localApi("/api/telegram/config"),
     localApi("/api/qq"), localApi("/api/watch/status")

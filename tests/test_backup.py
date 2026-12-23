@@ -92,6 +92,12 @@ class BackupTests(unittest.TestCase):
         again = backup.read_in(self.new.root, self.file)
         self.assertEqual((again["messages"], again["files"]), (0, 0))
 
+    def test_subtitles_of_both_are_kept(self):
+        self.old.put(f"{GROUP}/spoken.json", {"1": [{"text": "a"}], "2": [{"text": "b"}]})
+        self.new.put(f"{GROUP}/spoken.json", {"2": [{"text": "这里的"}]})
+        self.move()
+        self.assertEqual(self.new.saved(f"{GROUP}/spoken.json"), {"1": [{"text": "a"}], "2": [{"text": "这里的"}]})
+
     def test_marks_and_favorites_of_both_are_kept(self):
         self.old.put("state/reader.json", {"read": {"nogizaka:5": "2026-03-05", "nogizaka:6": "2026-01-01"}, "pinned": ["nogizaka:5"]})
         self.new.put("state/reader.json", {"read": {"nogizaka:5": "2026-03-01", "nogizaka:6": "2026-02-01"}, "pinned": ["nogizaka:7"], "quiet_hours": ["23:00", "07:00"]})

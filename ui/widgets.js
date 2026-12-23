@@ -14,6 +14,14 @@ function h(tag, props = {}, ...children) {
   return element;
 }
 
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", `#i-${name}`);
+  svg.append(use);
+  return svg;
+}
+
 /* ---------- menus ---------- */
 
 let menu = null;
@@ -265,6 +273,9 @@ function fileField(input) {
   /* The studio clears the field from code, which fires no event. */
   document.addEventListener("click", () => window.setTimeout(draw), { passive: true });
 }
+
+/* Whether Windows is set to show less movement. */
+const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function saveFile(url, name) {
   const link = h("a", { href: url, download: name, hidden: true });

@@ -42,6 +42,7 @@ from mentioned_dates import find_dates
 from names import plain_name
 from nogizaka_downloader import format_timestamp, parse_timestamp
 from organizer import shrink
+from official_schedule import OfficialSchedule
 from portraits import Portraits
 from site_sources import (
     CATEGORY_NAMES,
@@ -469,7 +470,7 @@ class ArticleManager:
         picture_fetcher: Callable[[str], tuple[bytes, str]] = fetch_remote_image,
         translator_factory: Callable[[BlogTranslationSettings], BlogTranslator] = BlogTranslator,
         renderer_factory: Callable[[Path, BlogSettings], BlogImageRenderer] = BlogImageRenderer,
-        portraits: Portraits | None = None,
+        portraits: Portraits | None = None, schedule: OfficialSchedule | None = None,
     ) -> None:
         self.root = root
         self.config_provider = config_provider
@@ -482,6 +483,7 @@ class ArticleManager:
         self.translator_factory = translator_factory
         self.renderer_factory = renderer_factory
         self.portraits = portraits
+        self.official_schedule = schedule
         # Called with the new articles of one check, and for each one for QQ.
         self.new_articles: Callable[[list[dict[str, Any]]], None] | None = None
         self.article_ready: Callable[[dict[str, Any]], None] | None = None
@@ -555,6 +557,8 @@ class ArticleManager:
                 interval = settings.poll_interval_seconds
                 if settings.enabled:
                     self.check(settings)
+                    if self.official_schedule:
+                        self.official_schedule.keep_all()
                     if self.portraits:
                         self.portraits.keep_all(self.stop_event.is_set)
             except Exception as exc:  # the thread has to survive whatever happens

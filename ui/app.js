@@ -45,14 +45,6 @@ const app = {
 
 /* ---------- small helpers ---------- */
 
-function icon(name) {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
-  use.setAttribute("href", `#i-${name}`);
-  svg.append(use);
-  return svg;
-}
-
 function monogram(name) {
   const letter = [...String(name || "坂").trim()][0] || "坂";
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><rect width="80" height="80" fill="#cdbbd3"/><text x="40" y="53" text-anchor="middle" font-family="sans-serif" font-size="36" font-weight="600" fill="#fff">${letter.replace(/[<&]/g, "")}</text></svg>`;
@@ -121,6 +113,8 @@ function peekText(message) {
     app.textMode === "original" ? message.text : message.translation_zh || message.text
   ).trim();
   if (text) return text;
+  const said = message.spoken?.length && message.type === "audio" ? message.spoken.map((line) => wordsOf(line).at(-1)).join(" ") : "";
+  if (said) return `[语音] ${said}`;
   return { photo: "[照片]", video: "[视频]", audio: "[语音]" }[message.type] || "";
 }
 
@@ -245,7 +239,7 @@ function setWorld(world) {
 function shadeButtons() {
   const art = $("home").querySelector(".cover, .welcome");
   const onArt = app.page === "home" && Boolean(art) && $("homeScroll").scrollTop < art.offsetHeight - 34;
-  document.body.classList.toggle("on-dark", onArt || Boolean(app.viewer) || guide.open);
+  document.body.classList.toggle("on-dark", onArt || Boolean(app.viewer) || guide.open || story.open);
 }
 
 const worldMembers = () => app.members
@@ -481,7 +475,7 @@ async function renderHome() {
         ),
         blogBlock()
       ),
-      h("div", {}, upcomingBlock(), then)
+      h("div", {}, reviewBlock(members), upcomingBlock(), then)
     ))
   );
   shadeButtons();
@@ -773,7 +767,7 @@ function letterNode(message, view) {
       h("span", { class: "play-mark" }),
       message.silent ? h("span", { class: "no-audio" }, "↘ 此视频无音频") : null));
   } else if (message.type === "audio") {
-    bubble.append(messageAudio(message));
+    bubble.append(...messageAudio(message));
   }
   const paragraphs = textParagraphs(message);
   if (kind === "text") bubble.append(...paragraphs);
@@ -838,7 +832,8 @@ function textParagraphs(message) {
   const showTranslation = translation && app.textMode !== "original";
   return [
     showOriginal ? h("p", { class: "ja", lang: "ja" }, original) : null,
-    showTranslation ? h("p", { class: "zh" }, translation) : null
+    showTranslation ? h("p", { class: "zh" }, translation) : null,
+    ...(message.type === "video" ? saidInVideo(message) : [])
   ].filter(Boolean);
 }
 
@@ -1015,7 +1010,9 @@ function messageAudio(message) {
   const { button, seek, time } = transport(audio);
   button.className = "audio-play";
   time.className = "audio-time";
-  return h("div", { class: "audio-player" }, seek, button, time);
+  const bar = h("div", { class: "audio-player" }, seek, button, time);
+  const lines = spokenLines(message, audio);
+  return lines ? [bar, lines] : [bar];
 }
 
 function film(message) {
@@ -1059,7 +1056,51 @@ function openChatMedia(message) {
   openViewer(items, items.indexOf(message));
 }
 
+/* Where the pointer went down last: a picture grows out of that place. */
+let touched = null;
+
+const previewOnPage = (message) => (message.id && document.querySelector(`.page:not([hidden]) [data-message="${message.id}"] img:not(.avatar, .msg-avatar)`)) || touched;
+
+/* From the small picture on the page to the large one, or the other way. */
+function flight(node, small) {
+  const from = small?.isConnected ? small.getBoundingClientRect() : null;
+  const to = node.getBoundingClientRect();
+  if (calm() || !from?.width || !to.width || from.bottom < 0 || from.top > innerHeight) return null;
+  const scale = Math.max(from.width / to.width, from.height / to.height);
+  const cut = [(to.height - from.height / scale) / 2, (to.width - from.width / scale) / 2].map((value) => `${Math.max(0, value)}px`).join(" ");
+  const middle = (box) => [box.left + box.width / 2, box.top + box.height / 2];
+  const [[x, y], [endX, endY]] = [middle(from), middle(to)];
+  return [
+    { transform: `translate(${x - endX}px, ${y - endY}px) scale(${scale})`, clipPath: `inset(${cut} round ${8 / scale}px)` },
+    { transform: "none", clipPath: "inset(0px 0px round 8px)" }
+  ];
+}
+
+const FLIGHT = { duration: 240, easing: "cubic-bezier(.2, .8, .25, 1)" };
+
+async function growFrom(node, message) {
+  const image = node.matches("img") ? node : null;
+  if (image) await image.decode().catch(() => {});
+  if (app.viewer?.items[app.viewer.index] !== message) return;
+  const frames = flight(node, touched);
+  if (frames) node.animate(frames, FLIGHT);
+}
+
+/* Back to where it came from. */
+function leaveViewer() {
+  const { items, index, slides } = app.viewer;
+  const node = $("viewerStage").querySelector("img, .film");
+  const frames = node && !slides ? flight(node, previewOnPage(items[index])) : null;
+  if (!frames) { closeViewer(); return; }
+  $("viewer").classList.add("closing");
+  node.animate(frames.reverse(), { ...FLIGHT, duration: 190, fill: "forwards" }).onfinish = () => {
+    if ($("viewer").classList.contains("closing")) closeViewer(); /* nothing else was opened meanwhile */
+  };
+}
+
 function openViewer(items, index) {
+  const opening = $("viewer").hidden;
+  $("viewer").classList.remove("closing");
   stopMedia();
   window.clearTimeout(app.viewer?.timer);
   app.viewer = { items, index, focus: app.viewer?.focus || document.activeElement, slides: app.viewer?.slides || false, timer: 0 };
@@ -1075,6 +1116,7 @@ function openViewer(items, index) {
   $("viewerCaption").replaceChildren(
     h("small", { lang: "ja" }, `${member?.name || message.author || ""}　${dayLabel(message.published_at)} ${tokyo(message.published_at)?.time || ""}`),
     peekText({ ...message, type: "" }));
+  if (message.type === "video") drawFilmLines(message);
   $("viewerPrev").hidden = index <= 0;
   $("viewerNext").hidden = index >= items.length - 1;
   if ($("viewer").hidden) {
@@ -1082,6 +1124,7 @@ function openViewer(items, index) {
     $("viewer").focus();
   }
   shadeButtons();
+  if (opening) void growFrom(node, message);
   if (app.viewer.slides) timeSlide(node);
 }
 
@@ -1175,6 +1218,7 @@ function closeViewer() {
   setSlides(false);
   stopMedia();
   $("viewer").hidden = true;
+  $("viewer").classList.remove("closing");
   $("viewerStage").replaceChildren();
   app.viewer?.focus?.focus?.();
   app.viewer = null;
@@ -1223,7 +1267,8 @@ async function moreAlbum(album = app.album) {
 
 function drawAlbum(album) {
   if (!album.items.length) {
-    $("album").replaceChildren(h("div", { class: "empty-note" }, "收到的照片、视频和语音会按月份排在这里"));
+    $("album").replaceChildren(h("div", { class: "memory-empty" }, icon("photo"), h("h2", {}, "这里还是空的"),
+      h("p", {}, "收到的照片、视频和语音会按月份排在这里。")));
     return;
   }
   const nodes = [];
@@ -1262,6 +1307,8 @@ function letterMenu(message) {
     original && { label: "复制原文", run: () => void copyText(original) },
     translation && { label: "复制译文", run: () => void copyText(translation) },
     original && !translation && { label: "翻译这条", run: () => void translateMessage(message) },
+    "-",
+    ...subtitleMenu(message),
     "-",
     ...mediaMenu(message),
     { label: "做成图片", run: () => sendToStudio([message]) },
@@ -1303,10 +1350,10 @@ function describeTarget(target) {
       { ...favoriteMenu(message), key: "F" }, ...mediaMenu(message),
       supported && message.type === "photo" && { label: "设为桌面壁纸", run: wallpaperOf(message) },
       changed && { label: "换回原来的壁纸", run: () => void setWallpaper({ restore: true }) },
-      "-",
+      "-", ...subtitleMenu(message), "-",
       app.viewer.items.length > 1 && { label: "幻灯片", key: "空格", checked: app.viewer.slides, run: () => setSlides(!app.viewer.slides) },
       !message.article && { label: "在消息里查看", run: locateViewed },
-      "-", { label: "关闭", key: "Esc", run: closeViewer }
+      "-", { label: "关闭", key: "Esc", run: leaveViewer }
     ];
   }
   const member = target.closest("[data-member]");
@@ -1406,8 +1453,9 @@ function locateViewed() {
 function connectKeys() {
   document.addEventListener("keydown", (event) => {
     if (document.querySelector("dialog[open]")) return;
+    if (story.open) { storyKey(event); return; }
     if (event.key === "Escape") {
-      if (app.viewer) closeViewer();
+      if (app.viewer) leaveViewer();
       else if (app.picking) stopPicking();
       else if (site[app.page]?.kind && !$(`${app.page}SearchBox`).hidden) findInShelf(site[app.page], false);
       else if (!$("findBar").hidden) findInChat(false);
@@ -1441,7 +1489,12 @@ function connectKeys() {
 function connectEvents() {
   document.addEventListener("click", (event) => {
     const target = event.target.closest("[data-goto]");
-    if (target) goTo(target.dataset.goto, target.dataset.gotoTab);
+    if (target) {
+      /* Once more on the page that is shown: back to its front. */
+      const shelf = target.closest(".dock") && app.page === target.dataset.goto && site[app.page];
+      if (shelf?.article) closeArticle(shelf);
+      goTo(target.dataset.goto, target.dataset.gotoTab);
+    }
     const world = event.target.closest("[data-world-choice]");
     if (world) setWorld(world.dataset.worldChoice);
     const tab = event.target.closest("[data-tabs] button");
@@ -1482,10 +1535,11 @@ function connectEvents() {
     if (app.album?.hasOlder && box.scrollHeight - box.scrollTop - box.clientHeight < 600) void moreAlbum();
   }, { passive: true });
 
-  $("viewerClose").addEventListener("click", closeViewer);
+  $("viewerClose").addEventListener("click", leaveViewer);
+  document.addEventListener("pointerdown", (event) => { touched = event.target.closest("button")?.querySelector("img:not(.avatar)") || null; }, true);
   $("viewerPrev").addEventListener("click", () => stepViewer(-1));
   $("viewerNext").addEventListener("click", () => stepViewer(1));
-  $("viewerStage").addEventListener("click", (event) => { if (event.target === $("viewerStage") && event.clientY > 40) closeViewer(); });
+  $("viewerStage").addEventListener("click", (event) => { if (event.target === $("viewerStage") && event.clientY > 40) leaveViewer(); });
   $("viewerLocate").addEventListener("click", locateViewed);
   $("viewerSave").addEventListener("click", () => saveMedia(app.viewer.items[app.viewer.index]));
   $("viewerHeart").addEventListener("click", () => void toggleFavorite(app.viewer.items[app.viewer.index]));
@@ -1510,6 +1564,8 @@ function connectEvents() {
   connectDays();
   connectMemories();
   connectPlayer();
+  connectStory();
+  connectSubtitles();
   connectFinder();
   connectSite();
   connectSettings();
@@ -1547,7 +1603,7 @@ async function start() {
     toast(error.message, "error");
   }
   renderReceiving();
-  goTo("home");
+  goTo(app.page); /* the first page, or the one chosen while this was going on */
   if (needsGuide()) openGuide();
   $("splash").classList.add("done");
   window.setInterval(() => {

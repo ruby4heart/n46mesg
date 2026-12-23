@@ -18,6 +18,8 @@ import blog_rss
 import server
 from history import JAPAN
 from library import MessageLibrary
+from nogizaka_downloader import atomic_write_json, format_timestamp
+from official_schedule import OfficialSchedule
 from reminders import Reminders
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -46,6 +48,7 @@ class SiteCase(ArticleCase):
             "DESKTOP_NOTICE": lambda text, title: self.notices.append((title, text)),
             "member_names": lambda service: NAMES[service],
             "SESSION": server.SessionState(),
+            "SCHEDULE": OfficialSchedule(self.root / "state" / "schedule.json", self.no_connection),
         }.items():
             context.enter_context(patch.object(server, name, value))
         day, self.day = japanese(6)
@@ -55,6 +58,22 @@ class SiteCase(ArticleCase):
             article(12, title="グッズ", days=1, category="goods"),
         ]
         self.manager.check(self.manager.settings())
+
+    def no_connection(self, address):
+        raise OSError("offline")
+
+    def announce_officially(self, **changes):
+        """An entry on the schedule of the official site, today in Japan at 23:59."""
+        today = f"{datetime.now(JAPAN):%Y-%m-%d}"
+        item = {
+            "id": "nogizaka:7", "kind": "tv", "day": today, "time": "23:59", "until": "", "where": "TBS",
+            "title": "CDTV", "members": ["久保 史緒里"], "about": "", "links": [], "page": "https://www.nogizaka46.com/x",
+        } | changes
+        moment = format_timestamp(datetime.now(timezone.utc))
+        known = [*server.SCHEDULE.items("nogizaka"), item]
+        atomic_write_json(server.SCHEDULE.path, {"nogizaka": {"checked": moment, "tried": moment, "items": known}})
+        server.SCHEDULE.release()
+        return item
 
 
 class FakePortraits:
@@ -166,6 +185,36 @@ class PagesTests(SiteCase):
         self.assertEqual(overview["upcoming"][0]["day"], self.day)
         self.assertEqual(self.ask("/api/site/schedule?service=hinatazaka")["items"], [])
 
+    def test_the_official_schedule_beside_the_dates_from_the_news(self):
+        item = self.announce_officially()
+        other = self.announce_officially(id="nogizaka:8", title="別の番組", members=["山下 瑞月"], time="")
+        self.announce_officially(id="nogizaka:9", kind="live", title="ライブ", members=[], time="", day=self.day)
+        found = self.ask("/api/site/schedule?service=nogizaka")
+        self.assertEqual({entry["id"]: entry["groups"] for entry in found["official"]}, {
+            "nogizaka:7": [5], "nogizaka:8": [], "nogizaka:9": [],
+        })
+        self.assertFalse(found["checking"])
+        self.assertEqual([entry["article"]["entry_id"] for entry in found["items"]], ["blog-11"])
+        coming = self.ask("/api/site/overview?service=nogizaka")["upcoming"]
+        self.assertEqual([entry.get("official", {}).get("id") for entry in coming], ["nogizaka:7", "nogizaka:9", None])
+        reminders = self.ask("/api/site/reminder", {
+            "id": item["id"], "day": item["day"], "time": "23:59", "at": f"{item['day']}T14:59:00Z",
+        })["reminders"]
+        self.assertEqual(reminders[0]["title"], "TBS CDTV")
+        self.assertEqual(self.ask("/api/site/schedule?service=nogizaka")["reminders"], reminders)
+        self.assertEqual(other["time"], "")
+
+    def test_the_schedule_as_a_calendar(self):
+        with self.assertRaises(HTTPError) as empty:
+            self.ask("/api/site/schedule.ics?service=nogizaka")
+        self.assertIn("还没有", json.loads(empty.exception.read())["error"])
+        self.announce_officially()
+        self.announce_officially(id="nogizaka:8", title="別の番組", members=["山下 瑞月"])
+        for query, count in (("", 2), ("&mine=1", 1)):
+            with urlopen(self.address + f"/api/site/schedule.ics?service=nogizaka{query}", timeout=5) as response:
+                self.assertIn("text/calendar", response.headers["Content-Type"])
+                self.assertEqual(response.read().decode().count("BEGIN:VEVENT"), count)
+
     def test_a_reminder_can_be_set_and_taken_back(self):
         at = (datetime.now(timezone.utc) + timedelta(days=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
         wanted = {"id": "blog-11", "day": self.day, "time": "23:59", "text": "受付", "at": at}
@@ -237,6 +286,17 @@ class QqCommandTests(SiteCase):
     def test_the_schedule(self):
         answer = "\n".join(part["text"] for part in server.schedule_for_qq())
         self.assertIn("23:59 截止 · 久保史緒里 出演11", answer)
+
+    def test_the_schedule_of_one_member(self):
+        self.announce_officially()
+        self.announce_officially(id="nogizaka:8", title="別の番組", members=["山下 瑞月"])
+        both = "\n".join(part["text"] for part in server.schedule_for_qq())
+        self.assertIn("23:59 · TBS CDTV（久保 史緒里）", both)
+        self.assertNotIn("別の番組", both)
+        one = "\n".join(part["text"] for part in server.schedule_for_qq("山下"))
+        self.assertIn("TBS 別の番組", one)
+        self.assertNotIn("CDTV", one)
+        self.assertIn("没有找到", server.schedule_for_qq("山田")[0]["text"])
 
     def test_robots_must_not_send_links(self):
         found = self.manager.detail("blog-1") | {"body": "詳細 https://example.test/a をご覧ください"}

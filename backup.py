@@ -18,6 +18,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Iterable
 
 from history import SUFFIX, History
+from library import SPOKEN
 from nogizaka_downloader import DownloadError, atomic_write_json, load_json
 from portraits import merged_index
 
@@ -44,6 +45,7 @@ GROUP_FILE = re.compile(r"downloads/(nogizaka|hinatazaka)/group-\d+/")
 GROUP_MEDIA = re.compile(r"downloads/(?:nogizaka|hinatazaka)/group-\d+/media/")
 BLOG_PICTURE = re.compile(r"downloads/blog/.+\.(?:png|jpe?g|webp|gif)", re.IGNORECASE)
 PORTRAIT_INDEX = re.compile(r"downloads/portraits/[a-z]+\.json")
+SUBTITLES = re.compile(rf"downloads/(?:nogizaka|hinatazaka)/group-\d+/{re.escape(SPOKEN)}")
 SMALL_PICTURE = 400_000  # bytes; what the program makes smaller itself stays below
 UNFINISHED = (".part", ".tmp", ".damaged")
 
@@ -246,6 +248,8 @@ def read_in(root: Path, source: Path) -> dict[str, Any]:
             elif PORTRAIT_INDEX.fullmatch(name) and target.is_file():
                 both = merged_index(_saved(target, {}), json.loads(archive.read(name)))
                 atomic_write_json(target, both)
+            elif SUBTITLES.fullmatch(name) and target.is_file():
+                atomic_write_json(target, json.loads(archive.read(name)) | _saved(target, {}))
             elif not target.exists():
                 if group and name.endswith("/history/state.json"):
                     # Only says something about the months it was written with.

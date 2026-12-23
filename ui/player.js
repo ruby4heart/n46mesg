@@ -41,7 +41,9 @@ function playCurrent() {
   audio.playbackRate = Number(localStorage.getItem(SPEED_STORAGE)) || 1;
   $("player").hidden = false;
   document.body.classList.add("with-player");
+  $("playerLines").dataset.shown = "";
   drawPlayer();
+  void listenAhead();
   audio.play().catch((error) => {
     if (error.name !== "AbortError") toast("这条语音无法播放，可能需要登录后联网读取", "error");
   });
@@ -73,6 +75,7 @@ function drawPlayer() {
   $("playerPrevious").disabled = player.index <= 0;
   $("playerNext").disabled = player.index >= player.queue.length - 1 && !player.more;
   $("playerSpeed").textContent = `${player.audio.playbackRate}×`;
+  drawPlayerLines();
   document.querySelectorAll(".tile.sound").forEach((tile) => {
     tile.classList.toggle("playing", tile.dataset.message === String(message.id));
   });
@@ -89,7 +92,7 @@ function closePlayer() {
   Object.assign(player, { queue: [], index: -1, scope: null, more: false });
   $("player").hidden = true;
   document.querySelectorAll(".tile.playing").forEach((tile) => tile.classList.remove("playing"));
-  document.body.classList.remove("with-player");
+  document.body.classList.remove("with-player", "with-lines");
   if (navigator.mediaSession) navigator.mediaSession.metadata = null;
 }
 

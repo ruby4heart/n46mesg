@@ -20,7 +20,7 @@ from typing import Any, Callable, Iterable
 from urllib.parse import quote, urlparse
 
 from history import History, japan_day
-from memories import Favorites, favorite_key, footprint, highlights, same_days
+from memories import Favorites, favorite_key, footprint, highlights, latest_at_night, same_days, spread
 from nogizaka_downloader import (
     SERVICE_PROFILES,
     DownloadError,
@@ -34,6 +34,7 @@ from nogizaka_downloader import (
 
 
 KINDS = ("text", "photo", "video", "audio")
+REVIEW_PHOTOS = 9
 MAX_PAGE_SIZE = 200
 # Messages older than this never count as unread for a member not opened yet,
 # so a large existing archive does not start out with thousands of them.
@@ -45,6 +46,8 @@ AUDIO_EXTENSION = re.compile(r"\.(?:aac|flac|m4a|mp3|ogg|opus|wav)$", re.IGNOREC
 CLOCK_TIME = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
 QUIET_HOURS = {"enabled": False, "from": "23:00", "until": "08:00"}
 GROUP_DIRECTORY = re.compile(r"group-(\d+)")
+# What is said in the voice messages and videos of a member, by message ID.
+SPOKEN = "spoken.json"
 
 
 def message_kind(message: dict[str, Any], file_name: str) -> str:
@@ -73,6 +76,7 @@ class GroupArchive:
     counts: dict[str, int] = field(default_factory=lambda: dict.fromkeys(KINDS, 0))
     media: dict[str, str] = field(default_factory=dict)
     small: dict[str, str] = field(default_factory=dict)
+    spoken: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     _files: dict[str, tuple[int, dict[str, Any]]] = field(default_factory=dict)
     _months: dict[str, tuple[int, list[dict[str, Any]]]] = field(default_factory=dict)
     _stamps: dict[str, int] = field(default_factory=dict)
@@ -101,6 +105,10 @@ class GroupArchive:
             if stamp <= 0 or stamp != self._stamps.get(name):
                 changed = read() or changed
                 self._stamps[name] = stamp
+        stamp = self._stamp(self.root / SPOKEN)
+        if stamp <= 0 or stamp != self._stamps.get(SPOKEN):
+            self.spoken = self.read_optional(SPOKEN, {})
+            self._stamps[SPOKEN] = stamp
         if changed:
             self._merge()
 
@@ -178,6 +186,13 @@ class GroupArchive:
     def _read_media(self) -> bool:
         before, self.media = self.media, self._names("media")
         return before != self.media
+
+    def contains(self, message: dict[str, Any], needle: str) -> bool:
+        """Whether something was written, translated or said in a message."""
+        said = self.spoken.get(str(message["id"]), [])
+        words = [message.get("text"), message.get("translation_zh"), "".join(str(line.get("text")) for line in said)]
+        words.append("".join(str(line.get("zh") or "") for line in said))
+        return any(needle in str(text or "").casefold() for text in words)
 
     def _read_small(self) -> bool:
         self.small = self._names("small")
@@ -397,6 +412,7 @@ class MessageLibrary:
             "type": archive.kinds[message["id"]],
             "text": str(message.get("text") or ""),
             "translation_zh": str(message.get("translation_zh") or ""),
+            "spoken": archive.spoken.get(str(message["id"]), []),
             "published_at": message_sort_key(message)[0],
             "file_url": self._media_url(archive, message, "file"),
             "thumbnail_url": self._media_url(archive, message, "thumbnail"),
@@ -508,11 +524,7 @@ class MessageLibrary:
                     (archive, message)
                     for message in archive.messages
                     if (not wanted or archive.kinds[message["id"]] in wanted)
-                    and (
-                        not needle
-                        or needle in str(message.get("text") or "").casefold()
-                        or needle in str(message.get("translation_zh") or "").casefold()
-                    )
+                    and (not needle or archive.contains(message, needle))
                 ]
 
             items = list(
@@ -698,6 +710,22 @@ class MessageLibrary:
                 result["longest_message"] = self._payload(archives[0], longest)
             return result
 
+    def review(self, service_id: str, group_id: int, year: str) -> dict[str, Any]:
+        """One year of one member: the footprint, and what makes it worth telling."""
+        with self.lock:
+            archive = self._archive(service_id, group_id)
+            result = self.footprint(service_id, group_id, year)
+            of_year = [item for item in archive.messages if japan_day(message_sort_key(item)[0])[:4] == year]
+            latest = latest_at_night(of_year)
+            payloads = [self._payload(archive, item) for item in of_year if archive.kinds[item["id"]] == "photo"]
+            loved = sum(favorite_key(archive.service_id, group_id, item["id"]) in self.favorites for item in of_year)
+            return result | {
+                "year": year,
+                "photos": spread(payloads, REVIEW_PHOTOS),
+                "latest_at_night": self._payload(archive, latest) if latest else None,
+                "favorites": loved,
+            }
+
     # -- changes -----------------------------------------------------------
 
     def mark_read(self, service_id: str, group_id: int) -> None:
@@ -731,6 +759,16 @@ class MessageLibrary:
         else:
             History(archive.root).add([message | {"translation_zh": translation}])
         return translation
+
+    def set_spoken(self, service_id: str, group_id: int, message_id: int, lines: list[dict[str, Any]]) -> None:
+        """Keep what is said in a voice message; without lines it is forgotten."""
+        with self.lock:
+            archive, _ = self.find(service_id, group_id, message_id)
+            spoken = archive.spoken | {str(message_id): lines}
+            if not lines:
+                spoken.pop(str(message_id))
+            archive.spoken = spoken
+            atomic_write_json(archive.root / SPOKEN, spoken)
 
     # -- avatars -----------------------------------------------------------
 

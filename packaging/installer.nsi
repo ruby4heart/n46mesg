@@ -1,5 +1,5 @@
 ; Installer for the current Windows user, no administrator rights needed.
-; makensis -INPUTCHARSET UTF8 -DVERSION=1.8.0 -DSOURCE=<dist\sakamichimsg> -DOUTPUT=<setup.exe> installer.nsi
+; makensis -INPUTCHARSET UTF8 -DVERSION=1.9.0 -DSOURCE=<dist\sakamichimsg> -DOUTPUT=<setup.exe> installer.nsi
 
 Unicode true
 ManifestDPIAware true
@@ -141,6 +141,8 @@ Section "Uninstall"
   ; Only removes the directory when nothing of the user's is in it.
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
+  ; The speech recognition is large and can be downloaded again at any time.
+  RMDir /r "$LOCALAPPDATA\${APP}\speech"
   ${If} ${FileExists} "$LOCALAPPDATA\${APP}\*.*"
     MessageBox MB_OK|MB_ICONINFORMATION "程序已卸载。$\r$\n$\r$\n保存的消息、照片和设置还留在：$\r$\n$LOCALAPPDATA\${APP}$\r$\n$\r$\n不再需要时可以手动删除这个文件夹。" /SD IDOK
   ${EndIf}

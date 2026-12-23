@@ -335,6 +335,7 @@ function drawFootprint(data) {
     h("span", { class: "words", lang: message.translation_zh && app.textMode !== "original" ? "zh-CN" : "ja" }, peekText(message)));
   const quotes = [["第一条消息", data.first_message], ["最长的一条", data.longest_message]]
     .filter(([, message], index, all) => message && (index === 0 || message.id !== all[0][1]?.id));
+  const portraits = h("section", { class: "foot-card", hidden: true });
   box.replaceChildren(
     h("header", { class: "foot-hero" }, slopeArt(),
       member ? avatar(member.avatar_url, member.name) : null,
@@ -342,7 +343,9 @@ function drawFootprint(data) {
         h("h2", { lang: member ? "ja" : null }, member?.name || `${WORLDS[app.world].name}的所有成员`),
         h("p", {}, sinceWords(data)),
         h("p", { class: "hero-number" }, h("b", {}, number(data.total)), "条消息")),
-      h("button", { type: "button", class: "btn", onclick: () => void shareFootprint() }, "做成图片")),
+      h("div", { class: "hero-buttons" },
+        member ? h("button", { type: "button", class: "btn", onclick: () => void openStory(member, memories.year || yearToReview()) }, icon("play"), `${memories.year || yearToReview()} 年度回顾`) : null,
+        h("button", { type: "button", class: "btn", onclick: () => void shareFootprint() }, "做成图片"))),
     h("div", { class: "stats" },
       tile("照片", number(data.kinds.photo), "张", share(data.kinds.photo)),
       tile("语音", number(data.kinds.audio), "条", share(data.kinds.audio)),
@@ -361,9 +364,28 @@ function drawFootprint(data) {
         h("header", {}, h("h3", {}, "常用的表情"), h("p", {}, "原文里出现的次数")),
         h("div", { class: "moods" }, data.emoji.map(({ text, count }) => h("span", {}, h("b", {}, text), number(count))))) : null),
     ...(quotes.length ? [h("div", { class: "foot-pair even" }, quotes.map(([label, message]) => quote(label, message)))] : []),
+    ...(member ? [portraits] : []),
     ...(!member && data.groups.length > 1 ? [h("section", { class: "foot-card" },
       h("header", {}, h("h3", {}, "每位成员"), h("p", {}, "发来的消息数，点名字看这位成员的足迹")), memberBars(data.groups))] : [])
   );
+  if (member) void drawPortraits(portraits, member).catch(() => {});
+}
+
+/* How the official photo has changed, as far as it is known here. */
+async function drawPortraits(box, member) {
+  const { found } = await localApi(`/api/blog/portraits?${new URLSearchParams({ member: member.name })}`);
+  if (!found || !box.isConnected) return;
+  const year = memories.year;
+  const photos = found.photos.map((photo, index, all) => ({ ...photo, until: all[index + 1]?.since || "" }))
+    .filter(({ since, until }) => !year || since.slice(0, 4) <= year && (!until || until.slice(0, 4) >= year));
+  if (!photos.length) return;
+  box.replaceChildren(
+    h("header", {}, h("h3", {}, "公式照"), h("p", {}, photos.length > 1 ? `换过 ${photos.length - 1} 次` : "从现在起，每次更换都会记在这里")),
+    h("div", { class: "portraits" }, photos.map(({ id, since }, index) => h("figure", {},
+      h("img", { src: `/api/blog/portrait?${new URLSearchParams({ service: found.service, id })}`, alt: "", loading: "lazy" }),
+      h("figcaption", {}, index === photos.length - 1 && !year ? h("b", {}, "现在") : null, `${since.slice(0, 7).replace("-", ".")} 起`)))));
+  box.hidden = false;
+  box.querySelector(".portraits").scrollLeft = 1e6;
 }
 
 function shortDay(day) {
@@ -373,71 +395,20 @@ function shortDay(day) {
 
 /* ---------- the footprint as a picture ---------- */
 
-const CARD = { width: 1080, height: 1440, margin: 84 };
-
-async function drawCard(data, member) {
-  const canvas = h("canvas", { width: CARD.width, height: CARD.height });
-  const context = canvas.getContext("2d");
-  /* The picture looks the same whether the program is light or dark. */
-  const root = document.documentElement;
-  const { look } = root.dataset;
-  root.dataset.look = "light";
-  const style = getComputedStyle(document.body);
-  const colours = Object.fromEntries(["--font-ja", "--font-ui", "--shell-top", "--shell", "--shell-low", "--slope-far", "--slope-near"]
-    .map((name) => [name, style.getPropertyValue(name).trim()]));
-  root.dataset.look = look;
-  const colour = (name) => colours[name];
-  const font = (size, weight = 400, japanese = false) => {
-    context.font = `${weight} ${size}px ${colour(japanese ? "--font-ja" : "--font-ui")}`;
-  };
-  await Promise.all(["400", "600", "700"].flatMap((weight) =>
-    ["Bundled Noto Sans SC", "Nogizaka Message Noto Sans JP"].map((family) => document.fonts.load(`${weight} 40px "${family}"`))));
-  const { width, height, margin } = CARD;
-  const write = (text, x, y, alpha = 1, align = "left") => {
-    context.globalAlpha = alpha;
-    context.textAlign = align;
-    context.fillText(text, x, y);
-    context.globalAlpha = 1;
-  };
-  const slope = (name, alpha, points) => {
-    context.fillStyle = colour(name);
-    context.globalAlpha = alpha;
-    context.beginPath();
-    points.forEach(([x, y]) => context.lineTo(x * width, y * height));
-    context.fill();
-    context.globalAlpha = 1;
-  };
-
-  const sky = context.createLinearGradient(0, 0, width * 0.4, height);
-  sky.addColorStop(0, colour("--shell-top"));
-  sky.addColorStop(0.5, colour("--shell"));
-  sky.addColorStop(1, colour("--shell-low"));
-  context.fillStyle = sky;
-  context.fillRect(0, 0, width, height);
-  slope("--slope-far", 0.32, [[0, 0.86], [0.3, 0.86], [0.52, 0.72], [0.72, 0.72], [1, 0.52], [1, 1], [0, 1]]);
-  slope("--slope-near", 0.26, [[0, 0.95], [0.36, 0.95], [0.6, 0.83], [0.8, 0.83], [1, 0.7], [1, 1], [0, 1]]);
-
-  context.fillStyle = "#fff";
+async function footprintSheet(data, member, year = "") {
+  const sheet = await newSheet();
+  const { context, width, height, margin, font, write, fit, face } = sheet;
   let left = margin;
   if (member) {
-    const face = await loadImage(member.avatar_url).catch(() => loadImage(monogram(member.name)));
     const size = 148;
-    context.save();
-    context.beginPath();
-    context.arc(margin + size / 2, margin + size / 2, size / 2, 0, Math.PI * 2);
-    context.fill();
-    context.clip();
-    const scale = Math.max(size / face.naturalWidth, size / face.naturalHeight);
-    context.drawImage(face, margin + (size - face.naturalWidth * scale) / 2, margin + (size - face.naturalHeight * scale) / 2, face.naturalWidth * scale, face.naturalHeight * scale);
-    context.restore();
+    await face(member, margin, margin, size);
     left += size + 36;
   }
   const name = member?.name || WORLDS[app.world].name;
-  let size = 58;
-  do font(size, 600, Boolean(member)); while (context.measureText(name).width > width - left - margin && (size -= 2) > 30);
+  fit(name, width - left - margin, 58, 600, Boolean(member));
   write(name, left, margin + 68);
   font(30);
-  write(memories.year ? `${memories.year} 年的足迹` : `${data.first.replaceAll("-", ".")} 至今`, left, margin + 122, 0.82);
+  write(year ? `${year} 年的足迹` : `${data.first.replaceAll("-", ".")} 至今`, left, margin + 122, 0.82);
 
   font(176, 700);
   const total = number(data.total);
@@ -459,13 +430,13 @@ async function drawCard(data, member) {
   });
 
   /* One year of days, in shades of white. */
-  const year = memories.year || data.last.slice(0, 4);
+  const shown = year || data.last.slice(0, 4);
   const limits = heatLimits(data.days);
-  const list = yearDays(Number(year));
+  const list = yearDays(Number(shown));
   const step = (width - margin * 2 + 3) / (list.at(-1).week + 1);
   const top = 838;
   font(28, 600);
-  write(`${year} 年的每一天`, margin, top - 48);
+  write(`${shown} 年的每一天`, margin, top - 48);
   font(19);
   for (const { month, week } of list.filter(({ date }) => date === 1)) write(`${month + 1}`, margin + week * step, top - 12, 0.7);
   for (const { day, week, weekday } of list) {
@@ -495,15 +466,13 @@ async function drawCard(data, member) {
     font(26);
     write(`${app.nickname} 收`, margin, height - 62, 0.85);
   }
-  return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("图片没有生成成功"))), "image/png");
-  });
+  return sheet;
 }
 
 async function shareFootprint() {
   const member = memoriesMember();
   try {
-    const blob = await drawCard(memories.data, member);
+    const blob = await sheetBlob((await footprintSheet(memories.data, member, memories.year)).canvas);
     const url = URL.createObjectURL(blob);
     const confirmed = await askDialog({
       title: "足迹图片", ok: "保存图片", body: h("img", { class: "card-preview", src: url, alt: "足迹图片预览" })

@@ -65,6 +65,11 @@ def japan_day(moment: str) -> str:
         return ""
 
 
+def japan_clock(moment: str) -> str:
+    """Hour and minute in Japan, as "23:05"."""
+    return f"{parse_timestamp(moment).astimezone(JAPAN):%H:%M}"
+
+
 def japan_hour(moment: str) -> int:
     if moment[10:11] == "T" and moment[-1:] == "Z":
         return (int(moment[11:13]) + 9) % 24

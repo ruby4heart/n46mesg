@@ -4,6 +4,7 @@ __pycache__/
 downloads/
 config.local.json
 state/
+/speech/
 sakamichimsg.exe
 .env
 .env.*
