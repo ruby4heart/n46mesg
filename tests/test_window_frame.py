@@ -93,6 +93,22 @@ class WindowFrameTests(unittest.TestCase):
         self.assertEqual(self.frame.remember(), {"bounds": [60, 50, 1060, 750], "maximized": False})
         self.assertEqual(self.measure(), (1000, 700, 0))
 
+    def test_window_is_never_larger_than_its_screen(self):
+        _, screen = self.frame._window_and_screen()
+        self.frame.place([40, 30, 9040, 7030])
+        window, _ = self.frame._window_and_screen()
+        edges = [(r.left, r.top, r.right, r.bottom) for r in (window, screen)]
+        self.assertEqual(edges[0], edges[1])
+
+        self.frame.place([10, 10, 710, 510])
+        self.frame.center()
+        window, _ = self.frame._window_and_screen()
+        self.assertEqual(self.measure(), (700, 500, 0))
+        self.assertLessEqual(
+            abs((window.left + window.right) - (screen.left + screen.right)), 1)
+        self.assertLessEqual(
+            abs((window.top + window.bottom) - (screen.top + screen.bottom)), 1)
+
     def test_late_move_request_is_ignored(self):
         before = self.measure()
         self.frame.start_move()

@@ -28,6 +28,7 @@ HTTOP = 12
 
 SW_HIDE = 0
 WPF_RESTORETOMAXIMIZED = 2
+MONITOR_DEFAULTTONEAREST = 2
 
 SM_CYSIZEFRAME = 33
 SM_CXPADDEDBORDER = 92
@@ -36,6 +37,8 @@ VK_LBUTTON = 1
 VK_RBUTTON = 2
 SWP_NOSIZE = 0x0001
 SWP_NOMOVE = 0x0002
+SWP_NOZORDER = 0x0004
+SWP_NOACTIVATE = 0x0010
 # FRAMECHANGED | NOACTIVATE | NOZORDER | NOMOVE | NOSIZE
 SWP_REFRESH_FRAME = 0x0020 | 0x0010 | 0x0004 | 0x0002 | 0x0001
 
@@ -65,6 +68,15 @@ class WINDOWPLACEMENT(ctypes.Structure):
     ]
 
 
+class MONITORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("rcMonitor", wintypes.RECT),
+        ("rcWork", wintypes.RECT),
+        ("dwFlags", wintypes.DWORD),
+    ]
+
+
 class WindowFrame:
     """Create it on the thread that owns the window; other methods work anywhere."""
 
@@ -79,6 +91,10 @@ class WindowFrame:
         user32.IsZoomed.argtypes = [wintypes.HWND]
         user32.IsIconic.argtypes = [wintypes.HWND]
         user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, *[ctypes.c_int] * 4, wintypes.UINT]
+        user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+        user32.MonitorFromWindow.restype = wintypes.HMONITOR
+        user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFO)]
         procedure = ctypes.WINFUNCTYPE(LRESULT, *message, ctypes.c_size_t, ctypes.c_size_t)
         comctl32.SetWindowSubclass.argtypes = [
             wintypes.HWND, procedure, ctypes.c_size_t, ctypes.c_size_t,
@@ -169,6 +185,32 @@ class WindowFrame:
         placement.rcNormalPosition = wintypes.RECT(*bounds)
         placement.showCmd = SW_HIDE
         self.user32.SetWindowPlacement(wintypes.HWND(self.handle), ctypes.byref(placement))
+        window, screen = self._window_and_screen()
+        if (
+            window.right - window.left > screen.right - screen.left
+            or window.bottom - window.top > screen.bottom - screen.top
+        ):
+            self.center()  # last used on a larger screen
+
+    def center(self) -> None:
+        """Put the window in the middle of its screen, no larger than fits there."""
+        window, screen = self._window_and_screen()
+        width = min(window.right - window.left, screen.right - screen.left)
+        height = min(window.bottom - window.top, screen.bottom - screen.top)
+        left = (screen.left + screen.right - width) // 2
+        top = (screen.top + screen.bottom - height) // 2
+        self.user32.SetWindowPos(
+            self.handle, None, left, top, width, height, SWP_NOZORDER | SWP_NOACTIVATE
+        )
+
+    def _window_and_screen(self) -> tuple[wintypes.RECT, wintypes.RECT]:
+        """The window, and its screen without the taskbar."""
+        window = wintypes.RECT()
+        self.user32.GetWindowRect(self.handle, ctypes.byref(window))
+        info = MONITORINFO(cbSize=ctypes.sizeof(MONITORINFO))
+        monitor = self.user32.MonitorFromWindow(self.handle, MONITOR_DEFAULTTONEAREST)
+        self.user32.GetMonitorInfoW(monitor, ctypes.byref(info))
+        return window, info.rcWork
 
     def start_move(self, *, resize: bool = False) -> None:
         """Hand a mouse button held on the page over to Windows' own dragging."""

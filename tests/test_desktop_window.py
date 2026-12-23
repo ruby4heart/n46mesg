@@ -64,6 +64,11 @@ def check(app, part, home):
         wait(lambda: place() == PLACE, f"the remembered place instead of {place()}")
         return
 
+    # The first start fits the screen, however small it is.
+    window, screen = app.frame._window_and_screen()
+    assert window.left >= screen.left and window.top >= screen.top, place()
+    assert window.right <= screen.right and window.bottom <= screen.bottom, place()
+
     # A file is saved without the browser's own bubble, and the page says so.
     run("saveFile('/assets/icon/sakamichimsg.ico', '图标.ico')")
     wait(lambda: app.saved_file, "the download")

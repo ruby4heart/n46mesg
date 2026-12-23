@@ -154,7 +154,7 @@ class DesktopApp:
             js_api=DesktopApi(self),
             width=1240,
             height=820,
-            min_size=(960, 640),
+            min_size=(960, 560),
             hidden=start_hidden,
             maximized=self.placement.get("maximized", False),
             background_color=SHELL_COLOR,
@@ -194,6 +194,8 @@ class DesktopApp:
             self.frame = remove_title_bar(self.window.native)
             if self.placement:
                 self.frame.place(self.placement["bounds"])
+            else:
+                self.frame.center()
         except Exception as exc:
             # The system's title bar stays and the page shows no buttons of its own.
             print(f"无法使用自绘标题栏：{exc}")
