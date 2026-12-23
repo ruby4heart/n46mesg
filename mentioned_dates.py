@@ -13,7 +13,7 @@ from typing import Any
 
 
 WEEKDAYS = "月火水木金土日"
-MAX_DATES = 24
+MAX_DATES = 40
 TEXT_LENGTH = 90
 WEEKDAY = r"(?:\s*\(\s*(?P<weekday>[月火水木金土日])(?:曜日?)?(?:\s*[・･/,]?\s*(?:祝日?|休日?|振休))?\s*\))"
 DATE = re.compile(
@@ -35,6 +35,10 @@ BEGINNING = re.compile(r"(?:開演|開始|スタート|放送|オンエア|配�
 UNTIL = re.compile(r"[^\n。、]{0,12}?(?:まで|締切|〆切|締め切り|必着|消印)")
 RANGE_BEFORE = re.compile(r"[~〜–—]\s*$|[\d)]\s*-\s*$")
 CLOSING = re.compile(r"締切|〆切|締め切り")
+# The end of a period matters if there is something to do until then.
+PERIOD = re.compile(r"受付|応募|申込|申し込み|期間|先行|投票|販売|予約|募集|キャンペーン")
+GOES_ON = re.compile(r"\s*[~〜–—-]\s*\d")
+LONG_AGO = re.compile(r"昨年|去年|前回|一昨年")
 
 
 def _day(year: int, month: int, day: int) -> date | None:
@@ -53,6 +57,10 @@ def _which_year(year: str | None, month: int, day: int, weekday: str | None, pub
     ]
     # Announcements are about what is to come, or about something quite recent.
     fitting = [found for found in candidates if found >= published - timedelta(days=60)]
+    if not fitting and weekday:
+        # The sites do get the day of the week wrong now and then.
+        soon = _which_year(None, month, day, None, published)
+        return soon if soon and published <= soon <= published + timedelta(days=60) else None
     return min(fitting, default=None)
 
 
@@ -76,7 +84,7 @@ def _time(text: str) -> tuple[str, int]:
 def _about(lines: list[str], index: int) -> str:
     """The line with the date, together with its heading if it says nothing else."""
     line = lines[index]
-    rest = re.sub(r"[\d\W_]|まで|から|より|日|時|分", "", DATE.sub("", line))
+    rest = re.sub(r"[\d\W_]|まで|から|より|日|時|分|予定|以降|頃", "", DATE.sub("", line))
     if len(rest) < 2:
         for heading in reversed(lines[max(0, index - 3):index]):
             if heading.strip() and not DATE.search(heading):
@@ -106,7 +114,7 @@ def find_dates(text: str, published: str) -> list[dict[str, Any]]:
         elif len(found) < MAX_DATES:
             found[key] = {"day": key[0], "time": time, "deadline": deadline, "text": about}
 
-    lines = unicodedata.normalize("NFKC", text).splitlines()
+    lines = unicodedata.normalize("NFKC", text).replace("正午", "12:00").splitlines()
     for index, line in enumerate(lines):
         for match in DATE.finditer(line):
             weekday = match["weekday"]
@@ -114,14 +122,14 @@ def find_dates(text: str, published: str) -> list[dict[str, Any]]:
             if match["mark"] != "月" and not weekday and not match["year"]:
                 continue
             day = _which_year(match["year"], int(match["month"]), int(match["date"]), weekday, base)
-            if day is None:
+            if day is None or not match["year"] and LONG_AGO.search(line[: match.start()]):
                 continue
             after = line[match.end():]
             time, late = _time(after)
             about = _about(lines, index)
-            deadline = bool(RANGE_BEFORE.search(line[: match.start()]))
+            is_end = bool(RANGE_BEFORE.search(line[: match.start()]))
             while following := NEXT_DAY.match(after):
-                add(day, time, late, deadline, about)
+                add(day, time, late, False, about)
                 number = int(following["date"])
                 if number < day.day:  # over the end of the month
                     day = _day(day.year + day.month // 12, day.month % 12 + 1, number)
@@ -129,20 +137,22 @@ def find_dates(text: str, published: str) -> list[dict[str, Any]]:
                     day = _day(day.year, day.month, number)
                 if day is None:
                     break
-                deadline = following["sign"] not in "・,、"
+                is_end = following["sign"] not in "・,、"
                 after = after[following.end():]
                 time, late = _time(after)
-            deadline = deadline or bool(UNTIL.match(after) or CLOSING.search(line))
+            following = DATE.search(after)
+            rest = after[: following.start()] if following else after
+            # "12月21日(月)〜24日(木) 24:15〜24:25" is on the air each day and ends with nothing to do.
+            of_a_day = TIME.match(after)
+            if is_end and (PERIOD.search(about) or of_a_day) and not (of_a_day and GOES_ON.match(after[of_a_day.end():])):
+                deadline = True
+            else:
+                deadline = bool(UNTIL.match(rest) or CLOSING.search(line))
             if not time:
-                following = DATE.search(after)
-                rest = after[: following.start()] if following else after
                 beginning = BEGINNING.search(rest)
                 time, late = _time(rest[beginning.end():]) if beginning else ("", 0)
             add(day, time, late, deadline, about)
-    # A title often repeats what the text says with the time of day.
-    timed = {day for day, time in found if time}
-    title = _about(lines, 0) if lines else ""
-    found = {
-        key: item for key, item in found.items() if key[1] or key[0] not in timed or item["text"] != title
-    }
-    return sorted(found.values(), key=lambda item: (item["day"], item["time"]))
+    # The title and the introduction often repeat what the text says with the time of day.
+    timed = {(item["day"], item["deadline"]) for item in found.values() if item["time"]}
+    kept = [item for item in found.values() if item["time"] or (item["day"], item["deadline"]) not in timed]
+    return sorted(kept, key=lambda item: (item["day"], item["time"]))

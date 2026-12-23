@@ -16,7 +16,8 @@ const newShelf = (kind) => ({
 });
 const site = {
   blog: newShelf("blog"), news: newShelf("news"), overview: null, loaded: 0,
-  view: "list", schedule: null, settings: null
+  view: "list", schedule: null, scheduleFilter: "", settings: null,
+  older: {}, gathering: "" /* what is left to read of single members */
 };
 
 const siteSource = (kind) => `${app.world}:${kind}`;
@@ -107,13 +108,23 @@ async function openSitePage(kind) {
 /* ---------- the lists ---------- */
 
 const SHELF_FILTERS = { unread: "未读", mine: "我的成员", favorite: "收藏" };
+const SCHEDULE_FILTERS = { deadline: "截止", mine: "我的成员", reminded: "已设提醒" };
+const isSchedule = (shelf) => shelf.kind === "news" && site.view === "schedule";
 
 function drawShelfTools(shelf) {
   const { kind } = shelf;
   const unread = site.overview?.unread[siteSource(kind)] || 0;
-  $(`${kind}Chips`).replaceChildren(...Object.entries(SHELF_FILTERS).map(([filter, label]) => h("button", {
-    type: "button", "aria-pressed": String(shelf.filter === filter),
-    onclick: () => { shelf.filter = shelf.filter === filter ? "" : filter; drawShelfTools(shelf); void loadShelf(shelf); }
+  const planned = isSchedule(shelf);
+  const chosen = planned ? site.scheduleFilter : shelf.filter;
+  $(`${kind}Chips`).replaceChildren(...Object.entries(planned ? SCHEDULE_FILTERS : SHELF_FILTERS).map(([filter, label]) => h("button", {
+    type: "button", "aria-pressed": String(chosen === filter),
+    onclick: () => {
+      const next = chosen === filter ? "" : filter;
+      if (planned) site.scheduleFilter = next;
+      else shelf.filter = next;
+      drawShelfTools(shelf);
+      showShelf(shelf);
+    }
   }, filter === "unread" && unread ? `${label} ${unread}` : label)));
   const select = $(`${kind}Choice`);
   const options = kind === "blog"
@@ -128,8 +139,15 @@ function drawShelfTools(shelf) {
   select.value = shelf.choice;
   if (kind === "news") {
     press($("newsView"), "view", site.view);
-    for (const id of ["newsTools", "newsSearchBox"]) $(id).hidden = site.view === "schedule";
+    $("newsSearchBox").hidden = planned;
   }
+}
+
+/* After something else was chosen above the list. */
+function showShelf(shelf) {
+  shelfList(shelf).scrollTop = 0;
+  if (isSchedule(shelf) && site.schedule) drawSchedule();
+  else void loadShelf(shelf);
 }
 
 /* "quietly" replaces the list only once the new one is here. */
@@ -158,7 +176,7 @@ const shelfQuery = (shelf, more = {}) => ({
 });
 
 async function moreArticles(shelf) {
-  if (!shelf.next || shelf.busy || (shelf.kind === "news" && site.view === "schedule")) return;
+  if (!shelf.next || shelf.busy || isSchedule(shelf)) return;
   shelf.busy = true;
   const { asked } = shelf;
   try {
@@ -166,7 +184,7 @@ async function moreArticles(shelf) {
     if (asked !== shelf.asked) return;
     shelf.items.push(...data.articles);
     shelf.next = data.next;
-    shelfList(shelf).append(...data.articles.map((article) => articleNode(shelf, article)));
+    shelfList(shelf).append(...data.articles.map((article) => articleNode(shelf, article)), ...endOfShelf(shelf));
   } catch (error) {
     toast(error.message, "error");
   } finally {
@@ -176,11 +194,60 @@ async function moreArticles(shelf) {
 
 function drawArticles(shelf) {
   const list = shelfList(shelf);
-  if (shelf.kind === "news" && site.view === "schedule") return;
+  if (isSchedule(shelf)) return;
   const place = list.scrollTop;
   list.replaceChildren(...(shelf.items.length
-    ? shelf.items.map((article) => articleNode(shelf, article)) : [emptyShelf(shelf)]));
+    ? shelf.items.map((article) => articleNode(shelf, article)) : [emptyShelf(shelf)]), ...endOfShelf(shelf));
   list.scrollTop = place;
+}
+
+/* Below the last blog of a member: the server knows some more of them. */
+function endOfShelf(shelf) {
+  if (shelf.kind !== "blog" || !shelf.choice || shelf.next || shelf.query || shelf.filter || !site.overview?.enabled) return [];
+  const oldest = site.older[`${app.world}:${shelf.choice}`];
+  if (oldest) return [h("p", { class: "shelf-end" }, `RSS 服务器最早只给到 ${Number(oldest.slice(0, 4))}年${Number(oldest.slice(5, 7))}月`)];
+  return [h("div", { class: "shelf-end" }, h("button", {
+    type: "button", class: "btn secondary",
+    onclick: async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      button.textContent = "正在读取…";
+      const added = await gatherOlder([shelf.choice]);
+      if (added !== null) toast(added ? `又收进 ${added} 篇` : "没有更早的了");
+      if (site.blog === shelf) await loadShelf(shelf, true);
+    }
+  }, "收进更早的博客"))];
+}
+
+/* One member after the other; gives back how many blogs are new, or null if none could be read. */
+async function gatherOlder(names) {
+  const world = app.world;
+  let added = null;
+  let problem = "";
+  for (const [index, name] of names.entries()) {
+    site.gathering = `${index + 1}/${names.length}`;
+    try {
+      const found = await post("/api/site/older", { service: world, name });
+      site.older[`${world}:${name}`] = found.oldest;
+      added = (added || 0) + found.added;
+    } catch (error) {
+      problem = error.message;
+    }
+  }
+  site.gathering = "";
+  if (added === null) toast(problem, "error");
+  else if (world === app.world) await refreshSite(true);
+  return added;
+}
+
+async function gatherMine() {
+  const names = app.members.filter((member) => member.service_id === app.world).map((member) => member.name);
+  toast(`正在读取 ${names.length} 位成员以前的博客，可以继续做别的`);
+  const shelf = site.blog;
+  const added = await gatherOlder(names);
+  if (added === null) return;
+  toast(added ? `收进了 ${added} 篇以前的博客` : "以前的博客都已经收好了");
+  if (site.blog === shelf) await loadShelf(shelf, true);
 }
 
 function articleNode(shelf, article) {
@@ -234,9 +301,14 @@ async function receiveSite(button) {
 }
 
 function shelfMenu(shelf) {
+  const mine = app.members.some((member) => member.service_id === app.world);
   return [
     { label: "全部标为已读", disabled: !site.overview?.unread[siteSource(shelf.kind)], run: () => void readAll(shelf) },
     { label: "现在检查有没有更新", disabled: !site.overview?.enabled, run: () => void checkSite() },
+    shelf.kind === "blog" && mine && {
+      label: site.gathering ? `正在收进以前的博客（${site.gathering}）` : "收进我的成员以前的博客",
+      disabled: !site.overview?.enabled || Boolean(site.gathering), run: () => void gatherMine()
+    },
     "-", { label: "博客和新闻的设置", run: () => goTo("settings", "blog") }
   ];
 }
@@ -603,11 +675,22 @@ async function loadSchedule() {
   const data = await localApi(siteUrl("schedule", { service: world }));
   if (world !== app.world || site.view !== "schedule") return;
   site.schedule = data;
+  drawSchedule();
+}
+
+function drawSchedule() {
+  const data = site.schedule;
   const list = $("newsShelf");
   const place = list.scrollTop;
   const nodes = [];
   let day = "";
-  for (const item of data.items.filter(isComing)) {
+  const wanted = {
+    deadline: (item) => item.deadline,
+    mine: (item) => item.article.members.length,
+    reminded: (item) => data.reminders.some((reminder) => reminder.id === reminderKey(item.article.entry_id, item))
+  }[site.scheduleFilter] || (() => true);
+  const coming = data.items.filter(isComing);
+  for (const item of coming.filter((one) => wanted(one) && (!site.news.choice || one.article.category === site.news.choice))) {
     if (item.day !== day) {
       day = item.day;
       nodes.push(h("h2", {}, dayFromNow(day)));
@@ -620,7 +703,8 @@ async function loadSchedule() {
     Object.assign(row.dataset, { entry: item.article.entry_id, date: key });
     nodes.push(row);
   }
-  list.replaceChildren(...(nodes.length ? nodes : [h("div", { class: "empty-note" }, "新闻里提到的日期会按先后排在这里，比如抽选截止和播出时间。")]));
+  list.replaceChildren(...(nodes.length ? nodes : [h("div", { class: "empty-note" },
+    coming.length ? "没有符合的日程" : "新闻里提到的日期会按先后排在这里，比如抽选截止和播出时间。")]));
   list.scrollTop = place;
   markOpen(site.news, site.news.article?.entry_id);
 }
@@ -821,7 +905,7 @@ function connectSite() {
         void loadShelf(site[kind]);
       }, 250);
     });
-    $(`${kind}Choice`).addEventListener("change", (event) => { site[kind].choice = event.target.value; void loadShelf(site[kind]); });
+    $(`${kind}Choice`).addEventListener("change", (event) => { site[kind].choice = event.target.value; showShelf(site[kind]); });
     $(`${kind}More`).addEventListener("click", (event) => menuBelow(event.currentTarget, shelfMenu(site[kind])));
     const list = shelfList(site[kind]);
     list.addEventListener("scroll", () => {

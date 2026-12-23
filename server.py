@@ -3760,6 +3760,25 @@ def newest_news_for_qq(name: str) -> list[dict[str, str]]:
     return message_parts("\n".join(["最近的官方新闻", *lines]), None, "text")
 
 
+def schedule_for_qq() -> list[dict[str, str]]:
+    """What the news announce for the next two weeks, one line for each article and day."""
+    today = japan_day(format_timestamp(datetime.now(timezone.utc)))
+    until = f"{date.fromisoformat(today) + timedelta(days=14):%Y-%m-%d}"
+    lines: dict[tuple[str, str], str] = {}
+    for service in SITE_SERVICES:
+        for item in get_blog_manager().schedule(service, today, {}):
+            if item["day"] <= until:
+                title = item["article"]["title_zh"] or item["article"]["title"]
+                when = f"{int(item['day'][5:7])}/{int(item['day'][8:])}{' ' + item['time'] if item['time'] else ''}"
+                what = f"{when}{' 截止' if item['deadline'] else ''} · {title if len(title) <= 40 else title[:39] + '…'}"
+                lines.setdefault((item["day"] + (item["time"] or "99"), item["article"]["entry_id"]), what)
+    if not lines:
+        return message_parts("最近的新闻里没有提到两周内的日期。", None, "text")
+    shown = [lines[key] for key in sorted(lines)]
+    more = [f"还有 {len(shown) - 15} 条，在电脑上的程序里"] if len(shown) > 15 else []
+    return message_parts("\n".join(["接下来两周（日本时间）", *shown[:15], *more]), None, "text")
+
+
 def newest_for_qq(name: str) -> list[dict[str, str]]:
     """The newest message of a member whose name contains these characters."""
     try:
@@ -3802,6 +3821,7 @@ QQ_HELP = (
     "/坂道 最新 名字　　这位成员的最新消息\n"
     "/坂道 博客 名字　　最新一篇博客，名字可以不写\n"
     "/坂道 新闻 名字　　最近的官方新闻，名字可以不写\n"
+    "/坂道 日程　　　　两周内的播出、截止和演出\n"
     "/坂道 状态　　　　接收是否正常\n"
     "/坂道 订阅　　　　把新消息发到这里"
 )
@@ -3840,6 +3860,8 @@ def qq_command(body: dict[str, Any]) -> list[dict[str, str]]:
         return newest_blog_for_qq(argument)
     if command == "新闻":
         return newest_news_for_qq(argument)
+    if command == "日程":
+        return schedule_for_qq()
     if command == "状态":
         return message_parts(qq_status_text(), None, "text")
     return message_parts(QQ_HELP, None, "text")
@@ -4300,6 +4322,9 @@ class Handler(BaseHTTPRequestHandler):
                 entry_id = str(body.get("id") or "")
                 get_blog_manager().translate(entry_id)
                 self._json(HTTPStatus.OK, site_article(entry_id))
+            elif parsed.path == "/api/site/older":
+                service = service_of(site_source(f"{body.get('service')}:blog"))
+                self._json(HTTPStatus.OK, get_blog_manager().fetch_older(service, str(body.get("name") or "")))
             elif parsed.path == "/api/site/read-all":
                 get_blog_manager().store.mark_read(source=site_source(str(body.get("source") or "")))
                 self._json(HTTPStatus.OK, {"ok": True})

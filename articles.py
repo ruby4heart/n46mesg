@@ -17,6 +17,7 @@ import tempfile
 import threading
 import time
 from collections import Counter, OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -43,11 +44,12 @@ from nogizaka_downloader import format_timestamp, parse_timestamp
 from organizer import shrink
 from site_sources import (
     CATEGORY_NAMES,
-    KINDS,
     SERVICES,
     SOURCES,
     article_key,
+    feed_address,
     kind_of,
+    member_number,
     news_category,
     service_of,
     source_name,
@@ -199,18 +201,17 @@ class ArticleStore:
         with self.lock, self._connect() as db, db:
             db.execute("INSERT OR REPLACE INTO blog_metadata VALUES (?, ?)", (f"checked:{source}", str(moment)))
 
-    def discover(self, entries: Iterable[dict[str, Any]], source: str, last_checked: float = 0.0) -> None:
+    def discover(self, entries: Iterable[dict[str, Any]], source: str, last_checked: float = 0.0) -> int:
         """Take in the articles of a feed that are not known yet.
 
         A new one is "pending" if it was published since the last look at this
-        source, and else only there to be read.
+        source, and else only there to be read.  Gives back how many are new.
         """
         with self.lock, self._connect() as db, db:
-            for entry in entries:
-                self._discover(db, entry, source, last_checked)
+            return sum(self._discover(db, entry, source, last_checked) for entry in entries)
 
     @staticmethod
-    def _discover(db: sqlite3.Connection, entry: dict[str, Any], source: str, last_checked: float) -> None:
+    def _discover(db: sqlite3.Connection, entry: dict[str, Any], source: str, last_checked: float) -> bool:
         now = time.time()
         entry_id, key = str(entry["id"]), str(entry.get("key") or entry["id"])
         published = str(entry.get("publishedAt") or "") or format_timestamp(datetime.now(UTC))
@@ -238,7 +239,7 @@ class ArticleStore:
                         category, json.dumps(dates, ensure_ascii=False), row["entry_id"],
                     ),
                 )
-            return
+            return False
         age = now - parse_timestamp(published).timestamp()
         fresh = bool(last_checked) and now - last_checked + LATE_DAYS * 86400 > age
         status = "pending" if fresh else "baseline"
@@ -255,6 +256,7 @@ class ArticleStore:
                 None if fresh or age < FRESH_DAYS * 86400 else now,
             ),
         )
+        return True
 
     def claim_due(self, limit: int = 10) -> list[dict[str, Any]]:
         """Articles to work on now, the oldest first."""
@@ -574,14 +576,21 @@ class ArticleManager:
         try:
             errors = {}
             before = {source: self.store.last_checked(source) for source in SOURCES}
-            for source, url in settings.feeds():
-                if self.stop_event.is_set():
-                    return
+
+            def read(feed: tuple[str, str]) -> None:
+                source, url = feed
                 try:
-                    self._read(source, url, before[source])
+                    if not self.stop_event.is_set():
+                        self._read(source, url, before[source])
                 except BlogRssError as exc:
                     errors[source] = str(exc)
                     self._note(source, error=str(exc))
+
+            # The server asks the official site first, which can take a while.
+            with ThreadPoolExecutor(len(SOURCES)) as pool:
+                list(pool.map(read, settings.feeds()))
+            if self.stop_event.is_set():
+                return
             self._set_runtime(last_error="；".join(dict.fromkeys(errors.values())))
             self._work(settings)
         finally:
@@ -601,6 +610,20 @@ class ArticleManager:
         # Written down once in a while is enough to know where to go on.
         if started - self.store.last_checked(source) > 3600:
             self.store.set_checked(source, started)
+
+    def fetch_older(self, service: str, name: str) -> dict[str, Any]:
+        """Take in what the server still has of one member; nothing of it is announced."""
+        settings, source = self.settings(), f"{service}:blog"
+        if not settings.server:
+            raise BlogRssError("请先填写 RSS 服务器")
+        number = member_number(service, name)
+        if not number:
+            raise BlogRssError(f"还不知道 {name} 在官网的编号，读不到以前的博客")
+        feed = self.feed_fetcher(feed_address(settings.server, settings.server_key, source, number), own_server=True)
+        entries = feed["entries"] if feed else []
+        added = self.store.discover(reversed(entries), source)
+        days = [japan_day(entry["publishedAt"]) for entry in entries if entry.get("publishedAt")]
+        return {"added": added, "oldest": min(days, default="")}
 
     def _note(self, source: str, **values: Any) -> None:
         with self.lock:

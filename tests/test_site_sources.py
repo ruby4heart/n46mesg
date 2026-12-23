@@ -6,10 +6,19 @@ from pathlib import Path
 from mentioned_dates import find_dates
 from nogizaka_downloader import DownloadError
 from reminders import Reminders, due_text
-from site_sources import article_key, news_category, source_of, split_server, utc_moment, without_key
+from site_sources import article_key, feed_address, member_number, news_category, source_of, split_server, utc_moment, without_key
 
 
 class SourceTests(unittest.TestCase):
+    def test_the_blogs_of_one_member(self):
+        self.assertEqual(member_number("nogizaka", "川﨑 桜"), "55400")
+        self.assertEqual(member_number("hinatazaka", "坂井新奈"), "41")
+        self.assertEqual(member_number("hinatazaka", "川﨑 桜"), "")
+        self.assertEqual(
+            feed_address("https://rss.example.test/", "k", "hinatazaka:blog", "41"),
+            "https://rss.example.test/hinatazaka46/blog/41?key=k",
+        )
+
     def test_a_server_is_understood_in_every_way_it_is_written(self):
         for text in (
             "https://rss.example.test",
@@ -42,6 +51,10 @@ class SourceTests(unittest.TestCase):
         }.items():
             self.assertEqual(news_category(title), category, title)
         self.assertEqual(news_category("ライブのお知らせ", "Media"), "media")
+        self.assertEqual(news_category("のぎモバステーション配信スタート！ライブを振り返り", "mobile"), "other")
+        self.assertEqual(news_category("CMに井上和が出演！", "tieup"), "media")
+        self.assertEqual(news_category("12月31日 TBS「CDTVライブ！ライブ！」に出演決定！"), "media")
+        self.assertEqual(news_category("第10次応募受付決定！", "meetandgreet"), "live")
 
 
 class DateTests(unittest.TestCase):
@@ -56,7 +69,7 @@ class DateTests(unittest.TestCase):
             [("2025-12-20", "12:00", False), ("2025-12-25", "23:59", True)],
         )
         self.assertEqual(
-            self.dates("1月30日(金)〜2日(月) 展示"), [("2026-01-30", "", False), ("2026-02-02", "", True)]
+            self.dates("1月30日(金)〜2日(月) 展示"), [("2026-01-30", "", False), ("2026-02-02", "", False)]
         )
         self.assertEqual(self.dates("応募締切：１月１６日（金）必着"), [("2026-01-16", "", True)])
 
@@ -69,6 +82,33 @@ class DateTests(unittest.TestCase):
         self.assertEqual(self.dates("1月12日(月・祝)よる10時〜"), [("2026-01-12", "22:00", False)])
         self.assertEqual(self.dates("1月20日(火)深夜1時15分"), [("2026-01-21", "01:15", False)])
         self.assertEqual(self.dates("12月31日(水) 24時まで"), [("2026-01-01", "00:00", True)])
+
+    def test_only_what_one_can_miss_is_a_deadline(self):
+        self.assertEqual(
+            self.dates("放送日時：12月21日(日)〜12月24日(水)24:15〜24:25"),
+            [("2025-12-21", "", False), ("2025-12-25", "00:15", False)],
+        )
+        self.assertEqual(
+            self.dates("1月15日(木)から2月7日(土)まで開催"), [("2026-01-15", "", False), ("2026-02-07", "", True)]
+        )
+        self.assertEqual(
+            self.dates("4月4日(土)～5日(日)のフェス"), [("2026-04-04", "", False), ("2026-04-05", "", False)]
+        )
+        self.assertEqual(
+            self.dates("1月1日(木)～4日(日)の期間中に応募"), [("2026-01-01", "", False), ("2026-01-04", "", True)]
+        )
+
+    def test_a_heading_belongs_to_a_date_that_is_only_planned(self):
+        found = find_dates("■先行受付\n12月20日(土)13:00予定", "2025-12-18")
+        self.assertEqual(found[0]["text"], "先行受付 12月20日(土)13:00予定")
+
+    def test_a_wrong_day_of_the_week(self):
+        # 31 December 2026 is a Thursday; the site wrote Wednesday.
+        self.assertEqual(self.dates("12月31日(水)23:45～TBS", "2026-12-21"), [("2026-12-31", "23:45", False)])
+        self.assertEqual(self.dates("昨年12月31日(水)の放送", "2026-12-21"), [])
+
+    def test_noon(self):
+        self.assertEqual(self.dates("本日12月20日(土)正午より"), [("2025-12-20", "12:00", False)])
 
     def test_a_concert_begins_after_the_doors_open(self):
         self.assertEqual(

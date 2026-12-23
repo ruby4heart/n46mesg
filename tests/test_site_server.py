@@ -175,6 +175,10 @@ class QqCommandTests(SiteCase):
         self.assertIn("グッズ12", self.answer("新闻"))
         self.assertNotIn("グッズ12", self.answer("新闻", "久保"))
 
+    def test_the_schedule(self):
+        answer = "\n".join(part["text"] for part in server.schedule_for_qq())
+        self.assertIn("23:59 截止 · 久保史緒里 出演11", answer)
+
     def test_robots_must_not_send_links(self):
         found = self.manager.detail("blog-1") | {"body": "詳細 https://example.test/a をご覧ください"}
         self.assertNotIn("http", server.article_parts(found, media=False)[0]["text"])

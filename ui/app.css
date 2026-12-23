@@ -427,6 +427,8 @@ input[type="checkbox"]:checked::after {
   background: linear-gradient(160deg, var(--shell-top), var(--shell) 45%, var(--shell-low)); color: #fff;
 }
 .welcome.with-faces { min-height: calc(100% - 172px); }
+.welcome.with-more { min-height: 56%; padding: 56px 72px 60px; }
+.welcome.with-more h1 { font-size: 32px; }
 .welcome h1 { max-width: 13em; font-size: 38px; font-weight: 700; line-height: 1.35; }
 .welcome p { max-width: 30em; color: rgb(255 255 255 / .9); font-size: 15px; }
 .welcome .btn { min-height: 46px; margin-top: 12px; padding: 0 26px; background: #fff; color: var(--accent-dark); font-size: 15px; }
@@ -760,6 +762,7 @@ button.stat:hover { background: var(--tint); }
 .post-loved { display: flex; color: var(--unread); }
 .post-loved svg { width: 13px; height: 13px; fill: currentColor; }
 .post-picture { width: 58px; height: 58px; flex: none; border-radius: 9px; background: var(--tint); object-fit: cover; }
+.shelf-end { padding: 14px 16px 22px; color: var(--muted); font-size: 12px; text-align: center; }
 .post-people { display: flex; align-items: center; margin-top: 3px; color: var(--accent-dark); font-size: 12px; }
 .post-people .avatar { width: 20px; height: 20px; border: 1.5px solid var(--side); }
 .post-people .avatar + .avatar { margin-left: -6px; }

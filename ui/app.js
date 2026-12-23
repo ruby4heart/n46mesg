@@ -370,7 +370,8 @@ function renderWelcome() {
     ? h("button", { type: "button", class: "btn", onclick: () => void setReceiving(true) }, "开始接收消息")
     : h("button", { type: "button", class: "btn", onclick: (event) => login(app.world, event.currentTarget) }, `登录${world.name} Message`);
   const waiting = connected && receiving;
-  return h("section", { class: `welcome ${worldMembers().length ? "with-faces" : ""}`, "data-drag": true },
+  const more = site.overview?.blogs.length || site.overview?.news.length;
+  return h("section", { class: `welcome ${more ? "with-more" : worldMembers().length ? "with-faces" : ""}`, "data-drag": true },
     h("div", { class: "sun" }),
     slopeArt(),
     h("h1", {}, waiting ? "一切就绪，等第一条消息到来" : connected ? "登录好了" : "把每一条消息，留在自己身边"),

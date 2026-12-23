@@ -343,7 +343,8 @@ class _ContentParser(HTMLParser):
         self._ignored = 0
 
     def _flush(self) -> None:
-        text = re.sub(r"[ \t]+", " ", "".join(self._text))
+        # Pasted pictures leave an "object replacement character" behind.
+        text = re.sub(r"[ \t]+", " ", "".join(self._text).replace("\ufffc", ""))
         text = re.sub(r"[ \u3000]*\n *", "\n", text)
         text = re.sub(r"\n{3,}", "\n\n", text).strip()
         self._text.clear()
@@ -823,6 +824,9 @@ HINATAZAKA_NAMES = {
     "正源司陽子": "Shogenji Yoko", "竹内希来里": "Takeuchi Kirari", "平尾帆夏": "Hirao Honoka",
     "平岡海月": "Hiraoka Mitsuki", "藤嶌果歩": "Fujishima Kaho", "宮地すみれ": "Miyachi Sumire",
     "山下葉留花": "Yamashita Haruka", "渡辺莉奈": "Watanabe Rina",
+    "大田美月": "Ota Mizuki", "大野愛実": "Ono Manami", "片山紗希": "Katayama Saki",
+    "蔵盛妃那乃": "Kuramori Hinano", "坂井新奈": "Sakai Niina", "佐藤優羽": "Sato Yu",
+    "下田衣珠季": "Shimoda Izuki", "高井俐香": "Takai Rika", "鶴崎仁香": "Tsurusaki Niko", "松尾桜": "Matsuo Sakura",
 }
 HINATAZAKA_COLORS = ("#2787b8", "#5bbee5")
 FALLBACK_PALETTES = (
