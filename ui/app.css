@@ -611,7 +611,7 @@ input[type="checkbox"]:checked::after {
 .operation-meta { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 4px; color: var(--muted); font-size: 12px; }
 .operation-count { color: var(--muted); font-size: 13px; }
 .operation-copy { color: var(--muted); font-size: 13px; }
-.operation-copy.error { color: var(--danger); }
+.operation-copy.error { margin-top: 6px; color: var(--danger); }
 .operation-card .actions { margin-top: 10px; }
 
 .accounts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
