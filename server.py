@@ -28,11 +28,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, quote, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 from urllib.request import Request, getproxies, urlopen
 
 import autostart
+import backup
 from app_paths import DATA_ROOT, RESOURCE_ROOT
+from birthdays import next_birthdays
 from history import JAPAN, japan_day
 from library import MessageLibrary, fill_nickname, message_kind
 from nogizaka_downloader import (
@@ -66,7 +68,7 @@ from site_sources import (
     split_server,
 )
 from wallpaper import Wallpaper
-from watcher import BackgroundWatcher, TranslationClient, WatchSettings
+from watcher import BackgroundWatcher, TranslationClient, TranslationSettings, WatchSettings
 from reporting import (
     DailyReportStore,
     ReportDeliveryUncertainError,
@@ -102,7 +104,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.7.0"
 DOWNLOAD_ROOT = ROOT / "downloads"
 LOCAL_CONFIG_PATH = ROOT / "config.local.json"
 TOKEN_VAULT = TokenVault(ROOT / "state" / "message-tokens.dpapi.json")
@@ -780,7 +782,7 @@ def normalize_watch_translation_config(
         raise DownloadError("后台翻译服务只能是 deepseek 或 openai")
     normalized_key = api_key.strip()
     if not normalized_key:
-        raise DownloadError("请先在浏览器中保存翻译 API Key")
+        raise DownloadError("请先填写 API Key")
     default_model = (
         "deepseek-v4-pro" if normalized_provider == "deepseek" else "gpt-5.4-mini"
     )
@@ -849,12 +851,71 @@ def migrate_translation_secrets() -> None:
         write_local_config(raw)
 
 
+TRY_SENTENCE = "今日も一日お疲れさまでした！"
+
+
+def saved_translation_key(provider: str) -> str:
+    """The key that is kept for this service, so that nobody has to enter it again."""
+    data = load_local_config()
+    for name in ("watch", "blog_rss"):
+        section = data.get(name)
+        saved = section.get("translation") if isinstance(section, dict) else None
+        if isinstance(saved, dict) and str(saved.get("provider", "deepseek")).strip().lower() == provider:
+            if key := str(saved.get("api_key", "")).strip():
+                return key
+    return ""
+
+
+def change_translation(body: dict[str, Any]) -> dict[str, Any]:
+    """Save the service that translates, after it has really translated something."""
+    if body.get("remove") is True:
+        return forget_translation() | {"sample": ""}
+    provider = str(body.get("provider", "")).strip().lower()
+    api_key = str(body.get("api_key", "")).strip() or saved_translation_key(provider)
+    translation = normalize_watch_translation_config(provider, api_key, str(body.get("model", "")))
+    sample = ""
+    if body.get("try") is True:
+        sample = TranslationClient(
+            TranslationSettings(True, provider, api_key, translation["model"], True)
+        ).translate(TRY_SENTENCE)
+    status = save_watch_translation_config(
+        provider, api_key, translation["model"], enabled=body.get("enabled") is not False
+    )
+    if WATCHER is not None:
+        WATCHER.trigger()
+    return status | {"original": TRY_SENTENCE, "sample": sample}
+
+
+def forget_translation() -> dict[str, Any]:
+    with CONFIG_WRITE_LOCK:
+        data = load_local_config()
+        watch = data.get("watch")
+        if isinstance(watch, dict) and isinstance(watch.get("translation"), dict):
+            watch["translation"].pop("api_key", None)
+            watch["translation"].update({"enabled": False, "require_translation": False})
+        blog = data.get("blog_rss")
+        if isinstance(blog, dict):
+            blog.pop("translation", None)
+        write_local_config(data)
+        vault = TokenVault(LOCAL_CONFIG_PATH.parent / "state" / "translation-secrets.dpapi.json")
+        try:
+            vault.remove("watch_translation")
+            vault.remove("blog_translation")
+        except TokenStoreError as exc:
+            raise DownloadError(f"无法删除翻译 API Key：{exc}") from exc
+    return get_background_watcher().status()
+
+
 def save_watch_translation_config(
     provider: str,
     api_key: str,
     model: str,
+    *,
+    enabled: bool = True,
 ) -> dict[str, Any]:
     translation = normalize_watch_translation_config(provider, api_key, model)
+    # Without translating there is nothing a message would have to wait for.
+    translation.update({"enabled": enabled, "require_translation": enabled})
     with CONFIG_WRITE_LOCK:
         data = load_local_config()
         watch = data.setdefault("watch", {})
@@ -865,7 +926,7 @@ def save_watch_translation_config(
         watch.setdefault("initial_lookback_hours", 24)
         watch.setdefault("subscription_mode", "all_paid_active")
         watch.setdefault("download_media", True)
-        watch.setdefault("send_telegram", True)
+        watch.setdefault("send_telegram", bool(configured_telegram_chat_ids()))
         watch.setdefault(
             "services",
             {
@@ -1129,7 +1190,68 @@ def telegram_config_status() -> dict[str, Any]:
         "chat_ids": chat_ids if configured else [],
         "target_count": len(chat_ids) if configured else 0,
         "protect_content": bool(config.get("protect_content", True)),
+        "bot_name": str(config.get("bot_name", "")) if configured else "",
+        "bot_username": str(config.get("bot_username", "")) if configured else "",
+        "targets": telegram_target_names(config, chat_ids) if configured else [],
+        "send": configured and WatchSettings.load(LOCAL_CONFIG_PATH).send_telegram,
     }
+
+
+def telegram_target_names(config: dict[str, Any], chat_ids: list[str]) -> list[dict[str, str]]:
+    saved = config.get("targets")
+    names = {
+        str(item.get("chat_id", "")): str(item.get("name") or "")
+        for item in (saved if isinstance(saved, list) else []) if isinstance(item, dict)
+    }
+    return [{"chat_id": chat_id, "name": names.get(chat_id) or chat_id} for chat_id in chat_ids]
+
+
+def connect_telegram(body: dict[str, Any]) -> dict[str, Any]:
+    """Ask Telegram about the bot and its chats, and only then keep them."""
+    token = resolve_telegram_token(str(body.get("bot_token", "")))
+    found = test_telegram_bot(token, body.get("chat_ids", ""))
+    with CONFIG_WRITE_LOCK:
+        data = load_local_config()
+        telegram = data.setdefault("telegram", {})
+        watch = data.setdefault("watch", {})
+        if not isinstance(telegram, dict) or not isinstance(watch, dict):
+            raise DownloadError("config.local.json 中的 telegram 和 watch 必须是对象")
+        telegram.update(
+            bot_token=token,
+            bot_name=str(found["bot_name"]),
+            bot_username=str(found["bot_username"]),
+            targets=[
+                {"name": item["chat_name"], "chat_id": item["chat_id"], "enabled": True}
+                for item in found["targets"]
+            ],
+        )
+        telegram.setdefault("protect_content", True)
+        telegram.pop("chat_id", None)
+        telegram.pop("chat_ids", None)
+        watch["send_telegram"] = True
+        write_local_config(data)
+    if WATCHER is not None:
+        WATCHER.trigger()
+    return telegram_config_status()
+
+
+def change_telegram(body: dict[str, Any]) -> dict[str, Any]:
+    with CONFIG_WRITE_LOCK:
+        data = load_local_config()
+        telegram = data.setdefault("telegram", {})
+        watch = data.setdefault("watch", {})
+        if not isinstance(telegram, dict) or not isinstance(watch, dict):
+            raise DownloadError("config.local.json 中的 telegram 和 watch 必须是对象")
+        if isinstance(body.get("protect_content"), bool):
+            telegram["protect_content"] = body["protect_content"]
+        if isinstance(body.get("send"), bool):
+            watch["send_telegram"] = body["send"]
+        if body.get("disconnect") is True:
+            for name in ("bot_token", "bot_name", "bot_username", "targets", "chat_id", "chat_ids"):
+                telegram.pop(name, None)
+            watch["send_telegram"] = False
+        write_local_config(data)
+    return telegram_config_status()
 
 
 def telegram_routing_status() -> dict[str, Any]:
@@ -1168,17 +1290,18 @@ def save_telegram_routing(
     report_enabled: bool,
 ) -> dict[str, Any]:
     content = normalize_telegram_chat_ids(content_targets)
-    notifications = normalize_telegram_chat_ids(notification_targets)
-    token_warnings = normalize_telegram_chat_ids(token_expiry_warning_targets)
-    reports = normalize_telegram_chat_ids(report_targets)
+    # Nothing given: they go where the messages go.
+    notifications, token_warnings, reports = (
+        normalize_telegram_chat_ids(value) if telegram_chat_values(value) else []
+        for value in (notification_targets, token_expiry_warning_targets, report_targets)
+    )
     with CONFIG_WRITE_LOCK:
         data = load_local_config()
         telegram = data.setdefault("telegram", {})
         if not isinstance(telegram, dict):
             raise DownloadError("config.local.json 中的 telegram 必须是对象")
         telegram["targets"] = [
-            {"name": f"内容目标 {index}", "chat_id": chat_id, "enabled": True}
-            for index, chat_id in enumerate(content, start=1)
+            target | {"enabled": True} for target in telegram_target_names(telegram, content)
         ]
         telegram["notification_targets"] = notifications
         telegram["token_expiry_warning_targets"] = token_warnings
@@ -2396,9 +2519,15 @@ def send_watcher_notification(message: str, chat_ids: list[str]) -> None:
         raise DownloadError("Telegram 多目标通知失败：" + "；".join(failures))
 
 
+def telegram_is_connected() -> bool:
+    return bool(str(local_telegram_config().get("bot_token", "")).strip())
+
+
 def watcher_notification(message: str) -> None:
     targets = configured_notification_chat_ids()
     if not targets:
+        if not telegram_is_connected():
+            return
         raise DownloadError("请至少填写一个后台通知的 Telegram 目标")
     send_watcher_notification(message, targets)
 
@@ -2406,6 +2535,8 @@ def watcher_notification(message: str) -> None:
 def watcher_token_expiry_warning_notification(message: str) -> None:
     targets = configured_token_expiry_warning_chat_ids()
     if not targets:
+        if not telegram_is_connected():
+            return
         raise DownloadError("请至少填写一个 Token 即将过期提醒的 Telegram 目标")
     send_watcher_notification(message, targets)
 
@@ -2768,10 +2899,25 @@ def request_token_maintenance(service_id: str, *, visible_login: bool) -> dict[s
     try:
         manager = get_token_maintenance()
         if visible_login:
+            keep_signed_in(normalized)
             return manager.request_login(normalized)
         return manager.request_refresh(normalized)
     except TokenMaintenanceError as exc:
         raise DownloadError(str(exc)) from exc
+
+
+def keep_signed_in(service_id: str) -> None:
+    """Who signs in wants to stay signed in."""
+    with CONFIG_WRITE_LOCK:
+        data = load_local_config()
+        section = data.get("token_maintenance")
+        if not isinstance(section, dict):
+            return  # it is on as long as nobody changed it
+        services = section.get("services")
+        own = services.get(service_id) if isinstance(services, dict) else None
+        if isinstance(own, dict) and own.get("enabled") is False:
+            own["enabled"] = True
+            write_local_config(data)
 
 
 def save_token_maintenance_config(
@@ -3630,7 +3776,95 @@ def library_overview() -> dict[str, Any]:
     for member in overview["members"]:
         # Lets the page find a member by typing the name in Latin letters.
         member["roman"] = roman_name(member["name"])
+    overview["birthdays"] = {service: birthdays_of(service) for service in SERVICE_PROFILES}
     return overview
+
+
+def birthdays_of(service_id: str) -> list[dict[str, Any]]:
+    today = date.fromisoformat(japan_day(format_timestamp(datetime.now(timezone.utc))))
+    return next_birthdays(service_id, today, member_names(service_id))
+
+
+class BirthdayNotice:
+    """Tells the user on the day; looks at the calendar a few times an hour."""
+
+    FIRST_LOOK, NEXT_LOOK = 90.0, 1200.0
+
+    def __init__(self) -> None:
+        self.stopping = threading.Event()
+        self.thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self.stopping.clear()
+        self.thread = threading.Thread(target=self._run, name="sakamichimsg-birthdays", daemon=True)
+        self.thread.start()
+
+    def stop(self) -> None:
+        self.stopping.set()
+
+    def _run(self) -> None:
+        wait = self.FIRST_LOOK
+        while not self.stopping.wait(wait):
+            wait = self.NEXT_LOOK
+            try:
+                self.look()
+            except (DownloadError, OSError, ValueError) as exc:
+                print(f"无法检查成员生日：{exc}")
+
+    @staticmethod
+    def look() -> None:
+        if DESKTOP_NOTICE is None:
+            return
+        for service in SERVICE_PROFILES:
+            for item in birthdays_of(service):
+                if item["in_days"] or not item["group_id"]:
+                    continue
+                if not LIBRARY.reader.may_notify(f"{service}:{item['group_id']}", datetime.now()):
+                    continue
+                if LIBRARY.reader.first(f"birthday:{item['day']}:{service}:{item['group_id']}"):
+                    DESKTOP_NOTICE(f"今天是{item['name']}的生日，记得说一声生日快乐！", "生日快乐")
+
+
+BIRTHDAYS = BirthdayNotice()
+BACKUP_LOCK = threading.Lock()
+
+
+def backup_config(there: dict[str, Any]) -> list[str]:
+    """Take over the settings of a backup; gives back what has to be connected again."""
+    with CONFIG_WRITE_LOCK:
+        here = load_local_config()
+        merged = backup.merged_config(here, there)
+        BlogSettings.load(merged)
+        write_local_config(merged)
+    missing = []
+    for label, *path in (
+        ("翻译", "watch", "translation", "api_key"), ("Telegram", "telegram", "bot_token"),
+    ):
+        section: Any = there
+        for step in path[:-1]:
+            section = section.get(step) if isinstance(section, dict) else None
+        own: Any = merged
+        for step in path[:-1]:
+            own = own.get(step) if isinstance(own, dict) else None
+        if section and not (own or {}).get(path[-1]):
+            missing.append(label)
+    return missing
+
+
+def restore_backup(source: Path) -> dict[str, Any]:
+    get_blog_manager()  # makes sure that its tables exist
+    try:
+        with LIBRARY.reader.lock, LIBRARY.favorites.lock, REMINDERS.lock:
+            result = backup.read_in(ROOT, source)
+            LIBRARY.favorites.forget()
+        result["again"] = backup_config(result.pop("config"))
+    except (OSError, ValueError, sqlite3.Error, zipfile.BadZipFile) as exc:
+        raise DownloadError(f"无法读取这个备份：{exc}") from exc
+    release_reader()
+    REMINDERS.start()
+    if get_blog_manager().settings().enabled:
+        get_blog_manager().start()
+    return result
 
 
 def set_library_favorite(body: dict[str, Any]) -> dict[str, Any]:
@@ -3840,18 +4074,18 @@ def qq_command(body: dict[str, Any]) -> list[dict[str, str]]:
             str(body.get("scene") or ""),
         )
         if is_new and DESKTOP_NOTICE:
-            DESKTOP_NOTICE("有 QQ 会话想接收新消息，请到“设置 → QQ 机器人”里允许。", "QQ 机器人")
+            DESKTOP_NOTICE("有 QQ 会话想接收新消息，请到“设置 → 转发 → QQ”里允许。", "QQ 机器人")
         answer = {
-            "pending": "已收到。请在电脑上打开程序，到“设置 → QQ 机器人”里允许，之后新消息会发到这里。",
+            "pending": "已收到。请在电脑上打开程序，到“设置 → 转发 → QQ”里允许，之后新消息会发到这里。",
             "on": "这里已经订阅，新消息会自动发过来。",
-            "off": "推送已在程序里暂停，请到“设置 → QQ 机器人”里重新打开。",
+            "off": "推送已在程序里暂停，请到“设置 → 转发 → QQ”里重新打开。",
         }[state]
         return message_parts(answer, None, "text")
     chat = QQ_BOT.chat(umo)
     if chat is None:
         return message_parts("这里还没有订阅。请先发送：/坂道 订阅", None, "text")
     if chat["state"] == "pending":
-        return message_parts("还在等待允许，请到电脑程序的“设置 → QQ 机器人”里确认。", None, "text")
+        return message_parts("还在等待允许，请到电脑程序的“设置 → 转发 → QQ”里确认。", None, "text")
     if chat["state"] == "off":
         return message_parts("这里的推送已在电脑上的程序里暂停。", None, "text")
     if command in {"最新", "最近"}:
@@ -4092,6 +4326,10 @@ class Handler(BaseHTTPRequestHandler):
                 )
             elif parsed.path == "/api/app/startup":
                 self._json(HTTPStatus.OK, startup_status())
+            elif parsed.path == "/api/backup":
+                self._json(HTTPStatus.OK, backup.size(ROOT))
+            elif parsed.path == "/api/backup/file":
+                self._send_backup(parse_qs(parsed.query))
             elif parsed.path == "/api/app/wallpaper":
                 self._json(HTTPStatus.OK, WALLPAPER.status())
             elif parsed.path == "/api/library/avatar":
@@ -4136,6 +4374,7 @@ class Handler(BaseHTTPRequestHandler):
                         "ok": True,
                         "defaultModel": "gpt-5.4-mini",
                         "defaultProvider": "openai",
+                        "defaultFeed": feed_address(BlogSettings.load(load_local_config()).server, "", "nogizaka:blog"),
                         "providers": blog_public_providers(),
                         "hasServerKey": credentials["configured"],
                         "credentials": credentials,
@@ -4215,6 +4454,12 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.FORBIDDEN, "不允许其他网站调用本机接口")
             return
         parsed = urlparse(self.path)
+        if parsed.path == "/api/backup/restore":
+            try:
+                self._json(HTTPStatus.OK, self._receive_backup())
+            except (DownloadError, OSError, ValueError) as exc:
+                self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            return
         if parsed.path == "/api/blog/manual-upload":
             try:
                 self._handle_blog_manual_upload(parsed)
@@ -4369,10 +4614,11 @@ class Handler(BaseHTTPRequestHandler):
                 except (TypeError, ValueError) as exc:
                     raise DownloadError("Blog RSS limit 必须是整数") from exc
                 try:
-                    self._json(
-                        HTTPStatus.OK,
-                        fetch_blog_feed(str(body.get("url", "")), max(1, min(limit, 10)), own_server=True),
-                    )
+                    url = str(body.get("url", "")).strip()
+                    own = BlogSettings.load(load_local_config())
+                    if own.server_key and "?" not in url and url.startswith(f"{own.server.rstrip('/')}/"):
+                        url += f"?{urlencode({'key': own.server_key})}"
+                    self._json(HTTPStatus.OK, fetch_blog_feed(url, max(1, min(limit, 10)), own_server=True))
                 except BlogRssError as exc:
                     raise DownloadError(str(exc)) from exc
             elif parsed.path == "/api/blog/translate":
@@ -4402,14 +4648,7 @@ class Handler(BaseHTTPRequestHandler):
                     {"provider": settings.provider, "model": settings.model, "posts": posts},
                 )
             elif parsed.path == "/api/watch/translation":
-                result = save_watch_translation_config(
-                    provider=str(body.get("provider", "")),
-                    api_key=str(body.get("api_key", "")),
-                    model=str(body.get("model", "")),
-                )
-                if WATCHER is not None:
-                    WATCHER.trigger()
-                self._json(HTTPStatus.OK, result)
+                self._json(HTTPStatus.OK, change_translation(body))
             elif parsed.path == "/api/token-maintenance/config":
                 self._json(
                     HTTPStatus.OK,
@@ -4555,6 +4794,10 @@ class Handler(BaseHTTPRequestHandler):
                     body.get("chat_ids", body.get("chat_id", "")),
                 )
                 self._json(HTTPStatus.OK, result)
+            elif parsed.path == "/api/telegram/connect":
+                self._json(HTTPStatus.OK, connect_telegram(body))
+            elif parsed.path == "/api/telegram/settings":
+                self._json(HTTPStatus.OK, change_telegram(body))
             elif parsed.path == "/api/telegram/chats":
                 chats = list_telegram_chats(str(body.get("bot_token", "")))
                 self._json(HTTPStatus.OK, {"chats": chats})
@@ -4851,6 +5094,45 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _send_backup(self, params: dict[str, list[str]]) -> None:
+        path = ROOT / "state" / "backup.tmp"
+        with BACKUP_LOCK:
+            try:
+                backup.write(
+                    ROOT, path, originals="originals" in params, version=APP_VERSION,
+                    nickname=params.get("nickname", [""])[0],
+                )
+                name = f"sakamichimsg-backup-{datetime.now():%Y%m%d}.zip"
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Length", str(path.stat().st_size))
+                self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                with path.open("rb") as source:
+                    shutil.copyfileobj(source, self.wfile, 1 << 20)
+            finally:
+                path.unlink(missing_ok=True)
+
+    def _receive_backup(self) -> dict[str, Any]:
+        remaining = int(self.headers.get("Content-Length") or 0)
+        if remaining <= 0:
+            raise DownloadError("没有收到备份文件")
+        path = ROOT / "state" / "restore.tmp"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with BACKUP_LOCK:
+            try:
+                with path.open("wb") as target:
+                    while remaining:
+                        part = self.rfile.read(min(remaining, 1 << 20))
+                        if not part:
+                            raise DownloadError("备份文件没有完整传来")
+                        target.write(part)
+                        remaining -= len(part)
+                return restore_backup(path)
+            finally:
+                path.unlink(missing_ok=True)
+
     def _proxy_media(self, url: str) -> None:
         self._send_media(*fetch_message_media(url), "private, max-age=300")
 
@@ -4929,6 +5211,7 @@ class LocalService:
         get_token_maintenance().start()
         REMINDERS.show = show_reminder
         REMINDERS.start()
+        BIRTHDAYS.start()
         ORGANIZER.release()  # what a crash may have left behind
         if watch:
             get_background_watcher().start()
@@ -4951,6 +5234,7 @@ class LocalService:
         get_token_maintenance().stop()
         get_blog_manager().stop()
         REMINDERS.stop()
+        BIRTHDAYS.stop()
         get_background_watcher().stop()
         ORGANIZER.stop()
 

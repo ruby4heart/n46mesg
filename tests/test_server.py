@@ -1037,7 +1037,30 @@ class HttpEndpointTests(unittest.TestCase):
         with urlopen(request, timeout=5) as response:
             page = response.read().decode("utf-8")
         self.assertEqual(response.status, 200)
-        self.assertIn("乃木坂46 Blog RSS Studio", page)
+        self.assertIn("<title>博客长图</title>", page)
+
+    def test_blog_pictures_read_from_the_own_server_without_showing_its_key(self):
+        own = {"blog_rss": {"server": "https://rss.example.test/hub", "server_key": "secret"}}
+        with patch.object(server, "load_local_config", return_value=own), patch.object(
+            server, "fetch_blog_feed", return_value={"feed": {}, "entries": []}
+        ) as fetched:
+            _, health = self.request_json("/api/blog/health")
+            for url in (health["defaultFeed"] + "/55389", "https://other.example.test/nogizaka46/blog"):
+                self.request_json("/api/blog/fetch-rss", method="POST", data={"url": url, "limit": 1})
+        self.assertEqual(health["defaultFeed"], "https://rss.example.test/hub/nogizaka46/blog")
+        self.assertNotIn("secret", json.dumps(health))
+        self.assertEqual([call.args[0] for call in fetched.call_args_list], [
+            "https://rss.example.test/hub/nogizaka46/blog/55389?key=secret",
+            "https://other.example.test/nogizaka46/blog",
+        ])
+
+    def test_no_telegram_means_no_notice_and_no_error(self):
+        with patch.object(server, "load_local_config", return_value={}), patch.object(
+            server, "send_telegram_text"
+        ) as sent:
+            server.watcher_notification("x")
+            server.watcher_token_expiry_warning_notification("x")
+        sent.assert_not_called()
 
     def test_blog_manual_translation_never_returns_api_key(self):
         translated = [

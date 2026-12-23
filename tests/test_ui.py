@@ -11,6 +11,9 @@ APP = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
 DAYS = (ROOT / "ui" / "days.js").read_text(encoding="utf-8")
 SITE = (ROOT / "ui" / "site.js").read_text(encoding="utf-8")
 WIDGETS = (ROOT / "ui" / "widgets.js").read_text(encoding="utf-8")
+SETTINGS = (ROOT / "ui" / "settings.js").read_text(encoding="utf-8")
+GUIDE = (ROOT / "ui" / "guide.js").read_text(encoding="utf-8")
+STYLE = (ROOT / "ui" / "app.css").read_text(encoding="utf-8")
 
 
 def section(name):
@@ -55,7 +58,7 @@ class DaysPageTests(unittest.TestCase):
 
     def test_a_day_looks_like_the_messages_of_a_member(self):
         self.assertIn("letterNode(message, view)", function_body(DAYS, "drawDay"))
-        self.assertIn('class="timeline" id="dayLetters"', section("days"))
+        self.assertIn('class="timeline" id="dayLetters"', section("memories"))
 
 
 class MemoriesPageTests(unittest.TestCase):
@@ -70,7 +73,9 @@ class MemoriesPageTests(unittest.TestCase):
             self.assertEqual({item for item in used if f'id="{item}"' not in PAGE}, set())
 
     def test_every_picture_a_script_asks_for_exists(self):
-        scripts = APP + DAYS + "".join(map(self.script, ("memories", "player", "finder")))
+        scripts = APP + DAYS + "".join(
+            map(self.script, ("memories", "player", "finder", "site", "settings", "guide", "qq"))
+        )
         used = set(re.findall(r'\bicon\("(\w+)"\)', scripts)) | set(re.findall(r'#i-(\w+)"/>', PAGE))
         used |= set(re.findall(r'\bplace\([^,]+, "(\w+)"', scripts))
         self.assertEqual({name for name in used if f'id="i-{name}"' not in PAGE}, set())
@@ -113,109 +118,68 @@ class MessageServiceSelectionTests(unittest.TestCase):
         )
         self.assertIn("applySessionService(status);", initialization)
 
-    def test_telegram_ui_sends_multiple_targets(self):
-        self.assertIn("function splitTelegramChatIds(value)", self.source)
-        self.assertIn("chat_ids: chatIds", self.source)
-        self.assertIn("state.telegramServerChatIds", self.source)
-        self.assertIn("跳过重复", self.source)
-
-    def test_one_click_paid_subscription_pipeline_is_available(self):
-        self.assertIn('id="enableAutoSubscribedBtn"', self.source)
-        self.assertIn("function enableAutoSubscribedWatch()", self.source)
-        self.assertIn('/api/watch/enable-auto-subscribed', self.source)
-        self.assertIn('chat_ids: telegram.chatIds', self.source)
-
-    def test_telegram_routing_and_daily_report_panel_is_in_the_settings(self):
-        self.assertIn('id="telegramRoutingHeading"', section("settings"))
-        for element_id in (
-            "telegramContentTargets",
-            "telegramNotificationTargets",
-            "telegramTokenWarningTargets",
-            "telegramReportTargets",
-            "telegramDailyReportEnabled",
-            "saveTelegramRoutingBtn",
-            "sendDueDailyReportBtn",
-            "telegramRoutingStatus",
-        ):
-            self.assertIn(f'id="{element_id}"', self.source)
-        self.assertIn('/api/telegram/routing', self.source)
-        self.assertIn('/api/reports/daily/send-due', self.source)
-        renderer = function_body(self.source, "renderTelegramRouting")
-        self.assertNotIn("innerHTML", renderer)
-        self.assertIn("setTelegramRoutingStatus", renderer)
-
-    def test_telegram_template_editor_is_in_the_settings(self):
-        self.assertIn('id="telegramTemplateHeading"', section("settings"))
-        for element_id in (
-            "telegramTemplateEnabled",
-            "telegramTextTemplate",
-            "telegramMediaTemplate",
-            "telegramTemplatePreviewType",
-            "saveTelegramTemplateBtn",
-            "restoreTelegramTemplateBtn",
-            "testTelegramTemplateBtn",
-            "telegramTemplatePreview",
-        ):
-            self.assertIn(f'id="{element_id}"', self.source)
-        for path in (
-            "/api/telegram/template",
-            "/api/telegram/template/preview",
-            "/api/telegram/template/test",
-        ):
-            self.assertIn(path, self.source)
-        preview = function_body(self.source, "requestTelegramTemplatePreview")
-        self.assertIn("textContent", preview)
-        self.assertNotIn("innerHTML", preview)
-        self.assertIn("void refreshTelegramTemplate();", self.source)
-
-    def test_telegram_button_console_status_is_in_the_settings(self):
-        self.assertIn('id="telegramConsoleHeading"', section("settings"))
-        for element_id in (
-            "refreshTelegramConsoleBtn",
-            "telegramConsoleBotToken",
-            "saveTelegramConsoleBotBtn",
-            "clearTelegramConsoleBotBtn",
-            "telegramConsoleStatus",
-        ):
-            self.assertIn(f'id="{element_id}"', self.source)
-        self.assertIn('/api/telegram/console', self.source)
-        self.assertIn('/api/telegram/console/config', self.source)
-        renderer = function_body(self.source, "refreshTelegramConsole")
-        self.assertIn("textContent", renderer)
-        self.assertNotIn("innerHTML", renderer)
-        self.assertIn("void refreshTelegramConsole();", self.source)
-
-    def test_token_maintenance_panel_is_safe_and_in_the_settings(self):
-        self.assertIn('id="tokenMaintenanceHeading"', section("settings"))
-        for element_id in (
-            "tokenMaintenanceEnabled",
-            "tokenMaintenanceNotifySuccess",
-            "tokenMaintenanceNogizakaEnabled",
-            "tokenMaintenanceHinatazakaEnabled",
-            "tokenMaintenanceMinutes",
-            "saveTokenMaintenanceBtn",
-            "refreshNogizakaTokenBtn",
-            "refreshHinatazakaTokenBtn",
-            "loginNogizakaTokenBtn",
-            "loginHinatazakaTokenBtn",
-            "tokenMaintenanceStatus",
-        ):
-            self.assertIn(f'id="{element_id}"', self.source)
-        for path in (
-            "/api/token-maintenance/status",
-            "/api/token-maintenance/config",
-            "/api/token-maintenance/${action}",
-        ):
-            self.assertIn(path, self.source)
-        renderer = function_body(self.source, "renderTokenMaintenance")
-        self.assertIn("textContent", renderer)
-        self.assertNotIn("innerHTML", renderer)
-        for button in ("loginNogizakaTokenBtn", "loginHinatazakaTokenBtn"):
-            self.assertIn(f'els.{button}, "login")', self.source)
-
     def test_no_browser_extension_is_needed(self):
         for leftover in ("Chrome 扩展", "配对码", "pairing_code", "extension_"):
             self.assertNotIn(leftover, self.source)
+
+
+class SettingsPageTests(unittest.TestCase):
+    def test_every_element_the_scripts_use_is_on_the_page(self):
+        for source in (SETTINGS, GUIDE):
+            used = set(re.findall(r'(?:\$|\bon|\bsay|\btold)\("(\w+)"', source))
+            used |= set(re.findall(r"^  (fold\w+|about\w+)", source, re.MULTILINE))
+            self.assertEqual({name for name in used if f'id="{name}"' not in PAGE}, set())
+        for name in ("settings", "guide"):
+            self.assertLess(PAGE.index(f"/ui/{name}.js"), PAGE.index("/ui/app.js"))
+
+    def test_there_are_only_five_pages_of_settings(self):
+        tabs = re.search(r'data-tabs="settings".*?</nav>', PAGE, re.DOTALL)[0]
+        self.assertEqual(
+            re.findall(r'data-tab="(\w+)"', tabs), ["account", "receive", "translate", "forward", "app"]
+        )
+        # Every line on the left says how things are.
+        for name in re.findall(r'<small id="(\w+)"', tabs):
+            self.assertIn(f"{name}:", SETTINGS)
+
+    def test_the_server_knows_every_address(self):
+        server = (ROOT / "server.py").read_text(encoding="utf-8")
+        for path in set(re.findall(r'"(/api/[\w/.-]+)', SETTINGS + GUIDE + TOOLS)):
+            self.assertIn(f'"{path}"', server)
+
+    def test_a_key_or_token_is_never_kept_in_the_page(self):
+        for name in ("messageToken", "telegramBotToken", "telegramConsoleBotToken"):
+            self.assertIn(f'$("{name}").value = ""', SETTINGS)
+            self.assertRegex(PAGE, rf'id="{name}" type="password"')
+        self.assertNotIn("setItem(TELEGRAM_BOT_TOKEN_STORAGE", SETTINGS + TOOLS)
+        self.assertNotIn("setItem(MESSAGE_TOKEN_STORAGE", SETTINGS + TOOLS)
+
+    def test_the_guide_is_only_for_an_empty_program(self):
+        body = function_body(GUIDE, "needsGuide")
+        for name in ("GUIDE_STORAGE", "app.connected.length", "app.members.length"):
+            self.assertIn(name, body)
+        self.assertIn('id="guide" role="dialog"', PAGE)
+
+    def test_the_program_starts_light_and_pictures_stay_light(self):
+        self.assertIn('|| "light"', function_body(SETTINGS, "chosenLook"))
+        drawing = function_body((ROOT / "ui" / "memories.js").read_text(encoding="utf-8"), "drawCard")
+        self.assertIn('root.dataset.look = "light"', drawing)
+        # What the studio saves is on white in both looks.
+        self.assertIn("--msg-soft: #f7f7f7", re.search(r"#preview \{([^}]*)\}", STYLE)[1])
+
+    def test_both_looks_and_both_groups_have_the_same_colours(self):
+        def names(selector):
+            block = STYLE[STYLE.index(selector):]
+            return set(re.findall(r"(--[\w-]+):", block[: block.index("}")]))
+
+        for world in ("nogizaka", "hinatazaka"):
+            self.assertLessEqual(
+                names(f'[data-world="{world}"] {{') - {"--glow"}, names(f'[data-look="dark"] [data-world="{world}"] {{')
+            )
+        self.assertEqual(
+            names('[data-look="dark"] [data-world="nogizaka"] {'), names('[data-look="dark"] [data-world="hinatazaka"] {')
+        )
+        defined = set(re.findall(r"(--[\w-]+):", STYLE + PAGE)) | set(re.findall(r'"(--[\w-]+)"', APP + SITE + DAYS + WIDGETS))
+        self.assertEqual(set(re.findall(r"var\((--[\w-]+)\)", STYLE)) - defined, set())
 
 
 class ManagementPanelTests(unittest.TestCase):
@@ -223,16 +187,7 @@ class ManagementPanelTests(unittest.TestCase):
     def setUpClass(cls):
         cls.source = PAGE + TOOLS
 
-    def test_failure_and_delivery_management_panel_uses_expected_apis(self):
-        for element_id in (
-            "operationsStatus",
-            "failureQueue",
-            "failureQueueCount",
-            "deliveryLedger",
-            "deliveryLedgerCount",
-            "refreshOperationsBtn",
-        ):
-            self.assertIn(f'id="{element_id}"', self.source)
+    def test_failure_and_delivery_management_uses_expected_apis(self):
         for path in (
             "/api/watch/failures?limit=100",
             "/api/watch/failures/retry",
@@ -243,17 +198,10 @@ class ManagementPanelTests(unittest.TestCase):
         ):
             self.assertIn(path, self.source)
 
-    def test_management_panel_renders_remote_text_without_inner_html(self):
-        element_factory = function_body(self.source, "operationElement")
-        failure_renderer = function_body(self.source, "renderFailureQueue")
-        delivery_renderer = function_body(self.source, "renderDeliveryLedger")
-
-        self.assertIn("element.textContent = String(text)", element_factory)
-        self.assertNotIn("innerHTML", element_factory)
-        self.assertNotIn("innerHTML", failure_renderer)
-        self.assertNotIn("innerHTML", delivery_renderer)
-        self.assertIn("operationElement", failure_renderer)
-        self.assertIn("operationElement", delivery_renderer)
+    def test_sending_twice_is_always_asked_first(self):
+        self.assertIn("可能已经收到这条消息", function_body(TOOLS, "renderFailureQueue"))
+        self.assertIn("可能已经收到这条消息", function_body(TOOLS, "renderDeliveryLedger"))
+        self.assertIn("if (ask && !await appConfirm(ask)) return;", TOOLS)
 
     def test_every_element_the_scripts_use_exists(self):
         ids = re.findall(r'\bid="([^"]+)"', PAGE)
@@ -274,7 +222,7 @@ class ManagementPanelTests(unittest.TestCase):
             self.assertEqual(sorted(re.findall(r'data-tab="(\w+)"', buttons)), sorted(panels))
 
     def test_nothing_falls_back_to_browser_dialogs(self):
-        for source in (TOOLS, APP, DAYS, WIDGETS):
+        for source in (TOOLS, APP, DAYS, WIDGETS, SITE, SETTINGS, GUIDE):
             self.assertNotRegex(source, r"(?<![\w.])(?:window\.)?(?:alert|confirm|prompt)\(")
 
     def test_no_control_opens_a_popup_drawn_by_the_browser(self):
@@ -284,7 +232,7 @@ class ManagementPanelTests(unittest.TestCase):
             self.assertNotIn("<datalist", page)
 
     def test_archived_text_is_never_inserted_as_markup(self):
-        self.assertNotIn("innerHTML", APP + DAYS + WIDGETS + SITE)
+        self.assertNotIn("innerHTML", APP + DAYS + WIDGETS + SITE + SETTINGS + GUIDE)
 
 
 class BlogRssUiTests(unittest.TestCase):
@@ -294,11 +242,11 @@ class BlogRssUiTests(unittest.TestCase):
 
     def test_blog_rss_management_is_in_the_settings(self):
         settings = section("settings")
-        for name in ("siteEnabled", "siteMatrix", "siteServer", "siteKey", "siteTry", "sitePictures", "sitePng"):
+        for name in ("siteEnabled", "siteMatrix", "siteServerChange", "sitePictures", "sitePng"):
             self.assertIn(f'id="{name}"', settings)
         self.assertIn('data-src="/blog-studio/"', section("studio"))
         for path in ("/api/blog/status", "/api/site/settings", "/api/site/try-server"):
-            self.assertIn(path, SITE)
+            self.assertIn(path, SETTINGS)
 
     def test_messages_and_posts_keep_their_original_layout(self):
         browse = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
@@ -316,8 +264,14 @@ class BlogRssUiTests(unittest.TestCase):
     def test_integrated_blog_studio_keeps_current_and_batch_png_export(self):
         index = (BLOG_STUDIO / "index.html").read_text(encoding="utf-8")
         app = (BLOG_STUDIO / "app.js").read_text(encoding="utf-8")
-        self.assertIn("下载当前 PNG", index)
-        self.assertIn("批量 PNG", index)
+        self.assertIn('id="downloadButton"', index)
+        self.assertIn('id="downloadAllButton"', index)
+        # A member is chosen by name; addresses and keys are folded away.
+        self.assertLess(index.index('id="memberChoice"'), index.index("<details"))
+        for name in ("rssUrls", "apiKey", "model", "rubySize"):
+            self.assertGreater(index.index(f'id="{name}"'), index.index("<details"))
+        for page in (index, app):
+            self.assertNotIn("抓取 RSS", page)
         self.assertIn('request("/api/blog/fetch-rss"', app)
         self.assertIn('request("/api/blog/translate"', app)
 

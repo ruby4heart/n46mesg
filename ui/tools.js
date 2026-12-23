@@ -76,9 +76,6 @@ const state = {
   importedAvatarUrl: "",
   messageSessionRevision: 0,
   sessionPolling: false,
-  telegramServerConfigured: false,
-  telegramServerChatIds: [],
-  telegramTemplateDefaults: null,
   messages: [
     {
       id: crypto.randomUUID(),
@@ -95,10 +92,6 @@ const els = {
   avatarInput: document.querySelector("#avatarInput"),
   avatarPreview: document.querySelector("#avatarPreview"),
   messageService: document.querySelector("#messageService"),
-  messageToken: document.querySelector("#messageToken"),
-  rememberMessageToken: document.querySelector("#rememberMessageToken"),
-  forgetMessageTokenBtn: document.querySelector("#forgetMessageTokenBtn"),
-  connectMessageBtn: document.querySelector("#connectMessageBtn"),
   refreshGroupsBtn: document.querySelector("#refreshGroupsBtn"),
   messageGroup: document.querySelector("#messageGroup"),
   messageFrom: document.querySelector("#messageFrom"),
@@ -116,78 +109,18 @@ const els = {
   appendImportsBtn: document.querySelector("#appendImportsBtn"),
   messageImportStatus: document.querySelector("#messageImportStatus"),
   messageImportResults: document.querySelector("#messageImportResults"),
-  startWatchBtn: document.querySelector("#startWatchBtn"),
-  enableAutoSubscribedBtn: document.querySelector("#enableAutoSubscribedBtn"),
-  runWatchNowBtn: document.querySelector("#runWatchNowBtn"),
-  saveWatchTranslationBtn: document.querySelector("#saveWatchTranslationBtn"),
-  stopWatchBtn: document.querySelector("#stopWatchBtn"),
-  refreshWatchBtn: document.querySelector("#refreshWatchBtn"),
-  watchStatus: document.querySelector("#watchStatus"),
-  refreshOperationsBtn: document.querySelector("#refreshOperationsBtn"),
   operationsStatus: document.querySelector("#operationsStatus"),
   failureQueue: document.querySelector("#failureQueue"),
-  failureQueueCount: document.querySelector("#failureQueueCount"),
   deliveryLedger: document.querySelector("#deliveryLedger"),
-  deliveryLedgerCount: document.querySelector("#deliveryLedgerCount"),
-  telegramBotToken: document.querySelector("#telegramBotToken"),
-  telegramChatId: document.querySelector("#telegramChatId"),
-  rememberTelegramConfig: document.querySelector("#rememberTelegramConfig"),
-  autoSyncTelegram: document.querySelector("#autoSyncTelegram"),
-  protectTelegramContent: document.querySelector("#protectTelegramContent"),
-  testTelegramBtn: document.querySelector("#testTelegramBtn"),
-  loadTelegramChatsBtn: document.querySelector("#loadTelegramChatsBtn"),
-  telegramChatOptions: document.querySelector("#telegramChatOptions"),
-  forgetTelegramBtn: document.querySelector("#forgetTelegramBtn"),
   syncTelegramBtn: document.querySelector("#syncTelegramBtn"),
-  telegramStatus: document.querySelector("#telegramStatus"),
-  telegramContentTargets: document.querySelector("#telegramContentTargets"),
-  telegramNotificationTargets: document.querySelector("#telegramNotificationTargets"),
-  telegramTokenWarningTargets: document.querySelector("#telegramTokenWarningTargets"),
-  telegramReportTargets: document.querySelector("#telegramReportTargets"),
-  telegramDailyReportEnabled: document.querySelector("#telegramDailyReportEnabled"),
-  telegramDailyReportTime: document.querySelector("#telegramDailyReportTime"),
-  saveTelegramRoutingBtn: document.querySelector("#saveTelegramRoutingBtn"),
-  sendDueDailyReportBtn: document.querySelector("#sendDueDailyReportBtn"),
-  refreshTelegramRoutingBtn: document.querySelector("#refreshTelegramRoutingBtn"),
-  telegramRoutingStatus: document.querySelector("#telegramRoutingStatus"),
   telegramTemplateEnabled: document.querySelector("#telegramTemplateEnabled"),
   telegramTemplateShowTimestamp: document.querySelector("#telegramTemplateShowTimestamp"),
   telegramTemplateShowTranslation: document.querySelector("#telegramTemplateShowTranslation"),
   telegramTemplateShowOriginal: document.querySelector("#telegramTemplateShowOriginal"),
   telegramTextTemplate: document.querySelector("#telegramTextTemplate"),
   telegramMediaTemplate: document.querySelector("#telegramMediaTemplate"),
-  telegramTemplatePreviewType: document.querySelector("#telegramTemplatePreviewType"),
-  saveTelegramTemplateBtn: document.querySelector("#saveTelegramTemplateBtn"),
-  restoreTelegramTemplateBtn: document.querySelector("#restoreTelegramTemplateBtn"),
-  testTelegramTemplateBtn: document.querySelector("#testTelegramTemplateBtn"),
-  refreshTelegramTemplateBtn: document.querySelector("#refreshTelegramTemplateBtn"),
-  telegramTemplateStatus: document.querySelector("#telegramTemplateStatus"),
-  telegramTemplatePreview: document.querySelector("#telegramTemplatePreview"),
-  refreshTelegramConsoleBtn: document.querySelector("#refreshTelegramConsoleBtn"),
-  telegramConsoleBotToken: document.querySelector("#telegramConsoleBotToken"),
-  saveTelegramConsoleBotBtn: document.querySelector("#saveTelegramConsoleBotBtn"),
-  clearTelegramConsoleBotBtn: document.querySelector("#clearTelegramConsoleBotBtn"),
-  telegramConsoleStatus: document.querySelector("#telegramConsoleStatus"),
-  tokenMaintenanceEnabled: document.querySelector("#tokenMaintenanceEnabled"),
-  tokenMaintenanceNotifySuccess: document.querySelector("#tokenMaintenanceNotifySuccess"),
-  tokenMaintenanceNogizakaEnabled: document.querySelector("#tokenMaintenanceNogizakaEnabled"),
-  tokenMaintenanceHinatazakaEnabled: document.querySelector("#tokenMaintenanceHinatazakaEnabled"),
-  tokenMaintenanceMinutes: document.querySelector("#tokenMaintenanceMinutes"),
-  saveTokenMaintenanceBtn: document.querySelector("#saveTokenMaintenanceBtn"),
-  refreshTokenMaintenanceBtn: document.querySelector("#refreshTokenMaintenanceBtn"),
-  refreshNogizakaTokenBtn: document.querySelector("#refreshNogizakaTokenBtn"),
-  refreshHinatazakaTokenBtn: document.querySelector("#refreshHinatazakaTokenBtn"),
-  loginNogizakaTokenBtn: document.querySelector("#loginNogizakaTokenBtn"),
-  loginHinatazakaTokenBtn: document.querySelector("#loginHinatazakaTokenBtn"),
-  tokenMaintenanceStatus: document.querySelector("#tokenMaintenanceStatus"),
-  translationStatus: document.querySelector("#translationStatus"),
-  accountNogizaka: document.querySelector("#accountNogizaka"),
-  accountHinatazaka: document.querySelector("#accountHinatazaka"),
   apiProvider: document.querySelector("#apiProvider"),
-  apiKeyLabel: document.querySelector("#apiKeyLabel"),
   openaiKey: document.querySelector("#openaiKey"),
-  saveKeyBtn: document.querySelector("#saveKeyBtn"),
-  forgetKeyBtn: document.querySelector("#forgetKeyBtn"),
   ocrModel: document.querySelector("#ocrModel"),
   ocrImage: document.querySelector("#ocrImage"),
   ocrPrompt: document.querySelector("#ocrPrompt"),
@@ -242,8 +175,6 @@ const MESSAGE_TOKEN_STORAGE = "n46mesg-message-token";
 const MESSAGE_SERVICE_STORAGE = "n46mesg-message-service";
 const TELEGRAM_BOT_TOKEN_STORAGE = "n46mesg-telegram-bot-token";
 const TELEGRAM_CHAT_ID_STORAGE = "n46mesg-telegram-chat-id";
-const AUTO_SYNC_TELEGRAM_STORAGE = "n46mesg-auto-sync-telegram";
-const PROTECT_TELEGRAM_CONTENT_STORAGE = "n46mesg-protect-telegram-content";
 const MAX_TRANSLATION_MESSAGES = 200;
 const TRANSLATION_BATCH_SIZE = 8;
 const LEGACY_DEFAULT_OPENAI_MODELS = new Set(["gpt-4.1-mini", "gpt-5-mini"]);
@@ -361,483 +292,9 @@ function setOcrStatus(text, tone = "") {
   els.ocrStatus.className = `ai-status ${tone}`.trim();
 }
 
-function setTranslationStatus(text, tone = "") {
-  els.translationStatus.textContent = text;
-  els.translationStatus.className = `ai-status ${tone}`.trim();
-}
-
 function setImportStatus(text, tone = "") {
   els.messageImportStatus.textContent = text;
   els.messageImportStatus.className = `ai-status ${tone}`.trim();
-}
-
-function setTelegramStatus(text, tone = "") {
-  els.telegramStatus.textContent = text;
-  els.telegramStatus.className = `ai-status ${tone}`.trim();
-}
-
-function setTelegramRoutingStatus(text, tone = "") {
-  els.telegramRoutingStatus.textContent = text;
-  els.telegramRoutingStatus.className = `ai-status ${tone}`.trim();
-}
-
-function routingTargets(value, fallback = []) {
-  const targets = Array.isArray(value) ? value.map(String).filter(Boolean) : [];
-  return targets.length ? targets : fallback;
-}
-
-function reportRunLabel(value) {
-  return {
-    sent: "发送成功",
-    sending: "正在发送",
-    retrying: "等待重试",
-    failed: "重试已停止",
-    uncertain: "发送结果不确定"
-  }[value] || value || "尚未发送";
-}
-
-function renderTelegramRouting(data, fillInputs = true) {
-  const contentTargets = routingTargets(data.content_targets);
-  const notificationTargets = routingTargets(data.notification_targets);
-  const tokenTargets = routingTargets(
-    data.token_expiry_warning_targets,
-    notificationTargets
-  );
-  const reportTargets = routingTargets(data.report_targets, notificationTargets);
-  const report = data.daily_report || {};
-  const reportStatus = report.status || {};
-  const lastRun = reportStatus.last_run || null;
-  const totals = reportStatus.current_period_totals || {};
-  if (fillInputs) {
-    els.telegramContentTargets.value = contentTargets.join(", ");
-    els.telegramNotificationTargets.value = notificationTargets.join(", ");
-    els.telegramTokenWarningTargets.value = tokenTargets.join(", ");
-    els.telegramReportTargets.value = reportTargets.join(", ");
-    els.telegramDailyReportEnabled.checked = report.enabled !== false;
-    els.telegramDailyReportTime.value = report.time || "12:00";
-  }
-  const lines = [
-    `抓取内容 → ${contentTargets.join("、") || "未设置"}`,
-    `后台通知 → ${notificationTargets.join("、") || "未设置"}`,
-    `Token 提醒 → ${tokenTargets.join("、") || "未设置"}`,
-    `每日报告 → ${reportTargets.join("、") || "未设置"}（${report.enabled === false ? "已关闭" : "每天 12:00"}）`,
-    `统计窗口：前一日 12:00 至当日 12:00（北京时间）`,
-    `下一次计划：${operationTime(reportStatus.next_report_at)}`,
-    `当前周期：成功 ${totals.sent || 0}、文字 ${totals.text || 0}、图片 ${totals.photo || 0}、视频 ${totals.video || 0}、失败 ${totals.failed || 0}、重复 ${totals.duplicate || 0}`,
-    lastRun
-      ? `上次日报：${lastRun.period_key} · ${reportRunLabel(lastRun.status)} · 尝试 ${lastRun.attempts || 0} 次${lastRun.sent_at ? ` · ${lastRun.sent_at}` : ""}`
-      : "上次日报：尚未发送"
-  ];
-  if (lastRun?.error) lines.push(`上次错误：${lastRun.error}`);
-  if (!data.bot_configured) lines.push("提示：本机尚未保存 Bot Token，分流可先保存，但后台暂时不能发送。");
-  const failed = lastRun && ["failed", "uncertain"].includes(lastRun.status);
-  setTelegramRoutingStatus(lines.join("\n"), failed ? "error" : "ok");
-  state.telegramServerChatIds = contentTargets;
-  if (!localStorage.getItem(TELEGRAM_CHAT_ID_STORAGE)) {
-    els.telegramChatId.value = contentTargets.join(", ");
-  }
-}
-
-async function refreshTelegramRouting(fillInputs = true) {
-  try {
-    const data = await localApi("/api/telegram/routing");
-    renderTelegramRouting(data, fillInputs);
-  } catch (error) {
-    setTelegramRoutingStatus(error.message || "无法读取 Telegram 分流设置。", "error");
-  }
-}
-
-async function saveTelegramRouting() {
-  const contentTargets = splitTelegramChatIds(els.telegramContentTargets.value);
-  const notificationTargets = splitTelegramChatIds(els.telegramNotificationTargets.value);
-  const tokenTargets = splitTelegramChatIds(els.telegramTokenWarningTargets.value);
-  const reportTargets = splitTelegramChatIds(els.telegramReportTargets.value);
-  if (!contentTargets.length || !notificationTargets.length || !tokenTargets.length || !reportTargets.length) {
-    setTelegramRoutingStatus("四类 Telegram 目标都至少需要填写一个 Chat ID 或 @频道用户名。", "error");
-    return;
-  }
-  setButtonBusy(els.saveTelegramRoutingBtn, true, "保存中...");
-  try {
-    const data = await localApi("/api/telegram/routing", {
-      method: "POST",
-      body: JSON.stringify({
-        content_targets: contentTargets,
-        notification_targets: notificationTargets,
-        token_expiry_warning_targets: tokenTargets,
-        report_targets: reportTargets,
-        protect_content: els.protectTelegramContent.checked,
-        report_enabled: els.telegramDailyReportEnabled.checked
-      })
-    });
-    renderTelegramRouting(data, true);
-    setTelegramRoutingStatus(`${els.telegramRoutingStatus.textContent}\n分流设置已保存并通知后台重新加载。`, "ok");
-  } catch (error) {
-    setTelegramRoutingStatus(error.message || "Telegram 分流设置保存失败。", "error");
-  } finally {
-    setButtonBusy(els.saveTelegramRoutingBtn, false, "保存中...");
-  }
-}
-
-async function sendDueDailyReport() {
-  setButtonBusy(els.sendDueDailyReportBtn, true, "检查中...");
-  try {
-    const status = await localApi("/api/reports/daily/send-due", {
-      method: "POST",
-      body: JSON.stringify({ check: true })
-    });
-    await refreshTelegramRouting(false);
-    const lastRun = status.last_run;
-    if (lastRun?.status === "sent") {
-      setTelegramRoutingStatus(
-        `${els.telegramRoutingStatus.textContent}\n已完成检查：最近一期日报已发送，不会重复发送。`,
-        "ok"
-      );
-    }
-  } catch (error) {
-    setTelegramRoutingStatus(error.message || "检查补发日报失败。", "error");
-  } finally {
-    setButtonBusy(els.sendDueDailyReportBtn, false, "检查中...");
-  }
-}
-
-let telegramTemplatePreviewTimer = null;
-let telegramTemplatePreviewRevision = 0;
-
-function setTelegramTemplateStatus(text, tone = "") {
-  els.telegramTemplateStatus.textContent = text;
-  els.telegramTemplateStatus.className = `ai-status ${tone}`.trim();
-}
-
-function telegramTemplateSettingsFromInputs() {
-  return {
-    enabled: els.telegramTemplateEnabled.checked,
-    text_template: els.telegramTextTemplate.value,
-    media_template: els.telegramMediaTemplate.value,
-    show_original: els.telegramTemplateShowOriginal.checked,
-    show_translation: els.telegramTemplateShowTranslation.checked,
-    show_timestamp: els.telegramTemplateShowTimestamp.checked
-  };
-}
-
-function fillTelegramTemplateInputs(settings) {
-  els.telegramTemplateEnabled.checked = settings.enabled !== false;
-  els.telegramTextTemplate.value = settings.text_template || "";
-  els.telegramMediaTemplate.value = settings.media_template || "";
-  els.telegramTemplateShowOriginal.checked = settings.show_original !== false;
-  els.telegramTemplateShowTranslation.checked = settings.show_translation !== false;
-  els.telegramTemplateShowTimestamp.checked = settings.show_timestamp !== false;
-}
-
-async function requestTelegramTemplatePreview() {
-  const revision = ++telegramTemplatePreviewRevision;
-  try {
-    const data = await localApi("/api/telegram/template/preview", {
-      method: "POST",
-      body: JSON.stringify({
-        settings: telegramTemplateSettingsFromInputs(),
-        preview_type: els.telegramTemplatePreviewType.value
-      })
-    });
-    if (revision !== telegramTemplatePreviewRevision) return;
-    els.telegramTemplatePreview.textContent = data.rendered || "（模板没有生成内容）";
-    setTelegramTemplateStatus(
-      els.telegramTemplateEnabled.checked
-        ? "预览有效；点击“保存模板”后，后台后续推送立即使用。"
-        : "预览有效；自定义模板目前已关闭，实际推送会使用原有格式。",
-      "ok"
-    );
-  } catch (error) {
-    if (revision !== telegramTemplatePreviewRevision) return;
-    els.telegramTemplatePreview.textContent = "模板暂时无法预览。";
-    setTelegramTemplateStatus(error.message || "模板格式无效。", "error");
-  }
-}
-
-function scheduleTelegramTemplatePreview() {
-  window.clearTimeout(telegramTemplatePreviewTimer);
-  telegramTemplatePreviewTimer = window.setTimeout(
-    () => void requestTelegramTemplatePreview(),
-    250
-  );
-}
-
-async function refreshTelegramTemplate() {
-  setButtonBusy(els.refreshTelegramTemplateBtn, true, "读取中...");
-  try {
-    const data = await localApi("/api/telegram/template");
-    state.telegramTemplateDefaults = data.defaults || null;
-    fillTelegramTemplateInputs(data);
-    els.telegramTemplatePreview.textContent = data.preview || "（模板没有生成内容）";
-    const target = data.test_target ? `；测试消息发送目标：${data.test_target}` : "；尚未配置个人测试目标";
-    setTelegramTemplateStatus(`模板已读取${target}`, "ok");
-  } catch (error) {
-    setTelegramTemplateStatus(error.message || "无法读取 Telegram 推送模板。", "error");
-  } finally {
-    setButtonBusy(els.refreshTelegramTemplateBtn, false, "读取中...");
-  }
-}
-
-async function saveTelegramTemplate() {
-  setButtonBusy(els.saveTelegramTemplateBtn, true, "保存中...");
-  try {
-    const data = await localApi("/api/telegram/template", {
-      method: "POST",
-      body: JSON.stringify({ settings: telegramTemplateSettingsFromInputs() })
-    });
-    state.telegramTemplateDefaults = data.defaults || state.telegramTemplateDefaults;
-    fillTelegramTemplateInputs(data);
-    els.telegramTemplatePreview.textContent = data.preview || "（模板没有生成内容）";
-    setTelegramTemplateStatus("模板已保存，后台后续推送立即使用。", "ok");
-  } catch (error) {
-    setTelegramTemplateStatus(error.message || "Telegram 推送模板保存失败。", "error");
-  } finally {
-    setButtonBusy(els.saveTelegramTemplateBtn, false, "保存中...");
-  }
-}
-
-function restoreTelegramTemplateDefaults() {
-  if (!state.telegramTemplateDefaults) {
-    setTelegramTemplateStatus("默认模板还没有读取成功，请先点击“重新读取”。", "error");
-    return;
-  }
-  fillTelegramTemplateInputs(state.telegramTemplateDefaults);
-  setTelegramTemplateStatus("已恢复默认内容；点击“保存模板”后才会生效。", "ok");
-  void requestTelegramTemplatePreview();
-}
-
-async function testTelegramTemplate() {
-  const targetHint = "当前未保存的编辑内容也会用于这次测试。是否发送到个人通知目标？";
-  if (!await appConfirm(targetHint)) return;
-  setButtonBusy(els.testTelegramTemplateBtn, true, "发送中...");
-  try {
-    const data = await localApi("/api/telegram/template/test", {
-      method: "POST",
-      body: JSON.stringify({
-        settings: telegramTemplateSettingsFromInputs(),
-        preview_type: els.telegramTemplatePreviewType.value
-      })
-    });
-    setTelegramTemplateStatus(`测试消息已发送到 ${data.target}。`, "ok");
-  } catch (error) {
-    setTelegramTemplateStatus(error.message || "模板测试消息发送失败。", "error");
-  } finally {
-    setButtonBusy(els.testTelegramTemplateBtn, false, "发送中...");
-  }
-}
-
-async function saveTelegramConsoleBot() {
-  const botToken = els.telegramConsoleBotToken.value.trim();
-  if (!botToken) {
-    els.telegramConsoleStatus.textContent = "请填写控制台专用 Bot Token。";
-    els.telegramConsoleStatus.className = "ai-status error";
-    return;
-  }
-  setButtonBusy(els.saveTelegramConsoleBotBtn, true, "验证并保存中...");
-  try {
-    const data = await localApi("/api/telegram/console/config", {
-      method: "POST",
-      body: JSON.stringify({ bot_token: botToken })
-    });
-    els.telegramConsoleBotToken.value = "";
-    els.telegramConsoleStatus.textContent = `专用控制 Bot 已保存${data.bot_username ? `：@${data.bot_username}` : ""}，正在重新连接。`;
-    els.telegramConsoleStatus.className = "ai-status ok";
-    window.setTimeout(() => void refreshTelegramConsole(), 1500);
-  } catch (error) {
-    els.telegramConsoleStatus.textContent = error.message || "控制台专用 Bot 保存失败。";
-    els.telegramConsoleStatus.className = "ai-status error";
-  } finally {
-    setButtonBusy(els.saveTelegramConsoleBotBtn, false, "验证并保存中...");
-  }
-}
-
-async function clearTelegramConsoleBot() {
-  if (!await appConfirm("确定改回当前推送 Bot？如果该 Bot 被其他程序轮询，按钮控制台会再次冲突。")) return;
-  setButtonBusy(els.clearTelegramConsoleBotBtn, true, "切换中...");
-  try {
-    await localApi("/api/telegram/console/config", {
-      method: "POST",
-      body: JSON.stringify({ clear: true })
-    });
-    els.telegramConsoleBotToken.value = "";
-    await refreshTelegramConsole();
-  } catch (error) {
-    els.telegramConsoleStatus.textContent = error.message || "无法改回推送 Bot。";
-    els.telegramConsoleStatus.className = "ai-status error";
-  } finally {
-    setButtonBusy(els.clearTelegramConsoleBotBtn, false, "切换中...");
-  }
-}
-
-async function refreshTelegramConsole() {
-  setButtonBusy(els.refreshTelegramConsoleBtn, true, "读取中...");
-  try {
-    const data = await localApi("/api/telegram/console");
-    const audit = data.audit || {};
-    const last = audit.last || null;
-    const lines = [
-      `功能：${data.enabled === false ? "已关闭" : "已启用"}`,
-      `控制线程：${data.running ? "运行中" : "未运行"}`,
-      `Telegram 连接：${data.connected ? "正常" : "未连接"}`,
-      `Bot：${data.bot_username ? `@${data.bot_username}` : "尚未读取"}`,
-      `Token 来源：${data.dedicated_bot_configured ? "控制台专用 Bot" : "当前推送 Bot"}`,
-      `管理员私聊：${(data.admin_chat_ids || []).join("、") || "未配置"}`,
-      `最近轮询：${data.last_poll_at || "—"}`,
-      `最近操作：${data.last_update_at || "—"}`,
-      `已处理：${data.processed_updates || 0}；拒绝未授权：${data.unauthorized_updates || 0}`,
-      `本地审计记录：${audit.count || 0}`
-    ];
-    if (last) {
-      lines.push(`最后审计：${last.action || "—"} · ${last.status || "—"} · ${last.occurred_at || "—"}`);
-    }
-    if (data.last_error) lines.push(`最近错误：${data.last_error}`);
-    if (data.bot_username && data.connected) {
-      lines.push(`使用方法：在 Telegram 私聊 @${data.bot_username}，发送 /panel。`);
-    }
-    els.telegramConsoleStatus.textContent = lines.join("\n");
-    els.telegramConsoleStatus.className = `ai-status ${data.connected ? "ok" : data.enabled && data.last_error ? "error" : ""}`.trim();
-  } catch (error) {
-    els.telegramConsoleStatus.textContent = error.message || "无法读取 Telegram Bot 控制台状态。";
-    els.telegramConsoleStatus.className = "ai-status error";
-  } finally {
-    setButtonBusy(els.refreshTelegramConsoleBtn, false, "读取中...");
-  }
-}
-
-function tokenMaintenanceStateLabel(value) {
-  return {
-    disabled: "已关闭",
-    setup_required: "需要首次登录",
-    queued: "已排队",
-    logging_in: "等待完成登录并关闭登录窗口",
-    refreshing: "后台刷新中",
-    ready: "就绪",
-    expired: "Token 已过期",
-    needs_login: "需要重新登录",
-    retrying: "刷新失败，稍后自动重试"
-  }[value] || value || "尚未检查";
-}
-
-function accountSummary(item = {}, browser = "") {
-  if (item.state === "logging_in") return "正在登录：完成后关闭登录窗口。";
-  if (item.state === "needs_login" || item.state === "expired") return "登录已失效，请重新登录。";
-  if (item.signed_in) return "已登录，会自动保持。";
-  return browser ? "还没有登录。" : "登录需要 Microsoft Edge，请先安装。";
-}
-
-function renderTokenMaintenance(data, fillInputs = false) {
-  const settings = data.settings || {};
-  const services = data.services || {};
-  if (fillInputs) {
-    els.tokenMaintenanceEnabled.checked = Boolean(settings.enabled);
-    els.tokenMaintenanceNotifySuccess.checked = settings.notify_success !== false;
-    els.tokenMaintenanceNogizakaEnabled.checked = settings.services?.nogizaka?.enabled !== false;
-    els.tokenMaintenanceHinatazakaEnabled.checked = settings.services?.hinatazaka?.enabled !== false;
-    els.tokenMaintenanceMinutes.value = settings.refresh_before_minutes || 15;
-  }
-  const lines = [
-    `自动维护线程：${data.running ? "运行中" : "未运行"}`,
-    `总开关：${settings.enabled ? "已启用" : "已关闭"}；提前 ${settings.refresh_before_minutes || 15} 分钟刷新`,
-    `登录浏览器：${data.browser || "未找到 Microsoft Edge 或 Google Chrome"}`
-  ];
-  [
-    ["nogizaka", "乃木坂46"],
-    ["hinatazaka", "日向坂46"]
-  ].forEach(([serviceId, label]) => {
-    const item = services[serviceId] || {};
-    lines.push("");
-    lines.push(`【${label}】${item.enabled ? "站点开启" : "站点关闭"}`);
-    lines.push(`状态：${tokenMaintenanceStateLabel(item.state)}；程序内登录：${item.signed_in ? "已建立" : "未建立"}`);
-    lines.push(`Token 到期：${operationTime(item.token_expires_at)}；下次刷新：${operationTime(item.next_refresh_at)}`);
-    if (item.last_success_at) lines.push(`最近成功：${operationTime(item.last_success_at)}`);
-    if (item.last_attempt_at) lines.push(`最近尝试：${operationTime(item.last_attempt_at)}`);
-    if (item.next_retry_at) lines.push(`下次重试：${operationTime(item.next_retry_at)}`);
-    if (item.last_error) lines.push(`最近错误：${item.last_error}`);
-  });
-  const history = Array.isArray(data.history) ? data.history.slice(0, 5) : [];
-  if (history.length) {
-    lines.push("", "最近维护记录：");
-    history.forEach((item) => {
-      const label = item.service_id === "nogizaka" ? "乃木坂" : "日向坂";
-      lines.push(`${operationTime(item.occurred_at)} · ${label} · ${item.action} · ${item.status}${item.detail ? ` · ${item.detail}` : ""}`);
-    });
-  }
-  els.tokenMaintenanceStatus.textContent = lines.join("\n");
-  els.accountNogizaka.textContent = accountSummary(services.nogizaka, data.browser);
-  els.accountHinatazaka.textContent = accountSummary(services.hinatazaka, data.browser);
-  const hasError = Object.values(services).some((item) =>
-    ["expired", "needs_login", "retrying"].includes(item?.state)
-  );
-  els.tokenMaintenanceStatus.className = `ai-status ${hasError ? "error" : settings.enabled ? "ok" : ""}`.trim();
-}
-
-async function refreshTokenMaintenance(fillInputs = false) {
-  setButtonBusy(els.refreshTokenMaintenanceBtn, true, "读取中...");
-  try {
-    const data = await localApi("/api/token-maintenance/status");
-    renderTokenMaintenance(data, fillInputs);
-  } catch (error) {
-    els.tokenMaintenanceStatus.textContent = error.message || "无法读取 Token 自动维护状态。";
-    els.tokenMaintenanceStatus.className = "ai-status error";
-  } finally {
-    setButtonBusy(els.refreshTokenMaintenanceBtn, false, "读取中...");
-  }
-}
-
-async function saveTokenMaintenance() {
-  const minutes = Number(els.tokenMaintenanceMinutes.value);
-  if (!Number.isInteger(minutes) || minutes < 5 || minutes > 60) {
-    els.tokenMaintenanceStatus.textContent = "提前刷新时间必须是 5 到 60 分钟之间的整数。";
-    els.tokenMaintenanceStatus.className = "ai-status error";
-    return;
-  }
-  setButtonBusy(els.saveTokenMaintenanceBtn, true, "保存中...");
-  try {
-    const data = await localApi("/api/token-maintenance/config", {
-      method: "POST",
-      body: JSON.stringify({
-        enabled: els.tokenMaintenanceEnabled.checked,
-        refresh_before_minutes: minutes,
-        notify_success: els.tokenMaintenanceNotifySuccess.checked,
-        services: {
-          nogizaka: { enabled: els.tokenMaintenanceNogizakaEnabled.checked },
-          hinatazaka: { enabled: els.tokenMaintenanceHinatazakaEnabled.checked }
-        }
-      })
-    });
-    renderTokenMaintenance(data, true);
-  } catch (error) {
-    els.tokenMaintenanceStatus.textContent = error.message || "Token 自动维护设置保存失败。";
-    els.tokenMaintenanceStatus.className = "ai-status error";
-  } finally {
-    setButtonBusy(els.saveTokenMaintenanceBtn, false, "保存中...");
-  }
-}
-
-async function requestTokenMaintenance(serviceId, button, action = "refresh") {
-  const label = serviceId === "nogizaka" ? "乃木坂46" : "日向坂46";
-  setButtonBusy(button, true, "正在排队...");
-  try {
-    const data = await localApi(
-      `/api/token-maintenance/${action}`,
-      {
-        method: "POST",
-        body: JSON.stringify({ service_id: serviceId })
-      }
-    );
-    renderTokenMaintenance(data, false);
-    if (action === "login") {
-      setImportStatus(`请在弹出的窗口中登录${label} Message，完成后关闭该窗口。`, "ok");
-    }
-    window.setTimeout(() => void refreshTokenMaintenance(false), 1500);
-  } catch (error) {
-    const message = error.message || `${label} Token 维护请求失败。`;
-    els.tokenMaintenanceStatus.textContent = message;
-    toast(message, "error");
-    els.tokenMaintenanceStatus.className = "ai-status error";
-    if (action === "login") setImportStatus(message, "error");
-  } finally {
-    setButtonBusy(button, false, "正在排队...");
-  }
 }
 
 function setButtonBusy(button, busy, busyLabel) {
@@ -864,76 +321,6 @@ async function localApi(path, options = {}) {
   return data;
 }
 
-function watchStateLabel(value) {
-  return {
-    ok: "运行正常",
-    disabled: "已禁用",
-    waiting_token: "等待 Token",
-    token_expired: "Token 已过期",
-    renewing: "正在自动续期",
-    error: "发生错误"
-  }[value] || value || "尚未检查";
-}
-
-function renderWatchStatus(data) {
-  const settings = data.settings || {};
-  const savedTokens = new Set(data.saved_token_services || []);
-  const failureQueue = data.failure_queue || {};
-  const subscriptionModeLabel = settings.subscription_mode === "all_paid_active"
-    ? "全部付费且有效的订阅（自动发现）"
-    : settings.subscription_mode === "all_active"
-      ? "全部有效订阅（自动发现）"
-      : "尚未配置";
-  const lines = [
-    `后台线程：${data.running ? "运行中" : "未运行"}${data.cycle_running ? "（正在检查）" : ""}`,
-    `订阅范围：${subscriptionModeLabel}`,
-    `轮询间隔：${settings.poll_interval_seconds || "-"} 秒；首次回看：${settings.initial_lookback_hours ?? "-"} 小时`,
-    `后台翻译：${settings.translation?.enabled ? `${settings.translation.provider} / ${settings.translation.model}` : "关闭"}`,
-    `翻译 Key：${settings.translation?.api_key_configured ? "已配置" : "未配置"}`,
-    `累计发送：${data.messages_sent || 0} 条；上次完成：${data.last_cycle_finished || "尚未运行"}`,
-    `失败队列：活动 ${failureQueue.active || 0} 条（等待 ${failureQueue.pending || 0}、重试中 ${failureQueue.retrying || 0}、需处理 ${failureQueue.failed || 0}、状态不明 ${failureQueue.uncertain || 0}）`
-  ];
-  ["nogizaka", "hinatazaka"].forEach((serviceId) => {
-    const service = data.services?.[serviceId] || {};
-    const label = MESSAGE_SERVICES[serviceId]?.label || serviceId;
-    const details = [
-      watchStateLabel(service.state),
-      `Token ${savedTokens.has(serviceId) ? "已加密保存" : "未保存"}`
-    ];
-    if (service.token_expires_at) details.push(`到期 ${service.token_expires_at}`);
-    if (service.groups_discovered !== undefined) details.push(`发现 ${service.groups_discovered} 个成员`);
-    if (service.subscriptions_found !== undefined) {
-      details.push(`${settings.subscription_mode === "all_active" ? "有效订阅" : "有效付费订阅"} ${service.subscriptions_found} 个`);
-    }
-    if (service.groups_checked !== undefined) details.push(`检查 ${service.groups_checked} 个成员`);
-    if (service.last_messages_sent !== undefined) details.push(`本轮发送 ${service.last_messages_sent} 条`);
-    lines.push(`${label}：${details.join("；")}`);
-    if (service.last_error) lines.push(`  错误：${service.last_error}`);
-  });
-  if (data.settings_error) lines.push(`配置错误：${data.settings_error}`);
-  if (data.failure_queue_error) lines.push(`失败队列错误：${data.failure_queue_error}`);
-  els.watchStatus.textContent = lines.join("\n");
-  els.watchStatus.className = `ai-status ${data.settings_error ? "error" : data.running ? "ok" : ""}`.trim();
-  els.startWatchBtn.disabled = Boolean(data.running);
-  els.stopWatchBtn.disabled = !data.running;
-}
-
-async function refreshWatchStatus() {
-  try {
-    renderWatchStatus(await localApi("/api/watch/status"));
-  } catch (error) {
-    els.watchStatus.textContent = error.message || "无法读取后台监控状态。";
-    els.watchStatus.className = "ai-status error";
-  }
-}
-
-function operationElement(tagName, className = "", text = "") {
-  const element = document.createElement(tagName);
-  if (className) element.className = className;
-  if (text !== "") element.textContent = String(text);
-  return element;
-}
-
 function operationTime(value) {
   if (!value) return "—";
   const date = new Date(value);
@@ -941,524 +328,138 @@ function operationTime(value) {
   return date.toLocaleString("zh-CN", { hour12: false });
 }
 
-function appendOperationMeta(container, entries) {
-  const meta = operationElement("div", "operation-meta");
-  entries.filter(Boolean).forEach((entry) => {
-    meta.append(operationElement("span", "", entry));
-  });
-  container.append(meta);
-}
+const FAILURE_STATES = {
+  pending: ["等待自动重试", "warn"], retrying: ["正在重试", "warn"], failed: ["没有成功", "error"],
+  uncertain: ["不确定有没有收到", "warn"], resolved: ["已解决", "ok"], dismissed: ["已忽略", ""]
+};
+const FAILURE_STAGES = { archive: "保存", media: "下载照片或视频", translation: "翻译", telegram: "发到 Telegram" };
 
 function operationEmpty(text) {
-  return operationElement("div", "empty", text);
+  return h("div", { class: "empty" }, text);
 }
 
-function failureStatusDetails(status) {
-  return {
-    pending: ["等待自动重试", "warn"],
-    retrying: ["正在重试", "warn"],
-    failed: ["需要处理", "error"],
-    uncertain: ["状态不明", "warn"],
-    resolved: ["已解决", "ok"],
-    dismissed: ["已忽略", ""]
-  }[status] || [status || "未知状态", ""];
+/* One record: what it is about, how it went, and what can be done. */
+function operationCard({ title, state: [label, tone], details = [], error = "", actions = [] }) {
+  return h("article", { class: "operation-card" },
+    h("div", { class: "operation-card-head" },
+      h("h3", { class: "operation-card-title" }, title),
+      h("span", { class: `operation-badge ${tone}`.trim() }, label)),
+    h("div", { class: "operation-meta" }, details.filter(Boolean).map((text) => h("span", {}, text))),
+    error ? h("p", { class: "operation-copy error" }, error) : null,
+    actions.length ? h("div", { class: "actions" }, actions.map(({ label: name, ask, path, values, done }) =>
+      h("button", {
+        type: "button", class: "btn secondary",
+        onclick: (event) => void runOperation(event.currentTarget, { ask, path, values, done })
+      }, name))) : null);
 }
 
-function failureStageLabel(stage) {
-  return {
-    archive: "本地归档",
-    media: "媒体下载",
-    translation: "自动翻译",
-    telegram: "Telegram 发送"
-  }[stage] || stage || "未知阶段";
-}
-
-function renderFailureQueue(data) {
-  const items = Array.isArray(data?.items) ? data.items : [];
-  const counts = data?.counts || {};
-  els.failureQueue.replaceChildren();
-  els.failureQueueCount.textContent = `活动 ${counts.active || 0} / 共 ${items.length}`;
-  if (!items.length) {
-    els.failureQueue.append(operationEmpty("暂无失败记录。"));
-    return;
-  }
-
-  items.forEach((item) => {
-    const status = String(item.status || "");
-    const [statusLabel, badgeTone] = failureStatusDetails(status);
-    const card = operationElement("article", "operation-card");
-    const head = operationElement("div", "operation-card-head");
-    const serviceLabel = MESSAGE_SERVICES[item.service_id]?.label || item.service_id || "未知站点";
-    const memberLabel = item.member_name || `成员 ${item.group_id ?? "—"}`;
-    head.append(
-      operationElement(
-        "h4",
-        "operation-card-title",
-        `${serviceLabel} · ${memberLabel} · 消息 #${item.message_id ?? "—"}`
-      ),
-      operationElement("span", `operation-badge ${badgeTone}`.trim(), statusLabel)
-    );
-    card.append(head);
-    appendOperationMeta(card, [
-      `阶段：${failureStageLabel(String(item.stage || ""))}`,
-      `尝试次数：${item.attempts ?? 0}`,
-      item.next_retry_at ? `下次重试：${operationTime(item.next_retry_at)}` : "下次重试：—",
-      item.last_failed_at ? `最近失败：${operationTime(item.last_failed_at)}` : ""
-    ]);
-    if (item.error) {
-      card.append(operationElement("p", "operation-copy error", `错误：${item.error}`));
-    }
-    if (item.message_preview) {
-      card.append(operationElement("p", "operation-copy", `消息预览：${item.message_preview}`));
-    }
-
-    if (["pending", "failed", "uncertain"].includes(status)) {
-      const actions = operationElement("div", "actions");
-      const retryButton = operationElement(
-        "button",
-        status === "uncertain" ? "btn danger" : "btn secondary",
-        status === "uncertain" ? "强制重试（可能重复）" : "立即重试"
-      );
-      retryButton.type = "button";
-      retryButton.addEventListener("click", () => void retryFailureRecord(item, retryButton));
-      const dismissButton = operationElement("button", "btn secondary", "忽略");
-      dismissButton.type = "button";
-      dismissButton.addEventListener("click", () => void dismissFailureRecord(item, dismissButton));
-      actions.append(retryButton, dismissButton);
-      card.append(actions);
-    }
-    els.failureQueue.append(card);
+async function runOperation(button, { ask, path, values, done }) {
+  if (ask && !await appConfirm(ask)) return;
+  await busy(button, async () => {
+    await localApi(path, { method: "POST", body: JSON.stringify(values) });
+    toast(done);
+    await refreshOperations();
   });
 }
 
-function deliveryRecordStatus(item) {
-  if (item?.uncertain === true) return "uncertain";
-  const status = String(item?.status || item?.delivery_status || "delivered").toLowerCase();
-  return status === "sent" ? "delivered" : status;
+function operationTitle(item) {
+  return `${item.member_name || `成员 ${item.group_id ?? "—"}`}${item.message_preview ? `：${item.message_preview}` : ""}`;
 }
 
-function deliveryIdentity(item) {
-  return {
-    service_id: String(item.service_id || ""),
-    group_id: Number(item.group_id || 0),
-    message_id: Number(item.message_id || 0),
-    chat_id: String(item.chat_id || "")
-  };
+function renderFailureQueue({ items = [] }) {
+  const open = items.filter((item) => ["pending", "retrying", "failed", "uncertain"].includes(item.status));
+  els.failureQueue.replaceChildren(...open.map((item) => {
+    const unsure = item.status === "uncertain";
+    return operationCard({
+      title: operationTitle(item),
+      state: FAILURE_STATES[item.status],
+      details: [
+        `${FAILURE_STAGES[item.stage] || "处理"}时出错`, `试过 ${item.attempts ?? 0} 次`,
+        item.next_retry_at ? `${operationTime(item.next_retry_at)} 再试` : ""
+      ],
+      error: item.error,
+      actions: item.status === "retrying" ? [] : [
+        {
+          label: unsure ? "再发一次（可能重复）" : "现在重试", path: "/api/watch/failures/retry",
+          values: { id: item.id, force: unsure }, done: "正在重试",
+          ask: unsure ? "Telegram 可能已经收到这条消息。再发一次，可能会有两条。继续吗？" : ""
+        },
+        {
+          label: "忽略", path: "/api/watch/failures/dismiss", values: { id: item.id }, done: "已忽略",
+          ask: unsure ? "会当作已经发送，以后也不再发。继续吗？" : "这条消息不会再自动重试。继续吗？"
+        }
+      ]
+    });
+  }));
 }
 
-function renderDeliveryLedger(data) {
-  const items = Array.isArray(data?.items) ? data.items : [];
-  const uncertainCount = items.filter((item) => deliveryRecordStatus(item) === "uncertain").length;
-  els.deliveryLedger.replaceChildren();
-  els.deliveryLedgerCount.textContent = uncertainCount
-    ? `共 ${items.length} / 状态不明 ${uncertainCount}`
-    : `共 ${items.length}`;
-  if (!items.length) {
-    els.deliveryLedger.append(operationEmpty("暂无 Telegram 投递记录。"));
+function renderDeliveryLedger({ items = [] }) {
+  els.deliveryLedger.replaceChildren(...(items.length ? items.slice(0, 20).map((item) => {
+    const unsure = item.uncertain === true || item.status === "uncertain";
+    const values = {
+      service_id: String(item.service_id || ""), group_id: Number(item.group_id || 0),
+      message_id: Number(item.message_id || 0), chat_id: String(item.chat_id || "")
+    };
+    const again = {
+      label: "允许再发一次", path: "/api/telegram/deliveries/forget", values: { ...values, force: unsure }, done: "可以重新发送了",
+      ask: `${unsure ? "Telegram 可能已经收到这条消息。" : ""}允许以后，同一条消息可以再发一次。继续吗？`
+    };
+    return operationCard({
+      title: operationTitle(item),
+      state: unsure ? FAILURE_STATES.uncertain : ["已发送", "ok"],
+      details: [operationTime(item.delivered_at || item.updated_at), `发到 ${item.chat_id || "—"}`],
+      error: item.error,
+      actions: unsure ? [{
+        label: "已经收到了", path: "/api/telegram/deliveries/assume", values, done: "已记为发送成功", ask: ""
+      }, again] : [again]
+    });
+  }) : [operationEmpty("还没有转发过消息。")]));
+}
+
+async function refreshOperations() {
+  const [failures, deliveries] = await Promise.all([
+    localApi("/api/watch/failures?limit=100"), localApi("/api/telegram/deliveries?limit=100")
+  ]);
+  /* Drawing again would take the focus away from a button for nothing. */
+  const shown = JSON.stringify([failures, deliveries]);
+  if (els.deliveryLedger.dataset.shown === shown) return;
+  els.deliveryLedger.dataset.shown = shown;
+  renderFailureQueue(failures);
+  renderDeliveryLedger(deliveries);
+  const active = failures.counts?.active || 0;
+  els.operationsStatus.textContent = active ? `${active} 条没有处理完` : "";
+}
+
+/* What was picked goes to the chats of the settings. */
+async function sendPickedToTelegram() {
+  const messages = selectedImportedMessages();
+  const groupId = Number(state.importedGroup?.id || els.messageGroup.value);
+  if (!messages.length || !groupId) {
+    setImportStatus("请至少勾选一条消息。", "error");
     return;
   }
-
-  items.forEach((item) => {
-    const status = deliveryRecordStatus(item);
-    const isUncertain = status === "uncertain";
-    const card = operationElement("article", "operation-card");
-    const head = operationElement("div", "operation-card-head");
-    const serviceLabel = item.service_name || MESSAGE_SERVICES[item.service_id]?.label || item.service_id || "未知站点";
-    const memberLabel = item.member_name || `成员 ${item.group_id ?? "—"}`;
-    head.append(
-      operationElement(
-        "h4",
-        "operation-card-title",
-        `${serviceLabel} · ${memberLabel} · 消息 #${item.message_id ?? "—"}`
-      ),
-      operationElement(
-        "span",
-        `operation-badge ${isUncertain ? "warn" : status === "delivered" ? "ok" : ""}`.trim(),
-        isUncertain ? "状态不明" : status === "delivered" ? "已确认发送" : status || "未知状态"
-      )
+  setButtonBusy(els.syncTelegramBtn, true, "发送中...");
+  try {
+    const data = await localApi("/api/telegram/sync", {
+      method: "POST",
+      body: JSON.stringify({ group_id: groupId, messages: messages.map(telegramMessagePayload) })
+    });
+    const failed = Number(data.failed_count || 0);
+    const skipped = Number(data.skipped_count || 0);
+    setImportStatus(
+      `已发送 ${data.delivery_count || 0} 次${skipped ? `，跳过重复 ${skipped} 次` : ""}${failed ? `，失败 ${failed} 次：${data.failures?.[0]?.error || ""}` : ""}。`,
+      failed ? "error" : "ok"
     );
-    card.append(head);
-    appendOperationMeta(card, [
-      `目标：${item.chat_id || "—"}`,
-      item.delivered_at ? `发送时间：${operationTime(item.delivered_at)}` : "",
-      !item.delivered_at && item.updated_at ? `更新时间：${operationTime(item.updated_at)}` : ""
-    ]);
-    if (item.error) {
-      card.append(operationElement("p", "operation-copy error", `说明：${item.error}`));
-    }
-
-    if (status === "delivered") {
-      const actions = operationElement("div", "actions");
-      const forgetButton = operationElement("button", "btn secondary", "允许重新发送");
-      forgetButton.type = "button";
-      forgetButton.addEventListener("click", () => void forgetDeliveryRecord(item, forgetButton, false));
-      actions.append(forgetButton);
-      card.append(actions);
-    } else if (isUncertain) {
-      const actions = operationElement("div", "actions");
-      const assumeButton = operationElement("button", "btn secondary", "视为已发送");
-      assumeButton.type = "button";
-      assumeButton.addEventListener("click", () => void assumeDeliveryRecord(item, assumeButton));
-      const forceButton = operationElement("button", "btn danger", "强制允许重发");
-      forceButton.type = "button";
-      forceButton.addEventListener("click", () => void forgetDeliveryRecord(item, forceButton, true));
-      actions.append(assumeButton, forceButton);
-      card.append(actions);
-    }
-    els.deliveryLedger.append(card);
-  });
-}
-
-function setOperationsStatus(text, tone = "") {
-  els.operationsStatus.textContent = text;
-  els.operationsStatus.className = `ai-status ${tone}`.trim();
-}
-
-let operationsRefreshPromise = null;
-
-async function performOperationsRefresh(showBusy = false) {
-  if (showBusy) setButtonBusy(els.refreshOperationsBtn, true, "刷新中...");
-  try {
-    const [failureResult, deliveryResult] = await Promise.allSettled([
-      localApi("/api/watch/failures?limit=100"),
-      localApi("/api/telegram/deliveries?limit=100")
-    ]);
-    const errors = [];
-    if (failureResult.status === "fulfilled") {
-      renderFailureQueue(failureResult.value);
-    } else {
-      els.failureQueue.replaceChildren(operationEmpty("失败队列读取失败。"));
-      els.failureQueueCount.textContent = "读取失败";
-      errors.push(failureResult.reason?.message || "失败队列读取失败");
-    }
-    if (deliveryResult.status === "fulfilled") {
-      renderDeliveryLedger(deliveryResult.value);
-    } else {
-      els.deliveryLedger.replaceChildren(operationEmpty("Telegram 投递账本读取失败。"));
-      els.deliveryLedgerCount.textContent = "读取失败";
-      errors.push(deliveryResult.reason?.message || "Telegram 投递账本读取失败");
-    }
-    if (errors.length) {
-      setOperationsStatus(errors.join("；"), "error");
-      return;
-    }
-    const counts = failureResult.value?.counts || {};
-    const deliveries = Array.isArray(deliveryResult.value?.items) ? deliveryResult.value.items : [];
-    const uncertainDeliveries = deliveries.filter(
-      (item) => deliveryRecordStatus(item) === "uncertain"
-    ).length;
-    setOperationsStatus(
-      `失败队列活动 ${counts.active || 0} 条；Telegram 投递记录 ${deliveries.length} 条${uncertainDeliveries ? `，其中状态不明 ${uncertainDeliveries} 条` : ""}。每 15 秒自动刷新。`,
-      (counts.failed || counts.uncertain || uncertainDeliveries) ? "error" : "ok"
-    );
-  } finally {
-    if (showBusy) setButtonBusy(els.refreshOperationsBtn, false, "刷新中...");
-  }
-}
-
-function refreshOperations(showBusy = false) {
-  if (operationsRefreshPromise) return operationsRefreshPromise;
-  operationsRefreshPromise = performOperationsRefresh(showBusy)
-    .catch((error) => {
-      setOperationsStatus(error.message || "记录刷新失败。", "error");
-    })
-    .finally(() => {
-      operationsRefreshPromise = null;
+    const failedIds = new Set((data.failures || []).map((item) => String(item.id)));
+    messages.forEach((message) => {
+      if (!failedIds.has(String(message.id))) message.telegram_synced = true;
     });
-  return operationsRefreshPromise;
-}
-
-async function refreshOperationsAfterAction() {
-  const previousRefresh = operationsRefreshPromise;
-  if (previousRefresh) await previousRefresh;
-  await refreshOperations();
-}
-
-async function runOperationsAction(path, payload, button, busyLabel, successLabel) {
-  setButtonBusy(button, true, busyLabel);
-  setOperationsStatus(busyLabel);
-  try {
-    await localApi(path, {
-      method: "POST",
-      body: JSON.stringify(payload)
-    });
-    setOperationsStatus(successLabel, "ok");
-    await refreshOperationsAfterAction();
+    renderImportedMessages();
   } catch (error) {
-    setOperationsStatus(error.message || "记录操作失败。", "error");
+    setImportStatus(error.message || "发送失败。", "error");
   } finally {
-    setButtonBusy(button, false, busyLabel);
-  }
-}
-
-async function retryFailureRecord(item, button) {
-  const uncertain = String(item.status || "") === "uncertain";
-  if (uncertain && !await appConfirm(
-    "这条消息的 Telegram 发送结果不明，目标可能已经收到。仍要强制重试吗？这可能产生重复消息。"
-  )) return;
-  await runOperationsAction(
-    "/api/watch/failures/retry",
-    uncertain ? { id: item.id, force: true } : { id: item.id },
-    button,
-    "提交重试中...",
-    uncertain ? "已提交强制重试，请留意是否出现重复消息。" : "已提交立即重试。"
-  );
-}
-
-async function dismissFailureRecord(item, button) {
-  const uncertain = String(item.status || "") === "uncertain";
-  const prompt = uncertain
-    ? "这条消息的发送结果不明。忽略后，系统会把原目标视为已发送并继续阻止重复投递。确定忽略吗？"
-    : "忽略后，此消息会被标记为已处理且不再自动重试。确定忽略吗？";
-  if (!await appConfirm(prompt)) return;
-  await runOperationsAction(
-    "/api/watch/failures/dismiss",
-    { id: item.id },
-    button,
-    "忽略中...",
-    "已忽略这条失败记录。"
-  );
-}
-
-async function forgetDeliveryRecord(item, button, uncertain = false) {
-  const confirmed = uncertain
-    ? await appConfirm(
-      "发送结果不明，Telegram 可能已经收到。强制允许重发会解除去重保护，之后重试可能产生重复消息。确定继续吗？"
-    )
-    : await appConfirm("移除这条去重记录后，同一消息可再次发送到这个目标。确定继续吗？");
-  if (!confirmed) return;
-  await runOperationsAction(
-    "/api/telegram/deliveries/forget",
-    uncertain ? { ...deliveryIdentity(item), force: true } : deliveryIdentity(item),
-    button,
-    "处理中...",
-    "已允许这条消息重新发送。"
-  );
-}
-
-async function assumeDeliveryRecord(item, button) {
-  if (!await appConfirm(
-    "确定 Telegram 已收到这条消息吗？确认后系统会把它记为已发送，并继续阻止重复投递。"
-  )) return;
-  await runOperationsAction(
-    "/api/telegram/deliveries/assume",
-    deliveryIdentity(item),
-    button,
-    "确认中...",
-    "已将这条记录视为发送成功。"
-  );
-}
-
-async function watchAction(path, button, busyLabel) {
-  setButtonBusy(button, true, busyLabel);
-  try {
-    const data = await localApi(path, {
-      method: "POST",
-      body: JSON.stringify({})
-    });
-    renderWatchStatus(data);
-    window.setTimeout(refreshWatchStatus, 800);
-  } catch (error) {
-    els.watchStatus.textContent = error.message || "后台监控操作失败。";
-    els.watchStatus.className = "ai-status error";
-  } finally {
-    setButtonBusy(button, false, busyLabel);
-  }
-}
-
-async function saveCurrentTranslationForWatch() {
-  const selected = getImportTranslationProviderId();
-  const providerId = selected === "none" ? getActiveProviderId() : selected;
-  const provider = AI_PROVIDERS[providerId];
-  const visibleKey = els.apiProvider.value === providerId ? els.openaiKey.value.trim() : "";
-  const apiKey = visibleKey || localStorage.getItem(provider.keyStorage) || "";
-  const model = localStorage.getItem(provider.modelStorage) || provider.defaultModel;
-  if (!apiKey) {
-    setTranslationStatus(`请先填写 ${provider.label} API Key 并保存。`, "error");
-    return;
-  }
-  setButtonBusy(els.saveWatchTranslationBtn, true, "保存中...");
-  try {
-    const data = await localApi("/api/watch/translation", {
-      method: "POST",
-      body: JSON.stringify({ provider: providerId, api_key: apiKey, model })
-    });
-    renderWatchStatus(data);
-    setTranslationStatus("之后收到的新消息会自动翻译。", "ok");
-  } catch (error) {
-    setTranslationStatus(error.message || "后台翻译设置保存失败。", "error");
-  } finally {
-    setButtonBusy(els.saveWatchTranslationBtn, false, "保存中...");
-  }
-}
-
-async function enableAutoSubscribedWatch() {
-  const selected = getImportTranslationProviderId();
-  const providerId = selected === "none" ? getActiveProviderId() : selected;
-  const provider = AI_PROVIDERS[providerId];
-  const visibleKey = els.apiProvider.value === providerId ? els.openaiKey.value.trim() : "";
-  const apiKey = visibleKey || localStorage.getItem(provider.keyStorage) || "";
-  const model = localStorage.getItem(provider.modelStorage) || provider.defaultModel;
-  if (!apiKey) {
-    setTelegramStatus(`请先到“设置 → 翻译”保存 ${provider.label} API Key。`, "error");
-    return;
-  }
-  let telegram;
-  try {
-    telegram = telegramCredentials();
-  } catch (error) {
-    setTelegramStatus(error.message || "请先配置 Telegram。", "error");
-    return;
-  }
-  setButtonBusy(els.enableAutoSubscribedBtn, true, "启用中...");
-  try {
-    const data = await localApi("/api/watch/enable-auto-subscribed", {
-      method: "POST",
-      body: JSON.stringify({
-        provider: providerId,
-        api_key: apiKey,
-        model,
-        bot_token: telegram.botToken,
-        chat_ids: telegram.chatIds,
-        protect_content: els.protectTelegramContent.checked
-      })
-    });
-    saveTelegramSettings();
-    renderWatchStatus(data);
-    setTelegramStatus("已启用：全部付费订阅的新消息会保存、翻译，并发送到这里填写的 Telegram 目标。", "ok");
-    window.setTimeout(refreshWatchStatus, 800);
-  } catch (error) {
-    setTelegramStatus(error.message || "全部订阅自动同步启用失败。", "error");
-  } finally {
-    setButtonBusy(els.enableAutoSubscribedBtn, false, "启用中...");
-  }
-}
-
-function splitTelegramChatIds(value) {
-  return [...new Set(
-    String(value || "")
-      .split(/[\s,;，；]+/)
-      .map((item) => item.trim())
-      .filter(Boolean)
-  )];
-}
-
-function telegramCredentials() {
-  const botToken = els.telegramBotToken.value.trim();
-  const enteredChatIds = splitTelegramChatIds(els.telegramChatId.value);
-  const chatIds = enteredChatIds.length ? enteredChatIds : state.telegramServerChatIds;
-  if (!botToken && !state.telegramServerConfigured) {
-    els.telegramBotToken.focus();
-    throw new Error("请填写 Telegram Bot Token，或在本地配置文件中设置。");
-  }
-  if (!chatIds.length) {
-    els.telegramChatId.focus();
-    throw new Error("请至少填写一个 Telegram Chat ID 或 @频道用户名。");
-  }
-  return { botToken, chatIds };
-}
-
-function saveTelegramSettings() {
-  localStorage.setItem(
-    AUTO_SYNC_TELEGRAM_STORAGE,
-    els.autoSyncTelegram.checked ? "true" : "false"
-  );
-  localStorage.setItem(
-    PROTECT_TELEGRAM_CONTENT_STORAGE,
-    els.protectTelegramContent.checked ? "true" : "false"
-  );
-  if (els.rememberTelegramConfig.checked) {
-    const botToken = els.telegramBotToken.value.trim();
-    if (botToken) {
-      localStorage.setItem(TELEGRAM_BOT_TOKEN_STORAGE, botToken);
-    } else {
-      localStorage.removeItem(TELEGRAM_BOT_TOKEN_STORAGE);
-    }
-    localStorage.setItem(TELEGRAM_CHAT_ID_STORAGE, els.telegramChatId.value.trim());
-  } else {
-    localStorage.removeItem(TELEGRAM_BOT_TOKEN_STORAGE);
-    localStorage.removeItem(TELEGRAM_CHAT_ID_STORAGE);
-  }
-}
-
-function forgetTelegramSettings() {
-  localStorage.removeItem(TELEGRAM_BOT_TOKEN_STORAGE);
-  localStorage.removeItem(TELEGRAM_CHAT_ID_STORAGE);
-  localStorage.removeItem(AUTO_SYNC_TELEGRAM_STORAGE);
-  localStorage.removeItem(PROTECT_TELEGRAM_CONTENT_STORAGE);
-  els.telegramBotToken.value = "";
-  els.telegramChatId.value = "";
-  els.rememberTelegramConfig.checked = false;
-  els.autoSyncTelegram.checked = false;
-  els.protectTelegramContent.checked = true;
-  if (state.telegramServerConfigured) {
-    els.telegramChatId.value = state.telegramServerChatIds.join(", ");
-    setTelegramStatus("已删除保存的配置，仍会使用 config.local.json。", "ok");
-  } else {
-    setTelegramStatus("已删除本机保存的 Telegram 配置。", "ok");
-  }
-}
-
-async function testTelegramConnection() {
-  setButtonBusy(els.testTelegramBtn, true, "测试中...");
-  try {
-    const { botToken, chatIds } = telegramCredentials();
-    const data = await localApi("/api/telegram/test", {
-      method: "POST",
-      body: JSON.stringify({ bot_token: botToken, chat_ids: chatIds })
-    });
-    saveTelegramSettings();
-    const username = data.bot_username ? `@${data.bot_username}` : data.bot_name;
-    const targetNames = (data.targets || []).map((target) => target.chat_name || target.chat_id);
-    setTelegramStatus(
-      `连接成功：${username || "Telegram Bot"} → ${targetNames.join("、") || chatIds.join("、")}（${data.target_count || chatIds.length} 个目标）。`,
-      "ok"
-    );
-  } catch (error) {
-    setTelegramStatus(error.message || "Telegram 连接测试失败。", "error");
-  } finally {
-    setButtonBusy(els.testTelegramBtn, false, "测试中...");
-  }
-}
-
-async function loadTelegramChats() {
-  setButtonBusy(els.loadTelegramChatsBtn, true, "读取中...");
-  try {
-    const botToken = els.telegramBotToken.value.trim();
-    if (!botToken && !state.telegramServerConfigured) {
-      els.telegramBotToken.focus();
-      throw new Error("请先填写 Telegram Bot Token，或配置 config.local.json。");
-    }
-    const data = await localApi("/api/telegram/chats", {
-      method: "POST",
-      body: JSON.stringify({ bot_token: botToken })
-    });
-    const chats = Array.isArray(data.chats) ? data.chats : [];
-    els.telegramChatOptions.replaceChildren();
-    chats.forEach((chat) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = `${chat.name || chat.id}${chat.type ? ` · ${chat.type}` : ""}`;
-      button.addEventListener("click", () => {
-        const targets = new Set([...splitTelegramChatIds(els.telegramChatId.value), String(chat.id)]);
-        els.telegramChatId.value = [...targets].join(", ");
-        els.telegramChatId.dispatchEvent(new Event("change"));
-      });
-      els.telegramChatOptions.append(button);
-    });
-    if (!els.telegramChatId.value.trim() && chats.length === 1) {
-      els.telegramChatId.value = String(chats[0].id);
-    }
-    setTelegramStatus(
-      chats.length
-        ? `读取到 ${chats.length} 个最近会话，点名字就会填进去。`
-        : "没有读取到会话。请先在 Telegram 中给机器人发送 /start，再重试。",
-      chats.length ? "ok" : ""
-    );
-  } catch (error) {
-    setTelegramStatus(error.message || "无法读取 Telegram 最近会话。", "error");
-  } finally {
-    setButtonBusy(els.loadTelegramChatsBtn, false, "读取中...");
+    setButtonBusy(els.syncTelegramBtn, false, "发送中...");
+    els.syncTelegramBtn.disabled = state.importedMessages.length === 0;
   }
 }
 
@@ -1472,122 +473,15 @@ function telegramMessagePayload(message) {
   };
 }
 
-async function syncMessagesToTelegram(messages, automatic = false) {
-  if (!messages.length) {
-    throw new Error("请至少勾选一条消息。");
-  }
-  const groupId = Number(state.importedGroup?.id || els.messageGroup.value);
-  if (!groupId) {
-    throw new Error("无法确定消息所属成员，请先抓取消息。");
-  }
-  const { botToken, chatIds } = telegramCredentials();
-  saveTelegramSettings();
-  setButtonBusy(els.syncTelegramBtn, true, automatic ? "自动同步中..." : "同步中...");
-  setTelegramStatus(
-    automatic ? `正在自动同步 ${messages.length} 条消息...` : `正在同步 ${messages.length} 条消息...`
-  );
-  try {
-    const data = await localApi("/api/telegram/sync", {
-      method: "POST",
-      body: JSON.stringify({
-        bot_token: botToken,
-        chat_ids: chatIds,
-        group_id: groupId,
-        protect_content: els.protectTelegramContent.checked,
-        messages: messages.map(telegramMessagePayload)
-      })
-    });
-    const failed = Number(data.failed_count || 0);
-    const skipped = Number(data.skipped_count || 0);
-    const firstFailure = data.failures?.[0]?.error;
-    const targetCount = Number(data.target_count || chatIds.length);
-    setTelegramStatus(
-      `已检查 ${data.complete_count || 0} 条消息；向 ${targetCount} 个目标新增投递 ${data.delivery_count || 0} 次${skipped ? `，跳过重复 ${skipped} 次` : ""}${failed ? `，失败 ${failed} 次${firstFailure ? `：${firstFailure}` : ""}` : ""}。`,
-      failed ? "error" : "ok"
-    );
-    const failedIds = new Set((data.failures || []).map((item) => String(item.id)));
-    messages.forEach((message) => {
-      if (!failedIds.has(String(message.id))) message.telegram_synced = true;
-    });
-    renderImportedMessages();
-    return data;
-  } finally {
-    setButtonBusy(els.syncTelegramBtn, false, "同步中...");
-    els.syncTelegramBtn.disabled = state.importedMessages.length === 0;
-  }
-}
-
-async function syncSelectedTelegramMessages() {
-  try {
-    await syncMessagesToTelegram(selectedImportedMessages());
-  } catch (error) {
-    setTelegramStatus(error.message || "Telegram 同步失败。", "error");
-  }
-}
-
-async function initializeTelegramSettings() {
-  const savedToken = localStorage.getItem(TELEGRAM_BOT_TOKEN_STORAGE) || "";
-  const savedChatId = localStorage.getItem(TELEGRAM_CHAT_ID_STORAGE) || "";
-  els.telegramBotToken.value = savedToken;
-  els.telegramChatId.value = savedChatId;
-  els.rememberTelegramConfig.checked = Boolean(savedToken || savedChatId);
-  els.autoSyncTelegram.checked =
-    localStorage.getItem(AUTO_SYNC_TELEGRAM_STORAGE) === "true";
-  els.protectTelegramContent.checked =
-    localStorage.getItem(PROTECT_TELEGRAM_CONTENT_STORAGE) !== "false";
-  if (savedToken && savedChatId) {
-    setTelegramStatus("已从本机载入 Telegram 配置，可测试连接或直接同步。", "ok");
-  }
-  if (location.protocol === "file:") return;
-  try {
-    const config = await localApi("/api/telegram/config");
-    state.telegramServerConfigured = Boolean(config.configured);
-    state.telegramServerChatIds = Array.isArray(config.chat_ids)
-      ? config.chat_ids.map(String)
-      : splitTelegramChatIds(config.chat_id || "");
-    if (!savedChatId && state.telegramServerChatIds.length) {
-      els.telegramChatId.value = state.telegramServerChatIds.join(", ");
-    }
-    if (localStorage.getItem(PROTECT_TELEGRAM_CONTENT_STORAGE) === null) {
-      els.protectTelegramContent.checked = config.protect_content !== false;
-    }
-    if (state.telegramServerConfigured && !savedToken) {
-      setTelegramStatus(
-        "已加载本机 config.local.json，可直接测试连接或同步。",
-        "ok"
-      );
-    }
-  } catch (error) {
-    setTelegramStatus(error.message || "无法读取本机 Telegram 配置。", "error");
-  }
-}
-
 function selectedMessageServiceId() {
   return MESSAGE_SERVICES[els.messageService.value]
     ? els.messageService.value
     : "nogizaka";
 }
 
-function messageTokenStorageKey(serviceId = selectedMessageServiceId()) {
-  return `${MESSAGE_TOKEN_STORAGE}-${serviceId}`;
-}
-
-function getSavedMessageToken(serviceId = selectedMessageServiceId()) {
-  const scoped = localStorage.getItem(messageTokenStorageKey(serviceId)) || "";
-  if (scoped) return scoped;
-  return serviceId === "nogizaka"
-    ? localStorage.getItem(MESSAGE_TOKEN_STORAGE) || ""
-    : "";
-}
-
-function updateMessageServiceUi({ loadToken = true, resetGroups = false } = {}) {
+function updateMessageServiceUi({ resetGroups = false } = {}) {
   const serviceId = selectedMessageServiceId();
   localStorage.setItem(MESSAGE_SERVICE_STORAGE, serviceId);
-  if (loadToken) {
-    const token = getSavedMessageToken(serviceId);
-    els.messageToken.value = token;
-    els.rememberMessageToken.checked = Boolean(token);
-  }
   if (resetGroups) {
     populateMessageGroups([]);
     els.refreshGroupsBtn.disabled = true;
@@ -1597,12 +491,11 @@ function updateMessageServiceUi({ loadToken = true, resetGroups = false } = {}) 
     state.importedAvatarUrl = "";
     renderImportedMessages();
   }
-  updateSavedMessageTokenControls();
 }
 
 /* Both accounts can stay signed in; this picks the one the tools work with. */
 async function switchMessageService() {
-  updateMessageServiceUi({ loadToken: true, resetGroups: true });
+  updateMessageServiceUi({ resetGroups: true });
   const serviceId = selectedMessageServiceId();
   const label = MESSAGE_SERVICES[serviceId].label;
   try {
@@ -1624,7 +517,7 @@ function applySessionService(status) {
   const serviceId = String(status?.service_id || "");
   if (!MESSAGE_SERVICES[serviceId] || els.messageService.value === serviceId) return;
   els.messageService.value = serviceId;
-  updateMessageServiceUi({ loadToken: true, resetGroups: false });
+  updateMessageServiceUi();
 }
 
 function groupSubscriptionLabel(group) {
@@ -1654,11 +547,6 @@ function populateMessageGroups(groups) {
   }
 }
 
-function updateSavedMessageTokenControls() {
-  els.forgetMessageTokenBtn.disabled =
-    !getSavedMessageToken();
-}
-
 function updateSessionRevision(status) {
   state.messageSessionRevision = Number(
     status?.session_revision ?? state.messageSessionRevision
@@ -1686,65 +574,6 @@ function startSessionPolling() {
       // The local service may be restarting; the normal status area already explains it.
     }
   }, 2000);
-}
-
-function forgetSavedMessageToken() {
-  const serviceId = selectedMessageServiceId();
-  const savedToken = getSavedMessageToken(serviceId);
-  localStorage.removeItem(messageTokenStorageKey(serviceId));
-  if (serviceId === "nogizaka") {
-    localStorage.removeItem(MESSAGE_TOKEN_STORAGE);
-  }
-  els.rememberMessageToken.checked = false;
-  if (els.messageToken.value.trim() === savedToken) {
-    els.messageToken.value = "";
-  }
-  updateSavedMessageTokenControls();
-  setImportStatus("已从本机删除保存的 Token。", "ok");
-}
-
-async function connectMessageAccount() {
-  const token = els.messageToken.value
-    .trim()
-    .replace(/^Bearer\s+/i, "")
-    .trim();
-  if (!token) {
-    els.messageToken.focus();
-    setImportStatus("请粘贴最新 Bearer Token。", "error");
-    return;
-  }
-  setButtonBusy(els.connectMessageBtn, true, "连接中...");
-  const serviceId = selectedMessageServiceId();
-  const service = MESSAGE_SERVICES[serviceId];
-  setImportStatus(`正在验证${service.label}账号并读取成员列表...`);
-  try {
-    const data = await localApi("/api/connect", {
-      method: "POST",
-      body: JSON.stringify({ token, service_id: serviceId })
-    });
-    populateMessageGroups(data.groups || []);
-    if (els.rememberMessageToken.checked) {
-      localStorage.setItem(messageTokenStorageKey(serviceId), token);
-      if (serviceId === "nogizaka") {
-        localStorage.removeItem(MESSAGE_TOKEN_STORAGE);
-      }
-      els.messageToken.value = token;
-    } else {
-      localStorage.removeItem(messageTokenStorageKey(serviceId));
-      els.messageToken.value = "";
-    }
-    updateSavedMessageTokenControls();
-    setImportStatus(
-      `连接成功，读取到 ${data.groups?.length || 0} 个可见分组。${
-        els.rememberMessageToken.checked ? " Token 已保存在本机。" : ""
-      }`,
-      "ok"
-    );
-  } catch (error) {
-    setImportStatus(error.message || "连接失败。", "error");
-  } finally {
-    setButtonBusy(els.connectMessageBtn, false, "连接中...");
-  }
 }
 
 async function refreshMessageGroups() {
@@ -1807,8 +636,8 @@ function updateImportTranslationControls(syncApiFields = false) {
     );
     setImportStatus(
       hasKey
-        ? `将使用 ${provider.label} 翻译。API Key 已在本机配置。`
-        : `将使用 ${provider.label} 翻译。请到“设置 → 翻译”填写并保存 API Key。`,
+        ? `将使用 ${provider.label} 翻译。`
+        : `请先到“设置 → 翻译”填写 ${provider.label} 的 API Key。`,
       hasKey ? "ok" : ""
     );
   }
@@ -2107,16 +936,6 @@ async function fetchMessageTimeline() {
         data.media_failures?.length ? "error" : "ok"
       );
     }
-    if (els.autoSyncTelegram.checked && state.importedMessages.length) {
-      try {
-        await syncMessagesToTelegram(state.importedMessages, true);
-      } catch (telegramError) {
-        setTelegramStatus(
-          telegramError.message || "抓取完成，但 Telegram 自动同步失败。",
-          "error"
-        );
-      }
-    }
   } catch (error) {
     setImportStatus(error.message || "抓取失败。", "error");
   } finally {
@@ -2325,13 +1144,9 @@ async function initializeMessageImport() {
   }
   const savedService = localStorage.getItem(MESSAGE_SERVICE_STORAGE) || "nogizaka";
   els.messageService.value = MESSAGE_SERVICES[savedService] ? savedService : "nogizaka";
-  updateMessageServiceUi({ loadToken: true, resetGroups: false });
-  const savedMessageToken = getSavedMessageToken();
-  if (savedMessageToken) {
-    els.messageToken.value = savedMessageToken;
-    els.rememberMessageToken.checked = true;
-  }
-  updateSavedMessageTokenControls();
+  updateMessageServiceUi();
+  /* The program keeps them itself now, and encrypted. */
+  for (const suffix of ["", "-nogizaka", "-hinatazaka"]) localStorage.removeItem(MESSAGE_TOKEN_STORAGE + suffix);
   updateImportTranslationControls(false);
   if (location.protocol === "file:") {
     setImportStatus("请启动 sakamichimsg 桌面程序，直接打开 index.html 无法安全调用 Message API。", "error");
@@ -2345,12 +1160,7 @@ async function initializeMessageImport() {
       applySessionService(status);
       await refreshMessageGroups();
     } else {
-      setImportStatus(
-        savedMessageToken
-          ? "已载入记住的 Token，请到“设置 → 账号”连接。"
-          : "还没有登录，请到“设置 → 账号”登录 Message 账号。",
-        "ok"
-      );
+      setImportStatus("还没有登录，请到“设置 → 账号”登录 Message 账号。");
     }
   } catch (error) {
     setImportStatus(error.message || "无法连接本地服务。", "error");
@@ -2386,9 +1196,7 @@ function updateProviderFields(showStatus = true) {
   const providerId = getActiveProviderId();
   const provider = getActiveProvider();
   localStorage.setItem(AI_PROVIDER_STORAGE, providerId);
-  els.apiKeyLabel.textContent = `${provider.label} API Key（本机保存）`;
-  els.openaiKey.value = localStorage.getItem(provider.keyStorage) || "";
-  els.openaiKey.placeholder = provider.keyPlaceholder;
+  els.openaiKey.value = "";
   els.ocrModel.value = getSavedModel(providerId);
   els.runOcrBtn.textContent = provider.actionLabel;
   if (!showStatus) return;
@@ -2399,37 +1207,10 @@ function updateProviderFields(showStatus = true) {
   }
 }
 
-function saveOpenAiKey() {
-  const key = els.openaiKey.value.trim();
-  const provider = getActiveProvider();
-  if (!key) {
-    setTranslationStatus("请输入 API Key 后再保存。", "error");
-    return;
-  }
-  localStorage.setItem(provider.keyStorage, key);
-  localStorage.setItem(provider.modelStorage, els.ocrModel.value.trim() || provider.defaultModel);
-  setTranslationStatus(`已保存 ${provider.label} 设置到本机。`, "ok");
-}
-
-function forgetOpenAiKey() {
-  const provider = getActiveProvider();
-  localStorage.removeItem(provider.keyStorage);
-  localStorage.removeItem(provider.modelStorage);
-  els.openaiKey.value = "";
-  els.ocrModel.value = provider.defaultModel;
-  setTranslationStatus(`已从本机删除 ${provider.label} 设置。`, "ok");
-}
-
 function loadLocalOpenAiSettings() {
   const savedProvider = localStorage.getItem(AI_PROVIDER_STORAGE);
-  els.apiProvider.value = AI_PROVIDERS[savedProvider] ? savedProvider : "openai";
+  els.apiProvider.value = AI_PROVIDERS[savedProvider] ? savedProvider : "deepseek";
   updateProviderFields(false);
-  const provider = getActiveProvider();
-  if (els.openaiKey.value) {
-    setTranslationStatus(`已从本机读取 ${provider.label} API Key。`, "ok");
-  } else {
-    setTranslationStatus("填好 API Key 后，消息和截图就能翻译成中文。Key 只保存在这台电脑。");
-  }
 }
 
 async function imageFileToJpegDataUrl(file) {
@@ -2558,22 +1339,21 @@ function extractTimeValue(parsed) {
 async function runOcrTranslation() {
   const providerId = getActiveProviderId();
   const provider = getActiveProvider();
-  const key = els.openaiKey.value.trim();
-  const model = els.ocrModel.value.trim() || provider.defaultModel;
   const originalText = els.ocrOriginal.value.trim();
-  if (!key) {
-    setOcrStatus(`请输入 ${provider.label} API Key。`, "error");
-    els.openaiKey.focus();
+  let credentials;
+  try {
+    credentials = getTranslationCredentials(providerId);
+  } catch (error) {
+    setOcrStatus(error.message, "error");
     return;
   }
+  const { key, model } = credentials;
   if (provider.supportsImageOcr && !state.ocrImageDataUrl) {
     setOcrStatus("请先选择一张截图或图片。", "error");
     els.ocrImage.focus();
     return;
   }
 
-  localStorage.setItem(provider.keyStorage, key);
-  localStorage.setItem(provider.modelStorage, model);
   els.runOcrBtn.disabled = true;
   setOcrStatus(provider.supportsImageOcr ? "正在识别并翻译..." : "正在用 DeepSeek 翻译原文...");
 
@@ -3473,82 +2253,12 @@ els.avatarInput.addEventListener("change", async () => {
   els.avatarPreview.src = state.avatarDataUrl;
   renderAll();
 });
-els.connectMessageBtn.addEventListener("click", connectMessageAccount);
 els.messageService.addEventListener("change", () => void switchMessageService());
-els.rememberMessageToken.addEventListener("change", () => {
-  if (!els.rememberMessageToken.checked) {
-    const serviceId = selectedMessageServiceId();
-    localStorage.removeItem(messageTokenStorageKey(serviceId));
-    if (serviceId === "nogizaka") {
-      localStorage.removeItem(MESSAGE_TOKEN_STORAGE);
-    }
-    updateSavedMessageTokenControls();
-    setImportStatus("已关闭 Token 保存；本地服务内存中的当前登录不受影响。", "ok");
-  }
-});
-els.forgetMessageTokenBtn.addEventListener("click", forgetSavedMessageToken);
 els.refreshGroupsBtn.addEventListener("click", refreshMessageGroups);
 els.fetchMessagesBtn.addEventListener("click", fetchMessageTimeline);
 els.translateImportsBtn.addEventListener("click", translateSelectedImports);
 els.downloadImportMediaBtn.addEventListener("click", downloadSelectedImportedMedia);
-els.testTelegramBtn.addEventListener("click", testTelegramConnection);
-els.enableAutoSubscribedBtn.addEventListener("click", () => {
-  void enableAutoSubscribedWatch();
-});
-els.startWatchBtn.addEventListener("click", () => {
-  void watchAction("/api/watch/start", els.startWatchBtn, "启动中...");
-});
-els.runWatchNowBtn.addEventListener("click", () => {
-  void watchAction("/api/watch/run-once", els.runWatchNowBtn, "检查中...");
-});
-els.saveWatchTranslationBtn.addEventListener("click", () => {
-  void saveCurrentTranslationForWatch();
-});
-els.stopWatchBtn.addEventListener("click", () => {
-  void watchAction("/api/watch/stop", els.stopWatchBtn, "停止中...");
-});
-els.refreshWatchBtn.addEventListener("click", () => void refreshWatchStatus());
-els.refreshOperationsBtn.addEventListener("click", () => void refreshOperations(true));
-els.saveTelegramRoutingBtn.addEventListener("click", () => void saveTelegramRouting());
-els.sendDueDailyReportBtn.addEventListener("click", () => void sendDueDailyReport());
-els.refreshTelegramRoutingBtn.addEventListener("click", () => void refreshTelegramRouting(true));
-els.saveTelegramTemplateBtn.addEventListener("click", () => void saveTelegramTemplate());
-els.restoreTelegramTemplateBtn.addEventListener("click", restoreTelegramTemplateDefaults);
-els.testTelegramTemplateBtn.addEventListener("click", () => void testTelegramTemplate());
-els.refreshTelegramTemplateBtn.addEventListener("click", () => void refreshTelegramTemplate());
-els.refreshTelegramConsoleBtn.addEventListener("click", () => void refreshTelegramConsole());
-els.saveTelegramConsoleBotBtn.addEventListener("click", () => void saveTelegramConsoleBot());
-els.clearTelegramConsoleBotBtn.addEventListener("click", () => void clearTelegramConsoleBot());
-els.saveTokenMaintenanceBtn.addEventListener("click", () => void saveTokenMaintenance());
-els.refreshTokenMaintenanceBtn.addEventListener("click", () => void refreshTokenMaintenance(true));
-els.refreshNogizakaTokenBtn.addEventListener("click", () => {
-  void requestTokenMaintenance("nogizaka", els.refreshNogizakaTokenBtn);
-});
-els.refreshHinatazakaTokenBtn.addEventListener("click", () => {
-  void requestTokenMaintenance("hinatazaka", els.refreshHinatazakaTokenBtn);
-});
-els.loginNogizakaTokenBtn.addEventListener("click", () => {
-  void requestTokenMaintenance("nogizaka", els.loginNogizakaTokenBtn, "login");
-});
-els.loginHinatazakaTokenBtn.addEventListener("click", () => {
-  void requestTokenMaintenance("hinatazaka", els.loginHinatazakaTokenBtn, "login");
-});
-[els.telegramTextTemplate, els.telegramMediaTemplate].forEach((input) => {
-  input.addEventListener("input", scheduleTelegramTemplatePreview);
-});
-[
-  els.telegramTemplateEnabled,
-  els.telegramTemplateShowTimestamp,
-  els.telegramTemplateShowTranslation,
-  els.telegramTemplateShowOriginal,
-  els.telegramTemplatePreviewType
-].forEach((input) => input.addEventListener("change", scheduleTelegramTemplatePreview));
-els.loadTelegramChatsBtn.addEventListener("click", loadTelegramChats);
-els.forgetTelegramBtn.addEventListener("click", forgetTelegramSettings);
-els.syncTelegramBtn.addEventListener("click", syncSelectedTelegramMessages);
-els.rememberTelegramConfig.addEventListener("change", saveTelegramSettings);
-els.autoSyncTelegram.addEventListener("change", saveTelegramSettings);
-els.protectTelegramContent.addEventListener("change", saveTelegramSettings);
+els.syncTelegramBtn.addEventListener("click", () => void sendPickedToTelegram());
 els.importTranslationProvider.addEventListener("change", () => {
   updateImportTranslationControls(true);
 });
@@ -3564,13 +2274,6 @@ els.importPreviewTextMode.addEventListener("change", () => {
 els.selectAllImportsBtn.addEventListener("click", toggleImportedSelection);
 els.replaceImportsBtn.addEventListener("click", () => applyImportedMessages("replace"));
 els.appendImportsBtn.addEventListener("click", () => applyImportedMessages("append"));
-els.saveKeyBtn.addEventListener("click", saveOpenAiKey);
-els.forgetKeyBtn.addEventListener("click", forgetOpenAiKey);
-els.apiProvider.addEventListener("change", () => updateProviderFields(true));
-els.ocrModel.addEventListener("change", () => {
-  const provider = getActiveProvider();
-  localStorage.setItem(provider.modelStorage, els.ocrModel.value.trim() || provider.defaultModel);
-});
 els.ocrImage.addEventListener("change", async () => {
   const file = els.ocrImage.files?.[0];
   if (!file) return;
@@ -3615,17 +2318,6 @@ els.renderBtn.addEventListener("click", showExport);
 els.downloadBtn.addEventListener("click", downloadImage);
 els.addSampleBtn.addEventListener("click", addSample);
 
-void initializeTelegramSettings();
-void refreshTelegramRouting(true);
-void refreshTelegramTemplate();
-void refreshTelegramConsole();
-window.setInterval(() => void refreshTelegramConsole(), 15000);
-void refreshTokenMaintenance(true);
-window.setInterval(() => void refreshTokenMaintenance(false), 10000);
-void refreshWatchStatus();
-window.setInterval(refreshWatchStatus, 5000);
-void refreshOperations();
-window.setInterval(() => void refreshOperations(), 15000);
 initializeMessageImport();
 loadLocalOpenAiSettings();
 restoreComposer();

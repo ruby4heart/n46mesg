@@ -81,6 +81,10 @@ class Favorites:
             atomic_write_json(self.path, items)
             self._items = items
 
+    def forget(self) -> None:
+        """Read the file again, which something else has changed."""
+        self._items = None
+
     def newest_first(self) -> list[tuple[str, int, int]]:
         items = sorted(self._load().items(), key=lambda item: item[1], reverse=True)
         found = []

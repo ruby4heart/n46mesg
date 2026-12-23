@@ -1,4 +1,5 @@
 const state = {
+  defaultFeed: "https://rsshub.yuk15n0w.asia/nogizaka46/blog",
   entries: [],
   feeds: [],
   selectedId: null,
@@ -141,6 +142,8 @@ const rubyDictionary = [
 
 const els = {
   rssUrls: document.querySelector("#rssUrls"),
+  memberChoice: document.querySelector("#memberChoice"),
+  translationOptions: document.querySelector("#translationOptions"),
   entryLimit: document.querySelector("#entryLimit"),
   targetLanguage: document.querySelector("#targetLanguage"),
   provider: document.querySelector("#provider"),
@@ -190,6 +193,10 @@ async function init() {
     state.hasServerKey = health.hasServerKey;
     state.credentials = health.credentials || null;
     state.defaultModel = health.defaultModel || state.defaultModel;
+    if (health.defaultFeed) {
+      if (els.rssUrls.value.trim() === DEFAULT_RSS_URL) els.rssUrls.value = health.defaultFeed;
+      state.defaultFeed = health.defaultFeed;
+    }
     if (state.credentials?.configured && !els.apiKey.value.trim()) {
       els.provider.value = state.credentials.provider || health.defaultProvider || "openai";
       els.model.value = state.credentials.model || state.defaultModel;
@@ -198,10 +205,10 @@ async function init() {
       els.model.value = state.defaultModel;
     }
     renderCredentialStatus();
-    setStatus("已载入默认 RSS。");
   } catch {
-    setStatus("服务器状态不可用", true);
+    setStatus("程序没有回应，请重新打开", true);
   }
+  showMemberChoice();
   if (els.rssUrls.value.trim()) {
     await fetchFeeds({ silentIfEmpty: true });
   }
@@ -213,7 +220,17 @@ function bindEvents() {
   els.saveApiKeyButton.addEventListener("click", saveApiKey);
   els.deleteApiKeyButton.addEventListener("click", deleteApiKey);
   els.clearLocalButton.addEventListener("click", clearLocalDraft);
-  els.rssUrls.addEventListener("input", saveLocalDraft);
+  els.rssUrls.addEventListener("input", () => {
+    showMemberChoice();
+    saveLocalDraft();
+  });
+  els.memberChoice.addEventListener("change", () => {
+    els.rssUrls.value = feedOf(els.memberChoice.value);
+    showMemberChoice();
+    saveLocalDraft();
+    void fetchFeeds();
+  });
+  els.entryLimit.addEventListener("change", () => void fetchFeeds());
   els.provider.addEventListener("change", () => {
     updateProviderControls(true);
     saveLocalDraft();
@@ -236,6 +253,18 @@ function bindEvents() {
     control?.addEventListener("change", updateTypographyControls);
   }
   updateTypographyControls();
+}
+
+/* A member is only the last part of the address. */
+function feedOf(member) {
+  return member ? `${state.defaultFeed}/${member}` : state.defaultFeed;
+}
+
+function showMemberChoice() {
+  const url = els.rssUrls.value.trim().replace(/\/$/, "");
+  const known = [...els.memberChoice.options].find((option) => option.value !== "own" && feedOf(option.value) === url);
+  els.memberChoice.querySelector('[value="own"]').hidden = Boolean(known);
+  els.memberChoice.value = known ? known.value : "own";
 }
 
 function loadLocalDraft() {
@@ -277,7 +306,7 @@ function saveLocalDraft() {
     }
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(draft));
   } catch {
-    setStatus("浏览器阻止了本地保存。", true);
+    setStatus("这次填的内容没能记住。", true);
   }
 }
 
@@ -287,33 +316,32 @@ function clearLocalDraft() {
   } catch {
     // Ignore storage errors; clearing the visible fields is still useful.
   }
-  els.rssUrls.value = DEFAULT_RSS_URL;
-  els.provider.value = "openai";
-  updateProviderControls(true);
+  els.rssUrls.value = state.defaultFeed;
   els.apiKey.value = "";
-  setStatus("本地记录已清除。");
+  showMemberChoice();
+  void fetchFeeds();
 }
 
 function renderCredentialStatus() {
   const credentials = state.credentials;
   if (!credentials?.configured) {
-    els.apiKeyStatus.textContent = "尚未保存 API Key。输入 Key 后点击“加密保存 Key”。";
+    els.apiKeyStatus.textContent = "还没有设置翻译，请到“设置 → 翻译”填写。不翻译也可以直接保存原文。";
     els.apiKeyStatus.classList.remove("is-configured");
     return;
   }
   const provider = PROVIDER_DEFAULTS[credentials.provider] || { label: credentials.provider };
-  els.apiKeyStatus.textContent = `已配置：${provider.label} · ${credentials.model} · ${credentials.source_label}`;
+  els.apiKeyStatus.textContent = `由 ${provider.label} 翻译`;
   els.apiKeyStatus.classList.add("is-configured");
 }
 
 async function saveApiKey() {
   const apiKey = els.apiKey.value.trim();
   if (!apiKey) {
-    setStatus("请先输入要保存的 API Key。", true);
+    setStatus("请先填写 API Key。", true);
     return;
   }
   setBusy(true);
-  setStatus("正在使用 Windows DPAPI 加密保存 Key...");
+  setStatus("正在保存…");
   try {
     state.credentials = await request("/api/blog/credentials", {
       method: "POST",
@@ -327,7 +355,7 @@ async function saveApiKey() {
     els.apiKey.value = "";
     saveLocalDraft();
     renderCredentialStatus();
-    setStatus("API Key 已加密保存，之后翻译时可以留空。");
+    setStatus("已保存。");
   } catch (error) {
     setStatus(error.message, true);
   } finally {
@@ -337,7 +365,7 @@ async function saveApiKey() {
 
 async function deleteApiKey() {
   setBusy(true);
-  setStatus("正在删除 Blog 工作台专用 Key...");
+  setStatus("正在删除…");
   try {
     state.credentials = await request("/api/blog/credentials/delete", {
       method: "POST",
@@ -347,8 +375,8 @@ async function deleteApiKey() {
     els.apiKey.value = "";
     renderCredentialStatus();
     setStatus(state.credentials.configured
-      ? "专用 Key 已删除；当前会继续复用 Message 后台 Key。"
-      : "Blog 翻译 API Key 已删除。");
+      ? "已删除，改用“设置 → 翻译”里的。"
+      : "已删除。");
   } catch (error) {
     setStatus(error.message, true);
   } finally {
@@ -362,7 +390,7 @@ function updateProviderControls(resetModel) {
   if (resetModel || !els.model.value.trim() || previousDefaults.includes(els.model.value.trim())) {
     els.model.value = provider.model;
   }
-  els.apiKey.placeholder = `输入你自己的 ${provider.keyName}`;
+  els.apiKey.placeholder = provider.keyName;
 }
 
 async function fetchFeeds(options = {}) {
@@ -373,12 +401,12 @@ async function fetchFeeds(options = {}) {
 
   if (!urls.length) {
     if (options.silentIfEmpty) return;
-    setStatus("请先输入 RSS 链接。", true);
+    setStatus("请先选一位成员，或填写 RSS 链接。", true);
     return;
   }
 
   setBusy(true);
-  setStatus("正在抓取 RSS...");
+  setStatus("正在读取…");
 
   try {
     const results = [];
@@ -401,7 +429,7 @@ async function fetchFeeds(options = {}) {
     state.selectedId = state.entries[0]?.id || null;
     renderEntries();
     renderPreview();
-    setStatus(`已抓取 ${state.entries.length} 篇博客。${state.hasServerKey ? "可直接使用已保存的 Key 翻译。" : "请填入并保存 API Key 后翻译。"}`);
+    setStatus(`读到 ${state.entries.length} 篇`);
   } catch (error) {
     setStatus(error.message, true);
   } finally {
@@ -418,7 +446,7 @@ async function translateSelected() {
 
   setBusy(true);
   const provider = PROVIDER_DEFAULTS[els.provider.value] || PROVIDER_DEFAULTS.openai;
-  setStatus(`正在调用 ${provider.label} 翻译...`);
+  setStatus(`${provider.label} 正在翻译…`);
 
   try {
     const result = await request("/api/blog/translate", {
@@ -441,7 +469,7 @@ async function translateSelected() {
 
     renderEntries();
     renderPreview();
-    setStatus(`翻译完成：${result.posts?.length || 0} 篇。`);
+    setStatus(`翻译好了 ${result.posts?.length || 0} 篇`);
   } catch (error) {
     setStatus(error.message, true);
   } finally {
@@ -485,11 +513,11 @@ function renderPreview() {
   els.previewCard.className = `blog-card theme-${themeName}`;
 
   if (!entry) {
-    els.previewTitle.textContent = "等待 RSS";
+    els.previewTitle.textContent = "还没有文章";
     els.sourceLink.href = "#";
     els.previewCard.innerHTML = `
       <div class="empty-state">
-        <strong>把 RSS 链接放进左侧</strong>
+        <strong>选一位成员</strong>
         <span>抓取后选择文章，翻译完成即可导出图片。</span>
       </div>
     `;
@@ -702,12 +730,12 @@ async function downloadCurrent() {
     return;
   }
   setBusy(true);
-  setStatus("正在生成 PNG...");
+  setStatus("正在生成图片…");
   try {
     const post = viewModel(entry);
     const canvas = await renderPostCanvas(post);
     await downloadCanvas(canvas, `${fileBase(post.title)}.png`);
-    setStatus("PNG 已生成。");
+    setStatus("图片已保存。");
   } catch (error) {
     setStatus(error.message, true);
   } finally {
@@ -722,7 +750,7 @@ async function sendCurrentToTelegram() {
     return;
   }
   setBusy(true);
-  setStatus("正在生成 PNG 并发送到 Telegram 内容目标...");
+  setStatus("正在生成图片并发送…");
   try {
     saveEditableBody();
     const post = viewModel(entry);
@@ -741,7 +769,7 @@ async function sendCurrentToTelegram() {
     );
     const uploadResult = await uploadResponse.json().catch(() => ({}));
     if (!uploadResponse.ok) {
-      throw new Error(uploadResult.error || `PNG 上传失败：${uploadResponse.status}`);
+      throw new Error(uploadResult.error || `图片没有传上去：${uploadResponse.status}`);
     }
     const result = await request("/api/blog/manual-send", {
       method: "POST",
@@ -760,7 +788,7 @@ async function sendCurrentToTelegram() {
         } : {}
       }
     });
-    setStatus(`已发送到 ${result.targets?.join("、") || "Telegram 内容目标"}。`);
+    setStatus(`已发送到 ${result.targets?.join("、") || "Telegram"}。`);
   } catch (error) {
     setStatus(error.message, true);
   } finally {
@@ -775,7 +803,7 @@ async function downloadAll() {
   }
 
   setBusy(true);
-  setStatus("正在批量生成 PNG...");
+  setStatus("正在生成图片…");
   try {
     for (const entry of state.entries) {
       const post = viewModel(entry);
@@ -783,7 +811,7 @@ async function downloadAll() {
       await downloadCanvas(canvas, `${fileBase(post.title)}.png`);
       await wait(260);
     }
-    setStatus(`已导出 ${state.entries.length} 张 PNG。`);
+    setStatus(`保存了 ${state.entries.length} 张图片`);
   } catch (error) {
     setStatus(error.message, true);
   } finally {
@@ -1762,7 +1790,7 @@ function canvasToBlob(canvas) {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
       if (!blob) {
-        reject(new Error("PNG 生成失败，可能有图片无法被浏览器导出。"));
+        reject(new Error("图片没有生成，可能有照片暂时读不到。"));
         return;
       }
       resolve(blob);
@@ -1785,7 +1813,7 @@ async function downloadCanvas(canvas, filename) {
   );
   const uploadResult = await uploadResponse.json().catch(() => ({}));
   if (!uploadResponse.ok) {
-    throw new Error(uploadResult.error || `PNG 暂存失败：${uploadResponse.status}`);
+    throw new Error(uploadResult.error || `图片没有保存：${uploadResponse.status}`);
   }
 
   const link = document.createElement("a");

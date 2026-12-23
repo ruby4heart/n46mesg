@@ -4,7 +4,7 @@
 const KIND_LABELS = { text: "文字", photo: "照片", video: "视频", audio: "语音", article: "博客和新闻" };
 const HEAT_STEPS = 4;
 
-const memories = { tab: "favorites", group: "", kind: "", day: "", opened: "", year: "", data: null, view: null, shown: [], asked: 0 };
+const memories = { place: "album", tab: "favorites", group: "", kind: "", day: "", opened: "", year: "", data: null, view: null, shown: [], asked: 0 };
 const FAVORITES_AT_ONCE = 60;
 
 const memoriesMember = () => worldMembers().find((member) => String(member.group_id) === memories.group);
@@ -15,20 +15,24 @@ function resetMemories() {
   Object.assign(memories, { group: "", kind: "", opened: "", year: "", data: null, view: null });
 }
 
-/* Called for each tab, and again whenever the page is opened. */
+/* The member is chosen once for all tabs. */
+function drawMemberChoice() {
+  const select = $("memoriesMember");
+  select.replaceChildren(h("option", { value: "" }, "所有成员"), ...worldMembers().map((member) =>
+    h("option", { value: String(member.group_id) }, member.name)));
+  if (!memoriesMember()) memories.group = "";
+  select.value = memories.group;
+  select.hidden = memories.place === "then";
+  $("memoriesYear").hidden = memories.place !== "footprint";
+}
+
+/* Called for the last three tabs, and again whenever the page is opened. */
 async function openMemories(tab = memories.tab) {
   /* The program may stay open for days. */
   if (memories.opened !== today()) memories.day = memories.opened = today();
   if (memories.tab !== tab) memories.data = memories.view = null;
   memories.tab = tab;
   const asked = ++memories.asked;
-  const select = $("memoriesMember");
-  select.replaceChildren(h("option", { value: "" }, "所有成员"), ...worldMembers().map((member) =>
-    h("option", { value: String(member.group_id) }, member.name)));
-  if (!memoriesMember()) memories.group = "";
-  select.value = memories.group;
-  select.hidden = tab === "then";
-  $("memoriesYear").hidden = tab !== "footprint";
   try {
     const [path, values] = {
       favorites: ["/api/library/favorites", {}],
@@ -374,8 +378,15 @@ const CARD = { width: 1080, height: 1440, margin: 84 };
 async function drawCard(data, member) {
   const canvas = h("canvas", { width: CARD.width, height: CARD.height });
   const context = canvas.getContext("2d");
+  /* The picture looks the same whether the program is light or dark. */
+  const root = document.documentElement;
+  const { look } = root.dataset;
+  root.dataset.look = "light";
   const style = getComputedStyle(document.body);
-  const colour = (name) => style.getPropertyValue(name).trim();
+  const colours = Object.fromEntries(["--font-ja", "--font-ui", "--shell-top", "--shell", "--shell-low", "--slope-far", "--slope-near"]
+    .map((name) => [name, style.getPropertyValue(name).trim()]));
+  root.dataset.look = look;
+  const colour = (name) => colours[name];
   const font = (size, weight = 400, japanese = false) => {
     context.font = `${weight} ${size}px ${colour(japanese ? "--font-ja" : "--font-ui")}`;
   };
@@ -505,7 +516,7 @@ async function shareFootprint() {
 }
 
 function connectMemories() {
-  $("memoriesMember").addEventListener("change", (event) => { memories.group = event.target.value; void openMemories(); });
+  $("memoriesMember").addEventListener("change", (event) => { memories.group = event.target.value; goTo("memories", memories.place); });
   $("memoriesYear").addEventListener("change", (event) => { memories.year = event.target.value; void openMemories(); });
   $("favoriteScroll").addEventListener("scroll", () => {
     const box = $("favoriteScroll");

@@ -65,8 +65,8 @@ async function refreshSite(force = false) {
   const changed = newest(before && JSON.parse(before)) !== newest(data);
   drawSiteBadges();
   if (app.page === "home" && app.loaded) await renderHome();
-  const shelf = site[app.page];
-  if (shelf) {
+  if (app.page === "blog" || app.page === "news") {
+    const shelf = site[app.page];
     drawShelfTools(shelf);
     /* Somebody reading further down is not disturbed. */
     if (changed && shelfList(shelf).scrollTop < 40) await loadShelf(shelf, true);
@@ -87,6 +87,8 @@ function resetSite() {
   Object.assign(site, { blog: newShelf("blog"), news: newShelf("news"), overview: null, loaded: 0, schedule: null, settings });
   for (const shelf of [site.blog, site.news]) {
     $(`${shelf.kind}Search`).value = "";
+    $(`${shelf.kind}SearchBox`).hidden = true;
+    $(`${shelf.kind}Find`).setAttribute("aria-pressed", "false");
     shelfList(shelf).replaceChildren();
     closeArticle(shelf);
   }
@@ -107,8 +109,9 @@ async function openSitePage(kind) {
 
 /* ---------- the lists ---------- */
 
-const SHELF_FILTERS = { unread: "未读", mine: "我的成员", favorite: "收藏" };
-const SCHEDULE_FILTERS = { deadline: "截止", mine: "我的成员", reminded: "已设提醒" };
+const SHELF_FILTERS = { unread: "未读", favorite: "收藏" };
+const SCHEDULE_FILTERS = { deadline: "截止", reminded: "已设提醒" };
+const MINE = "@mine"; /* chosen like a member or a category */
 const isSchedule = (shelf) => shelf.kind === "news" && site.view === "schedule";
 
 function drawShelfTools(shelf) {
@@ -130,8 +133,8 @@ function drawShelfTools(shelf) {
   const options = kind === "blog"
     ? (site.overview?.authors || []).map((author) => [author.name, `${author.name}（${author.count}）`])
     : Object.entries(NEWS_CATEGORIES);
-  if (shelf.choice && !options.some(([value]) => value === shelf.choice)) options.unshift([shelf.choice, shelf.choice]);
-  options.unshift(["", kind === "blog" ? "所有成员" : "所有类别"]);
+  if (shelf.choice && shelf.choice !== MINE && !options.some(([value]) => value === shelf.choice)) options.unshift([shelf.choice, shelf.choice]);
+  options.unshift(["", kind === "blog" ? "所有成员" : "所有类别"], [MINE, "我的成员"]);
   if (select.dataset.options !== JSON.stringify(options)) {
     select.dataset.options = JSON.stringify(options);
     select.replaceChildren(...options.map(([value, label]) => h("option", { value }, label)));
@@ -139,7 +142,21 @@ function drawShelfTools(shelf) {
   select.value = shelf.choice;
   if (kind === "news") {
     press($("newsView"), "view", site.view);
-    $("newsSearchBox").hidden = planned;
+    $("newsFind").hidden = planned;
+    if (planned) $("newsSearchBox").hidden = true;
+  }
+}
+
+/* The field to search in only takes its place while it is needed. */
+function findInShelf(shelf, open) {
+  const { kind } = shelf;
+  if (open && isSchedule(shelf)) return;
+  $(`${kind}SearchBox`).hidden = !open;
+  $(`${kind}Find`).setAttribute("aria-pressed", String(open));
+  if (open) $(`${kind}Search`).focus();
+  else if (shelf.query) {
+    $(`${kind}Search`).value = shelf.query = "";
+    void loadShelf(shelf);
   }
 }
 
@@ -171,7 +188,7 @@ const shelfQuery = (shelf, more = {}) => ({
   source: siteSource(shelf.kind), limit: SITE_PAGE,
   ...(shelf.query ? { q: shelf.query } : {}),
   ...(shelf.filter ? { [shelf.filter]: 1 } : {}),
-  ...(shelf.choice ? { [shelf.kind === "blog" ? "member" : "category"]: shelf.choice } : {}),
+  ...(shelf.choice === MINE ? { mine: 1 } : shelf.choice ? { [shelf.kind === "blog" ? "member" : "category"]: shelf.choice } : {}),
   ...more
 });
 
@@ -203,7 +220,7 @@ function drawArticles(shelf) {
 
 /* Below the last blog of a member: the server knows some more of them. */
 function endOfShelf(shelf) {
-  if (shelf.kind !== "blog" || !shelf.choice || shelf.next || shelf.query || shelf.filter || !site.overview?.enabled) return [];
+  if (shelf.kind !== "blog" || !shelf.choice || shelf.choice === MINE || shelf.next || shelf.query || shelf.filter || !site.overview?.enabled) return [];
   const oldest = site.older[`${app.world}:${shelf.choice}`];
   if (oldest) return [h("p", { class: "shelf-end" }, `RSS 服务器最早只给到 ${Number(oldest.slice(0, 4))}年${Number(oldest.slice(5, 7))}月`)];
   return [h("div", { class: "shelf-end" }, h("button", {
@@ -282,7 +299,7 @@ function emptyShelf(shelf) {
   }
   if (problem && !state.checking) {
     return h("div", { class: "empty-note" }, h("p", {}, problem),
-      h("button", { type: "button", class: "btn", onclick: () => goTo("settings", "blog") }, "看看设置"));
+      h("button", { type: "button", class: "btn", onclick: () => goTo("settings", "receive") }, "看看设置"));
   }
   return h("div", { class: "empty-note" }, !state || state.checking ? `正在读取${what}…` : `还没有收到${what}`);
 }
@@ -309,7 +326,7 @@ function shelfMenu(shelf) {
       label: site.gathering ? `正在收进以前的博客（${site.gathering}）` : "收进我的成员以前的博客",
       disabled: !site.overview?.enabled || Boolean(site.gathering), run: () => void gatherMine()
     },
-    "-", { label: "博客和新闻的设置", run: () => goTo("settings", "blog") }
+    "-", { label: "博客和新闻的设置", run: () => goTo("settings", "receive") }
   ];
 }
 
@@ -686,14 +703,22 @@ function drawSchedule() {
   let day = "";
   const wanted = {
     deadline: (item) => item.deadline,
-    mine: (item) => item.article.members.length,
     reminded: (item) => data.reminders.some((reminder) => reminder.id === reminderKey(item.article.entry_id, item))
   }[site.scheduleFilter] || (() => true);
   const coming = data.items.filter(isComing);
-  for (const item of coming.filter((one) => wanted(one) && (!site.news.choice || one.article.category === site.news.choice))) {
+  const { choice } = site.news;
+  const chosen = ({ article }) => !choice || (choice === MINE ? article.members.length : article.category === choice);
+  const birthdays = site.scheduleFilter || (choice && choice !== MINE) ? [] : birthdaysWithin(400, choice ? -1 : 60);
+  const rows = [...birthdays.map((birthday) => ({ day: birthday.day, birthday })), ...coming.filter((one) => wanted(one) && chosen(one))]
+    .sort((one, other) => one.day.localeCompare(other.day));
+  for (const item of rows) {
     if (item.day !== day) {
       day = item.day;
       nodes.push(h("h2", {}, dayFromNow(day)));
+    }
+    if (item.birthday) {
+      nodes.push(birthdayRow(item.birthday, false));
+      continue;
     }
     const key = `${item.article.entry_id}|${item.day}|${item.time}`;
     const row = dateRow(item, item.article, data.reminders, () => {
@@ -719,10 +744,18 @@ function dayFromNow(day) {
 const homeSection = (title, link, run, ...content) => h("section", { class: "home-block" },
   h("header", {}, h("h2", {}, title), h("button", { type: "button", class: "link", onclick: run }, link)), ...content);
 
+function blogCard(article) {
+  return h("button", { type: "button", class: `blog-card ${article.unread ? "fresh" : ""}`, "data-entry": article.entry_id, onclick: () => visitArticle(article) },
+    h("span", { class: "face-of" }, icon("blog"),
+      article.pictures ? h("img", { src: thumbOf(article), alt: "", loading: "lazy", onerror: (event) => event.target.remove() }) : null),
+    h("b", { lang: article.title_zh ? "zh-CN" : "ja" }, articleTitle(article)),
+    h("span", { lang: "ja" }, `${article.member_name} · ${articleShortDate(article)}`));
+}
+
 function blogBlock() {
-  const blogs = site.overview?.blogs.slice(0, 4) || [];
+  const blogs = site.overview?.blogs.slice(0, 3) || [];
   return blogs.length ? homeSection("博客", "全部博客", () => goTo("blog"),
-    h("div", { class: "lines" }, blogs.map((article) => articleLine(article)))) : null;
+    h("div", { class: "blog-cards" }, blogs.map(blogCard))) : null;
 }
 
 function newsBlock() {
@@ -731,18 +764,50 @@ function newsBlock() {
     h("div", { class: "lines" }, news.map((article) => articleLine(article)))) : null;
 }
 
+/* ---------- birthdays ---------- */
+
+/* The own members well ahead, the others when it is about time. */
+const BIRTHDAY_NOTICE = { own: 45, others: 7 };
+
+function birthdaysWithin(own, others) {
+  return (app.birthdays?.[app.world] || []).filter((item) => item.in_days <= (item.group_id ? own : others));
+}
+
+/* Messages for an own member, blogs for everybody else. */
+function visitBirthday({ name, group_id: group }) {
+  if (group) return () => void openChat(app.members.find((member) => member.service_id === app.world && member.group_id === group));
+  const author = site.overview?.authors?.find((one) => plainName(one.name) === plainName(name));
+  return author ? () => { site.blog.choice = author.name; goTo("blog"); } : null;
+}
+
+function birthdayName({ name, group_id: group }) {
+  return app.members.find((member) => member.service_id === app.world && member.group_id === group)?.name || name;
+}
+
+function birthdayRow(item, marked) {
+  const run = visitBirthday(item);
+  const [, month, day] = item.day.split("-").map(Number);
+  return h(run ? "button" : "div", { ...(run ? { type: "button", onclick: run } : {}), class: `coming birthday ${item.in_days ? "" : "now"}` },
+    marked ? h("span", { class: "coming-day" }, h("b", {}, String(day)), h("small", {}, `${month}月`)) : h("span", { class: "coming-day" }, icon("cake")),
+    h("span", { class: "coming-words" }, h("b", {}, h("span", { lang: "ja" }, birthdayName(item)), item.in_days ? " 的生日" : " 今天生日"),
+      h("span", {}, item.in_days ? `还有 ${item.in_days} 天` : "记得说一声生日快乐")));
+}
+
 function upcomingBlock() {
-  const upcoming = (site.overview?.upcoming || []).filter(isComing)
-    .filter((item, index, all) => all.findIndex((other) => other.day === item.day && other.article.entry_id === item.article.entry_id) === index)
-    .slice(0, 4);
-  return upcoming.length ? homeSection("接下来", "全部日程", () => { site.view = "schedule"; goTo("news"); },
-    h("div", { class: "lines" }, upcoming.map((item) => {
+  const dates = (site.overview?.upcoming || []).filter(isComing)
+    .filter((item, index, all) => all.findIndex((other) => other.day === item.day && other.article.entry_id === item.article.entry_id) === index);
+  const rows = [
+    ...birthdaysWithin(BIRTHDAY_NOTICE.own, BIRTHDAY_NOTICE.others).map((item) => ({ day: item.day, node: () => birthdayRow(item, true) })),
+    ...dates.map((item) => ({ day: item.day, node: () => {
       const [, month, day] = item.day.split("-").map(Number);
       return h("button", { type: "button", class: "coming", onclick: () => visitArticle(item.article) },
         h("span", { class: "coming-day" }, h("b", {}, String(day)), h("small", {}, `${month}月`)),
         h("span", { class: "coming-words" }, h("b", { lang: "ja" }, articleTitle(item.article)),
           h("span", { lang: "ja" }, [item.time, item.deadline ? "截止" : "", dateText(item, item.article) || item.article.category_name].filter(Boolean).join(" · "))));
-    }))) : null;
+    } }))
+  ].sort((one, other) => one.day.localeCompare(other.day)).slice(0, 5);
+  return rows.length ? homeSection("接下来", "全部日程", () => { site.view = "schedule"; goTo("news"); },
+    h("div", { class: "lines" }, rows.map(({ node }) => node()))) : null;
 }
 
 /* One article in a list of another page. */
@@ -769,131 +834,7 @@ async function findArticles(text) {
   return found.flatMap(({ articles }) => articles);
 }
 
-/* ---------- settings ---------- */
-
-const ARTICLE_STATES = {
-  pending: "等待处理", processing: "正在处理", archived: "已收好", sent: "已发到 Telegram",
-  failed: "没有处理成功", uncertain: "不确定 Telegram 有没有收到"
-};
-const CHECK_INTERVALS = { 300: "每 5 分钟", 600: "每 10 分钟", 1800: "每半小时", 3600: "每小时", 10800: "每 3 小时" };
-
-async function refreshSiteSettings(fill = false) {
-  try {
-    site.settings = await localApi("/api/blog/status");
-    drawSiteSettings(fill);
-  } catch (error) {
-    toast(error.message, "error");
-  }
-}
-
-/* Only drawn again if it changes, so that it can be used with the keyboard. */
-function drawSiteMatrix(sources, states) {
-  const shown = JSON.stringify([sources, Object.values(states).map((state) => [state.error, state.count])]);
-  if ($("siteMatrix").dataset.shown === shown) return;
-  $("siteMatrix").dataset.shown = shown;
-  const focused = $("siteMatrix").contains(document.activeElement) && document.activeElement.getAttribute("aria-label");
-  $("siteMatrix").replaceChildren(
-    h("div", { class: "matrix-head" }, h("span"), Object.values(SOURCE_FLAGS).map((label) => h("b", {}, label))),
-    ...Object.entries(sources).map(([source, flags]) => {
-      const state = states[source] || {};
-      const note = !flags.receive ? "" : state.error || (state.count ? `RSS 里有 ${state.count} 篇` : "");
-      return h("div", { class: "matrix-row" },
-        h("span", { class: state.error && flags.receive ? "bad" : "" }, SOURCE_NAMES[source], note ? h("small", {}, note) : null),
-        Object.entries(SOURCE_FLAGS).map(([flag, label]) => h("label", {}, h("input", {
-          type: "checkbox", checked: flags[flag], disabled: flag !== "receive" && !flags.receive,
-          "aria-label": `${SOURCE_NAMES[source]}：${label}`,
-          onchange: (event) => void saveSite({ sources: { [source]: { [flag]: event.target.checked } } })
-        }))));
-    }));
-  if (focused) $("siteMatrix").querySelector(`[aria-label="${focused}"]`)?.focus();
-}
-
-function drawSiteSettings(fill = false) {
-  const status = site.settings;
-  const { settings } = status;
-  $("siteEnabled").checked = settings.enabled === true;
-  $("siteCheck").disabled = !settings.enabled || status.cycle_running;
-  const checked = status.last_cycle_finished ? shortTimeHere(status.last_cycle_finished) : "";
-  $("siteState").textContent = settings.error || (!settings.enabled ? "已关闭"
-    : status.cycle_running ? "正在检查…" : checked ? `上次检查 ${checked}` : "准备检查");
-  drawSiteRecords(status.entries || []);
-  if (settings.error) return;
-  drawSiteMatrix(settings.sources, status.sources || {});
-  $("siteSubscribed").checked = settings.subscribed_only;
-  $("sitePng").checked = settings.render_png;
-  const intervals = { ...CHECK_INTERVALS };
-  const seconds = settings.poll_interval_seconds;
-  intervals[seconds] ||= `每 ${Math.round(seconds / 60)} 分钟`;
-  $("siteInterval").replaceChildren(...Object.entries(intervals).map(([value, label]) => h("option", { value }, label)));
-  $("siteInterval").value = String(seconds);
-  $("sitePictures").value = settings.pictures;
-  $("siteTheme").value = settings.theme;
-  $("siteTheme").disabled = !settings.render_png;
-  $("siteKey").placeholder = settings.server_key_set ? "已保存，留空就不改" : "服务器没有要求就留空";
-  if (fill) {
-    $("siteServer").value = settings.server;
-    $("siteExtra").value = settings.extra_urls.join("\n");
-    $("siteKey").value = "";
-  }
-}
-
-const shortTimeHere = (value) => {
-  const moment = new Date(value);
-  return moment.toDateString() === new Date().toDateString()
-    ? `${pad(moment.getHours())}:${pad(moment.getMinutes())}` : localTime(moment);
-};
-
-function drawSiteRecords(records) {
-  const shown = records.slice(0, 12);
-  $("siteRecords").replaceChildren(...(shown.length ? shown.map((record) => h("div", { class: "site-record" },
-    h("button", { type: "button", onclick: () => visitArticle({ entry_id: record.entry_id, service: record.source.split(":")[0], kind: record.source.split(":")[1] }) },
-      h("b", { lang: "ja" }, record.title || "无题"),
-      h("small", {}, [record.member_name, ARTICLE_STATES[record.status], record.page_count ? `长图 ${record.page_count} 张` : ""].filter(Boolean).join(" · ")),
-      record.last_error ? h("small", { class: "bad" }, record.last_error) : null),
-    ["failed", "uncertain"].includes(record.status) ? h("button", { type: "button", class: "btn secondary", onclick: () => void retryArticle(record) }, "重试") : null))
-    : [h("p", { class: "hint" }, "开始接收以后，新文章的处理情况会列在这里。")]));
-}
-
-async function retryArticle(record) {
-  const unsure = record.status === "uncertain";
-  if (unsure && !await appConfirm("Telegram 可能已经收到这一篇。请先确认频道里没有，再重试，否则会重复。仍要重试吗？")) return;
-  try {
-    site.settings = await post("/api/blog/retry", { entry_id: record.entry_id, force_uncertain: unsure });
-    drawSiteSettings();
-  } catch (error) {
-    toast(error.message, "error");
-  }
-}
-
-async function saveSite(values, fill = false) {
-  try {
-    site.settings = await post("/api/site/settings", values);
-    drawSiteSettings(fill);
-    if (site.overview) site.overview.enabled = site.settings.settings.enabled;
-    return true;
-  } catch (error) {
-    toast(error.message, "error");
-    $("siteMatrix").dataset.shown = "";
-    await refreshSiteSettings();
-    return false;
-  }
-}
-
-async function tryServer() {
-  const button = $("siteTry");
-  button.disabled = true;
-  $("siteResults").replaceChildren(h("p", { class: "hint" }, "正在读取四个来源…"));
-  try {
-    const { results } = await post("/api/site/try-server", { server: $("siteServer").value, server_key: $("siteKey").value });
-    $("siteResults").replaceChildren(...results.map((result) => h("p", { class: result.error ? "bad" : "good" },
-      h("b", {}, SOURCE_NAMES[result.source]),
-      h("span", { lang: "ja" }, result.error || `${result.count} 篇 · ${result.seconds} 秒 · 最新：${result.newest}`))));
-  } catch (error) {
-    $("siteResults").replaceChildren(h("p", { class: "bad" }, error.message));
-  } finally {
-    button.disabled = false;
-  }
-}
+/* ---------- controls ---------- */
 
 function connectSite() {
   for (const kind of ["blog", "news"]) {
@@ -906,6 +847,7 @@ function connectSite() {
       }, 250);
     });
     $(`${kind}Choice`).addEventListener("change", (event) => { site[kind].choice = event.target.value; showShelf(site[kind]); });
+    $(`${kind}Find`).addEventListener("click", () => findInShelf(site[kind], $(`${kind}SearchBox`).hidden));
     $(`${kind}More`).addEventListener("click", (event) => menuBelow(event.currentTarget, shelfMenu(site[kind])));
     const list = shelfList(site[kind]);
     list.addEventListener("scroll", () => {
@@ -918,18 +860,5 @@ function connectSite() {
     drawShelfTools(site.news);
     $("newsShelf").scrollTop = 0;
     void (site.view === "schedule" ? loadSchedule() : loadShelf(site.news)).catch((error) => toast(error.message, "error"));
-  });
-  $("siteEnabled").addEventListener("change", (event) => void saveSite({ enabled: event.target.checked }));
-  $("siteSubscribed").addEventListener("change", (event) => void saveSite({ subscribed_only: event.target.checked }));
-  $("sitePng").addEventListener("change", (event) => void saveSite({ render_png: event.target.checked }));
-  $("siteInterval").addEventListener("change", (event) => void saveSite({ poll_interval_seconds: Number(event.target.value) }));
-  $("sitePictures").addEventListener("change", (event) => void saveSite({ pictures: event.target.value }));
-  $("siteTheme").addEventListener("change", (event) => void saveSite({ theme: event.target.value }));
-  $("siteCheck").addEventListener("click", () => void checkSite().then(() => refreshSiteSettings()));
-  $("siteTry").addEventListener("click", () => void tryServer());
-  $("siteSave").addEventListener("click", async () => {
-    const values = { server: $("siteServer").value, extra_urls: $("siteExtra").value };
-    if ($("siteKey").value) values.server_key = $("siteKey").value;
-    if (await saveSite(values, true)) toast("已保存");
   });
 }

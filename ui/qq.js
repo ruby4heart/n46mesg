@@ -1,4 +1,4 @@
-/* Settings page "QQ 机器人": chats that may receive messages, and what was sent. */
+/* Settings, forwarding to QQ: chats that may receive messages, and what was sent. */
 
 const QQ_STATUS = {
   waiting: ["等待发送", "warn"],
@@ -10,11 +10,6 @@ const QQ_STATUS = {
 };
 const QQ_KINDS = { text: "文字", photo: "照片", video: "视频", audio: "语音" };
 let qqShown = "";
-
-async function refreshQq() {
-  const data = await localApi("/api/qq");
-  renderQq(data);
-}
 
 async function changeQq(body, done = "") {
   try {
@@ -37,33 +32,38 @@ function qqButton(label, body, { tone = "secondary", done = "", ask = "" } = {})
 }
 
 function qqChatState(chat, data) {
-  if (chat.state === "pending") return ["等待允许", "warn"];
+  if (chat.state === "pending") return ["等待你允许", "warn"];
   if (chat.state === "off") return ["已暂停", ""];
-  if (!data.connected) return ["AstrBot 没有连接", "warn"];
+  if (chat.problem) return [chat.problem, "error"];
+  if (!data.connected) return ["等 AstrBot 连上以后继续", ""];
   const robot = chat.umo.split(":")[0];
-  if (!(data.plugin.robots || []).some((item) => item.id === robot)) return ["机器人不在线", "warn"];
-  return chat.problem ? ["有问题", "error"] : ["正在推送", "ok"];
+  if (!(data.plugin.robots || []).some((item) => item.id === robot)) return ["这个机器人不在线", "warn"];
+  return ["新消息会自动发过去", "ok"];
 }
 
 function qqChat(chat, data) {
-  const { umo } = chat;
-  const [label, tone] = qqChatState(chat, data);
-  const test = qqButton("发送测试", { umo, action: "test" }, { done: data.connected ? "已交给 AstrBot 发送" : "AstrBot 连上后会发送" });
-  const remove = qqButton("移除", { umo, action: "remove" }, { tone: "danger", ask: `“${chat.label}”不会再收到消息，需要时可以在 QQ 里重新订阅。` });
-  const buttons = {
-    pending: [qqButton("允许", { umo, action: "on" }, { tone: "", done: `以后的新消息会发到“${chat.label}”` }), qqButton("拒绝", { umo, action: "remove" }, { tone: "danger" })],
-    on: [test, qqButton("暂停", { umo, action: "off" }), remove],
-    off: [qqButton("继续推送", { umo, action: "on" }, { tone: "" }), remove]
-  }[chat.state];
-  return h("article", { class: "operation-card" },
-    h("div", { class: "operation-card-head" },
-      h("h3", { class: "operation-card-title" }, chat.label),
-      h("span", { class: `operation-badge ${tone}` }, label)),
-    h("div", { class: "operation-meta" },
-      h("span", {}, umo.includes(":FriendMessage:") ? "私聊" : "群聊"),
-      h("span", {}, chat.platform.startsWith("qq_official") ? "QQ 官方机器人" : chat.platform)),
-    chat.problem ? h("p", { class: "operation-copy error" }, chat.problem) : null,
-    h("div", { class: "actions" }, ...buttons));
+  const { umo, label } = chat;
+  const [text, tone] = qqChatState(chat, data);
+  const name = h("span", { class: "setting-name" }, label,
+    h("small", { "data-tone": tone }, `${umo.includes(":FriendMessage:") ? "私聊" : "群聊"} · ${text}`));
+  if (chat.state === "pending") {
+    return h("div", { class: "setting" }, name, h("span", { class: "with-unit" },
+      qqButton("拒绝", { umo, action: "remove" }),
+      qqButton("允许", { umo, action: "on" }, { tone: "", done: `以后的新消息会发到“${label}”` })));
+  }
+  const menu = () => [
+    { label: "发送测试", run: () => changeQq({ umo, action: "test" }, data.connected ? "已交给 AstrBot 发送" : "AstrBot 连上后会发送") },
+    "-",
+    { label: "移除", run: async () => {
+      if (await askDialog({ title: `移除“${label}”`, body: "它不会再收到消息，需要时可以在 QQ 里重新订阅。", ok: "移除" })) await changeQq({ umo, action: "remove" });
+    } }
+  ];
+  return h("div", { class: "setting" }, name, h("span", { class: "with-unit" },
+    h("button", { type: "button", class: "icon-button", "aria-label": `${label}的更多操作`, "aria-haspopup": "menu", onclick: (event) => menuBelow(event.currentTarget, menu()) }, icon("more")),
+    h("label", { class: "switch" }, h("input", {
+      type: "checkbox", role: "switch", checked: chat.state === "on", "aria-label": `发到${label}`,
+      onchange: (event) => void changeQq({ umo, action: event.target.checked ? "on" : "off" })
+    }), h("i"))));
 }
 
 function qqRecord(record) {
@@ -82,18 +82,19 @@ function qqRecord(record) {
 }
 
 function renderQq(data) {
+  set.qq = data;
   /* Drawing again would take the focus away from a button for nothing. */
   const now = JSON.stringify(data);
   if (now === qqShown) return;
   qqShown = now;
   const robots = (data.plugin.robots || []).map((robot) => robot.id);
   const [text, tone] = !data.connected
-    ? ["AstrBot 没有连接。请先打开 AstrBot，并确认“坂道消息”插件已启用。", ""]
+    ? [data.chats.length ? "AstrBot 没有连接。请先打开 AstrBot，并确认“坂道消息”插件已启用。" : "还没有连接。", data.chats.length ? "error" : ""]
     : robots.length
       ? [`已连接 AstrBot，在线的机器人：${robots.join("、")}`, "ok"]
       : ["已连接 AstrBot，但是还没有机器人登录。请在 AstrBot 的“机器人”页面里创建或启用。", "error"];
   $("qqState").textContent = text;
-  $("qqState").className = `ai-status ${tone}`.trim();
+  $("qqState").dataset.tone = tone;
   if (!data.chats.length && !$("qqGuide").dataset.seen) $("qqGuide").open = true;
   $("qqGuide").dataset.seen = "1";
   $("qqMediaSwitch").checked = data.send_media;
@@ -110,5 +111,4 @@ function renderQq(data) {
 function connectQq() {
   $("qqPlugin").addEventListener("click", () => saveFile("/api/qq/plugin.zip", "astrbot_plugin_sakamichimsg.zip"));
   $("qqMediaSwitch").addEventListener("change", (event) => void changeQq({ send_media: event.target.checked }));
-  document.querySelector('[data-tab="qq"]').addEventListener("click", () => void refreshQq().catch(() => {}));
 }

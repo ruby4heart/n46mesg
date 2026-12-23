@@ -45,7 +45,7 @@ function finderPlaces() {
     place("首页", "home", "shouye", () => goTo("home")),
     place("消息", "chat", "xiaoxi", () => goTo("messages")),
     place("相册", "photo", "xiangce zhaopian", () => goTo("album")),
-    place("整理", "calendar", "zhengli rili", () => goTo("days")),
+    place("日历", "calendar", "rili zhengli", () => goTo("days")),
     place("博客", "blog", "boke blog", () => goTo("blog")),
     place("新闻", "news", "xinwen news", () => { site.view = "list"; goTo("news"); }),
     place("日程", "bell", "richeng jiezhi", () => { site.view = "schedule"; goTo("news"); }),
@@ -54,7 +54,7 @@ function finderPlaces() {
     place(receiving ? "停止自动接收" : "开始自动接收", "inbox", "jieshou", () => void setReceiving(!receiving)),
     place("通知与勿扰时段", "quiet", "tongzhi wurao", () => goTo("settings", "receive")),
     ...[...document.querySelectorAll('[data-tabs="settings"] button')].map((button) =>
-      place(`设置：${button.textContent.trim()}`, "settings", "shezhi", () => goTo("settings", button.dataset.tab)))
+      place(`设置：${button.querySelector("b").textContent}`, "settings", "shezhi", () => goTo("settings", button.dataset.tab)))
   ];
 }
 
@@ -69,7 +69,7 @@ function finderMember(member) {
 function finderDay({ day, month }) {
   return {
     icon: "calendar", label: day ? niceDay(day) : `${month.slice(0, 4)}年${Number(month.slice(5))}月`,
-    note: "在“整理”里查看",
+    note: "看这一天",
     run: () => {
       Object.assign(days, { day: day || days.day, month: month || day.slice(0, 7), query: "", group: "" });
       $("daysSearch").value = "";

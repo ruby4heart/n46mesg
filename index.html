@@ -40,7 +40,6 @@
     <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.8 20c.7-4 3.5-6 7.2-6s6.5 2 7.2 6"/></symbol>
     <symbol id="i-split" viewBox="0 0 24 24"><path d="M12 20v-7M12 13 6 7m6 6 6-6M5 11V6h5m9 5V6h-5"/></symbol>
     <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 7V5h14v2M12 5v14m-3 0h6"/></symbol>
-    <symbol id="i-remote" viewBox="0 0 24 24"><rect x="7" y="3.5" width="10" height="17" rx="2.5"/><path d="M12 7v3m-1.5-1.5h3M10.5 15h3"/></symbol>
     <symbol id="i-share" viewBox="0 0 24 24"><path d="M8.2 10.9l7.6-4M8.2 13.1l7.6 4"/><circle cx="6" cy="12" r="2.4" fill="currentColor"/><circle cx="18" cy="5.8" r="2.4" fill="currentColor"/><circle cx="18" cy="18.2" r="2.4" fill="currentColor"/></symbol>
     <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 19.8C6.6 16 3.8 13 3.8 9.4c0-2.6 2-4.6 4.4-4.6 1.6 0 3 .8 3.8 2.2.8-1.4 2.2-2.2 3.8-2.2 2.4 0 4.4 2 4.4 4.6 0 3.6-2.8 6.6-8.2 10.4z"/></symbol>
     <symbol id="i-steps" viewBox="0 0 24 24"><path d="M5 20v-6m4.7 6V9m4.6 11v-8M19 20V4.5"/></symbol>
@@ -50,7 +49,8 @@
     <symbol id="i-desktop" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="12" rx="2"/><path d="M12 16.5V20m-3.5 0h7m-11-5.5 4-3.5 3 2.5 3-3 4.5 4"/></symbol>
     <symbol id="i-previous" viewBox="0 0 24 24"><path class="solid" d="M18 6v12l-9-6zM6 6h2.2v12H6z"/></symbol>
     <symbol id="i-following" viewBox="0 0 24 24"><path class="solid" d="M6 6v12l9-6zM15.8 6H18v12h-2.2z"/></symbol>
-    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 11.5v4.5M12 8v.1"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.3 12.3 2.6 2.6 4.9-5.3"/></symbol>
+    <symbol id="i-cake" viewBox="0 0 24 24"><path d="M5 20v-7.5A1.5 1.5 0 0 1 6.500 11h11a1.500 1.500 0 0 1 1.500 1.500V20M3.500 20h17M5 15.500c1.200 1.200 2.300 1.200 3.500 0s2.300-1.200 3.500 0 2.300 1.200 3.500 0 2.300-1.200 3.500 0M12 11V8M12 5.500V5"/></symbol>
     <symbol id="i-slope" viewBox="0 0 208 150" preserveAspectRatio="none"><path fill="var(--slope-far)" opacity=".45" d="M0 104 46 104 84 66 128 66 208 0V150H0z"/><path fill="var(--slope-near)" opacity=".4" d="M0 136 62 136 104 98 150 98 208 46V150H0z"/></symbol>
     <symbol id="logo" viewBox="0 0 32 32"><path fill="currentColor" d="M7 4h18a4 4 0 0 1 4 4v13a4 4 0 0 1-4 4H15l-7 5v-5H7a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4z"/><circle fill="var(--glow)" cx="10" cy="10" r="2.8"/><path fill="var(--slope-far)" d="M3 21h8l4-5h4l10-9v14a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4z"/></symbol>
   </svg>
@@ -76,15 +76,13 @@
     <nav aria-label="页面">
       <button type="button" data-goto="home"><svg><use href="#i-home"/></svg>首页</button>
       <button type="button" data-goto="messages"><svg><use href="#i-chat"/></svg>消息<b class="badge" id="unreadBadge" hidden></b></button>
-      <button type="button" data-goto="album"><svg><use href="#i-photo"/></svg>相册</button>
-      <button type="button" data-goto="days"><svg><use href="#i-calendar"/></svg>整理</button>
-      <button type="button" data-goto="memories"><svg><use href="#i-heart"/></svg>回忆</button>
       <button type="button" data-goto="blog"><svg><use href="#i-blog"/></svg>博客<b class="badge" id="blogBadge" hidden></b></button>
       <button type="button" data-goto="news"><svg><use href="#i-news"/></svg>新闻<b class="badge" id="newsBadge" hidden></b></button>
-      <button type="button" data-goto="studio"><svg><use href="#i-studio"/></svg>制图</button>
-      <button type="button" class="last" data-goto="settings"><svg><use href="#i-settings"/></svg>设置</button>
+      <button type="button" data-goto="memories"><svg><use href="#i-heart"/></svg>回忆</button>
+      <button type="button" class="last" data-goto="studio"><svg><use href="#i-studio"/></svg>制图</button>
+      <button type="button" data-goto="settings"><svg><use href="#i-settings"/></svg>设置</button>
     </nav>
-    <button type="button" class="receiving" id="receivingChip" data-goto="settings" data-goto-tab="receive"><i></i><span>读取中</span></button>
+    <button type="button" class="receiving" id="receivingChip" data-goto="settings" data-goto-tab="receive" hidden><i></i><span>读取中</span></button>
   </aside>
 
   <main class="sheet" id="sheet">
@@ -100,7 +98,7 @@
     <section class="page split page-messages" data-page="messages" aria-label="消息" hidden>
       <div class="side">
         <header class="side-head" data-drag><h1 id="worldName"></h1></header>
-        <label class="search"><svg><use href="#i-search"/></svg><input id="memberFilter" type="search" placeholder="找成员" aria-label="找成员"></label>
+        <label class="search" id="memberSearchBox" hidden><svg><use href="#i-search"/></svg><input id="memberFilter" type="search" placeholder="找成员" aria-label="找成员"></label>
         <div class="side-list" id="memberList" role="listbox" aria-label="成员"></div>
       </div>
       <div class="chat" id="chat">
@@ -117,9 +115,7 @@
             <button type="button" data-mode="original">原文</button>
           </div>
           <button type="button" class="icon-button" id="chatFind" title="搜索消息（Ctrl+F）" aria-label="搜索消息" aria-pressed="false"><svg><use href="#i-search"/></svg></button>
-          <button type="button" class="icon-button" id="chatDays" title="按日期查找" aria-label="按日期查找"><svg><use href="#i-calendar"/></svg></button>
-          <button type="button" class="icon-button" id="chatHistory" title="补抓以前的消息" aria-label="补抓以前的消息"><svg><use href="#i-history"/></svg></button>
-          <button type="button" class="icon-button" id="chatSelect" title="挑几条做成图片" aria-label="挑几条做成图片" aria-pressed="false"><svg><use href="#i-studio"/></svg></button>
+          <button type="button" class="icon-button" id="chatMore" title="更多" aria-label="更多" aria-haspopup="menu"><svg><use href="#i-more"/></svg></button>
         </header>
         <div class="find-bar" id="findBar" hidden>
           <label class="search"><svg><use href="#i-search"/></svg><input id="chatSearch" type="search" placeholder="搜索这位成员的消息，原文和译文都可以" aria-label="搜索消息"></label>
@@ -135,56 +131,13 @@
       </div>
     </section>
 
-    <!-- 相册 -->
-    <section class="page page-album" data-page="album" aria-label="相册" hidden>
-      <header class="page-head" data-drag>
-        <h1>相册</h1>
-        <div class="segmented" id="albumKind" role="group" aria-label="类型">
-          <button type="button" data-kind="photo,video">全部</button>
-          <button type="button" data-kind="photo">照片</button>
-          <button type="button" data-kind="video">视频</button>
-          <button type="button" data-kind="audio">语音</button>
-        </div>
-        <select id="albumMember" aria-label="成员"></select>
-      </header>
-      <div class="scroll" id="albumScroll"><div class="album" id="album"></div></div>
-    </section>
-
-    <!-- 整理 -->
-    <section class="page split page-days" data-page="days" aria-label="整理" hidden>
-      <div class="side">
-        <header class="side-head" data-drag><h1>整理</h1></header>
-        <label class="search"><svg><use href="#i-search"/></svg><input id="daysSearch" type="search" placeholder="搜索所有成员的消息" aria-label="搜索所有成员的消息"></label>
-        <div class="days-scroll">
-          <select id="daysMember" aria-label="成员"></select>
-          <div class="month-head">
-            <button type="button" class="icon-button" id="daysPrevious" title="上个月" aria-label="上个月"><svg><use href="#i-back"/></svg></button>
-            <select id="daysYear" aria-label="年份"></select>
-            <select id="daysMonth" aria-label="月份"></select>
-            <button type="button" class="icon-button" id="daysNext" title="下个月" aria-label="下个月"><svg><use href="#i-next"/></svg></button>
-          </div>
-          <div class="month-grid" id="monthGrid"></div>
-          <p class="month-total" id="monthTotal"></p>
-          <div class="organizer" id="organizer" aria-live="polite"></div>
-        </div>
-      </div>
-      <div class="chat">
-        <header class="chat-head" data-drag>
-          <div class="chat-title"><h1 id="dayTitle"></h1><p id="dayCount" aria-live="polite"></p></div>
-          <button type="button" class="icon-button" id="dayPrevious" title="前一个有消息的日子" aria-label="前一个有消息的日子"><svg><use href="#i-back"/></svg></button>
-          <button type="button" class="icon-button" id="dayNext" title="后一个有消息的日子" aria-label="后一个有消息的日子"><svg><use href="#i-next"/></svg></button>
-          <button type="button" class="btn secondary" id="dayLookUp">去官网查这天</button>
-          <button type="button" class="btn secondary" id="dayKeep">缓存照片</button>
-        </header>
-        <div class="timeline" id="dayLetters" tabindex="0" aria-label="这一天的消息"></div>
-      </div>
-    </section>
-
     <!-- 回忆 -->
     <section class="page page-memories" data-page="memories" aria-label="回忆" hidden>
       <header class="page-head" data-drag>
         <h1>回忆</h1>
         <nav class="tabs" data-tabs="memories" aria-label="回忆">
+          <button type="button" data-tab="album">相册</button>
+          <button type="button" data-tab="days">日历</button>
           <button type="button" data-tab="favorites">收藏</button>
           <button type="button" data-tab="then">那年今天</button>
           <button type="button" data-tab="footprint">足迹</button>
@@ -192,7 +145,41 @@
         <select id="memoriesYear" aria-label="年份"></select>
         <select id="memoriesMember" aria-label="成员"></select>
       </header>
-      <div class="memory" data-tab-of="memories" data-tab="favorites">
+      <div class="memory" data-tab-of="memories" data-tab="album">
+        <div class="memory-bar"><div class="chips" id="albumKind" role="group" aria-label="类型">
+          <button type="button" data-kind="photo,video">全部</button>
+          <button type="button" data-kind="photo">照片</button>
+          <button type="button" data-kind="video">视频</button>
+          <button type="button" data-kind="audio">语音</button>
+        </div></div>
+        <div class="scroll" id="albumScroll"><div class="album" id="album"></div></div>
+      </div>
+      <div class="memory split" data-tab-of="memories" data-tab="days" hidden>
+        <div class="side">
+          <label class="search"><svg><use href="#i-search"/></svg><input id="daysSearch" type="search" placeholder="搜索所有消息" aria-label="搜索所有消息"></label>
+          <div class="days-scroll">
+            <div class="month-head">
+              <button type="button" class="icon-button" id="daysPrevious" title="上个月" aria-label="上个月"><svg><use href="#i-back"/></svg></button>
+              <select id="daysYear" aria-label="年份"></select>
+              <select id="daysMonth" aria-label="月份"></select>
+              <button type="button" class="icon-button" id="daysNext" title="下个月" aria-label="下个月"><svg><use href="#i-next"/></svg></button>
+            </div>
+            <div class="month-grid" id="monthGrid"></div>
+            <p class="month-total" id="monthTotal"></p>
+            <div class="organizer" id="organizer" aria-live="polite"></div>
+          </div>
+        </div>
+        <div class="chat">
+          <header class="day-head">
+            <button type="button" class="icon-button" id="dayPrevious" title="前一个有消息的日子" aria-label="前一个有消息的日子"><svg><use href="#i-back"/></svg></button>
+            <div class="chat-title"><h2 id="dayTitle"></h2><p id="dayCount" aria-live="polite"></p></div>
+            <button type="button" class="icon-button" id="dayNext" title="后一个有消息的日子" aria-label="后一个有消息的日子"><svg><use href="#i-next"/></svg></button>
+            <button type="button" class="icon-button" id="dayMore" title="更多" aria-label="更多" aria-haspopup="menu"><svg><use href="#i-more"/></svg></button>
+          </header>
+          <div class="timeline" id="dayLetters" tabindex="0" aria-label="这一天的消息"></div>
+        </div>
+      </div>
+      <div class="memory" data-tab-of="memories" data-tab="favorites" hidden>
         <div class="memory-bar" id="favoriteBar"><div class="chips" id="favoriteKinds" role="group" aria-label="类型"></div><button type="button" class="link" id="favoriteOriginals" title="收藏的照片默认只留一张小图">把照片都存成原图</button></div>
         <div class="scroll" id="favoriteScroll"><div class="article-lines" id="favoriteArticles"></div><div id="favoriteLetters"></div></div>
       </div>
@@ -215,9 +202,10 @@
       <div class="side">
         <header class="side-head" data-drag>
           <h1>博客</h1>
+          <button type="button" class="icon-button" id="blogFind" title="搜索（Ctrl+F）" aria-label="搜索" aria-pressed="false"><svg><use href="#i-search"/></svg></button>
           <button type="button" class="icon-button" id="blogMore" title="更多" aria-label="更多"><svg><use href="#i-more"/></svg></button>
         </header>
-        <label class="search" id="blogSearchBox"><svg><use href="#i-search"/></svg><input id="blogSearch" type="search" placeholder="找标题或正文" aria-label="找标题或正文"></label>
+        <label class="search" id="blogSearchBox" hidden><svg><use href="#i-search"/></svg><input id="blogSearch" type="search" placeholder="找标题或正文" aria-label="找标题或正文"></label>
         <div class="shelf-tools" id="blogTools">
           <select id="blogChoice" aria-label="成员"></select>
           <div class="chips" id="blogChips"></div>
@@ -241,9 +229,10 @@
             <button type="button" data-view="list">最新</button>
             <button type="button" data-view="schedule">日程</button>
           </div>
+          <button type="button" class="icon-button" id="newsFind" title="搜索（Ctrl+F）" aria-label="搜索" aria-pressed="false"><svg><use href="#i-search"/></svg></button>
           <button type="button" class="icon-button" id="newsMore" title="更多" aria-label="更多"><svg><use href="#i-more"/></svg></button>
         </header>
-        <label class="search" id="newsSearchBox"><svg><use href="#i-search"/></svg><input id="newsSearch" type="search" placeholder="找标题或正文" aria-label="找标题或正文"></label>
+        <label class="search" id="newsSearchBox" hidden><svg><use href="#i-search"/></svg><input id="newsSearch" type="search" placeholder="找标题或正文" aria-label="找标题或正文"></label>
         <div class="shelf-tools" id="newsTools">
           <select id="newsChoice" aria-label="类别"></select>
           <div class="chips" id="newsChips"></div>
@@ -450,450 +439,289 @@
       <div class="side">
         <header class="side-head" data-drag><h1>设置</h1></header>
         <nav class="side-list" data-tabs="settings" aria-label="设置">
-          <button type="button" data-tab="account"><svg><use href="#i-person"/></svg>账号</button>
-          <button type="button" data-tab="receive"><svg><use href="#i-inbox"/></svg>接收消息</button>
-          <button type="button" data-tab="translation"><svg><use href="#i-translate"/></svg>翻译</button>
-          <button type="button" data-tab="blog"><svg><use href="#i-blog"/></svg>博客和新闻</button>
-          <h2>Telegram 推送</h2>
-          <button type="button" data-tab="bot"><svg><use href="#i-telegram"/></svg>Telegram 连接</button>
-          <button type="button" data-tab="routing"><svg><use href="#i-split"/></svg>分流与日报</button>
-          <button type="button" data-tab="template"><svg><use href="#i-text"/></svg>消息格式</button>
-          <button type="button" data-tab="console"><svg><use href="#i-remote"/></svg>远程控制台</button>
-          <button type="button" data-tab="records"><svg><use href="#i-history"/></svg>发送记录</button>
-          <h2>QQ 推送</h2>
-          <button type="button" data-tab="qq"><svg><use href="#i-chat"/></svg>QQ 机器人</button>
-          <hr>
-          <button type="button" data-tab="app"><svg><use href="#i-info"/></svg>程序</button>
+          <button type="button" data-tab="account"><svg><use href="#i-person"/></svg><span><b>账号</b><small id="aboutAccount"></small></span></button>
+          <button type="button" data-tab="receive"><svg><use href="#i-inbox"/></svg><span><b>接收和提醒</b><small id="aboutReceive"></small></span></button>
+          <button type="button" data-tab="translate"><svg><use href="#i-translate"/></svg><span><b>翻译</b><small id="aboutTranslate"></small></span></button>
+          <button type="button" data-tab="forward"><svg><use href="#i-telegram"/></svg><span><b>转发</b><small id="aboutForward"></small></span></button>
+          <button type="button" data-tab="app"><svg><use href="#i-settings"/></svg><span><b>程序</b><small id="aboutApp"></small></span></button>
         </nav>
       </div>
       <div class="panels scroll">
+
         <div class="tab panel" data-tab-of="settings" data-tab="account">
           <h1>账号</h1>
-          <p class="lead">每个站点只需登录一次，之后会自动保持登录。登录在单独的窗口里进行，完成后关闭那个窗口就行。</p>
-          <div class="accounts" aria-labelledby="tokenMaintenanceHeading" role="group">
-            <h2 class="sr-only" id="tokenMaintenanceHeading">Message 账号</h2>
-            <div class="account" data-account="nogizaka"><strong>乃木坂46</strong><span id="accountNogizaka">读取中</span><button class="btn" id="loginNogizakaTokenBtn" type="button">登录乃木坂46</button></div>
-            <div class="account" data-account="hinatazaka"><strong>日向坂46</strong><span id="accountHinatazaka">读取中</span><button class="btn" id="loginHinatazakaTokenBtn" type="button">登录日向坂46</button></div>
+          <p class="lead">每个站点只需登录一次，之后会自动保持登录。</p>
+          <div class="accounts">
+            <div class="account" data-world="nogizaka" data-account="nogizaka"><strong>乃木坂46</strong><span data-account-state></span><button class="btn" type="button" data-login="nogizaka">登录</button></div>
+            <div class="account" data-world="hinatazaka" data-account="hinatazaka"><strong>日向坂46</strong><span data-account-state></span><button class="btn" type="button" data-login="hinatazaka">登录</button></div>
           </div>
-          <section class="group">
-            <header><h2>保持登录</h2></header>
+          <details class="group">
+            <summary>更多选项</summary>
             <div class="rows">
               <label class="setting">
-                <span class="setting-name">自动保持登录<small>登录快到期时在后台续期</small></span>
-                <span class="switch"><input id="tokenMaintenanceEnabled" type="checkbox" role="switch"><i></i></span>
-              </label>
-              <label class="setting">
-                <span class="setting-name">包括乃木坂46</span>
-                <span class="switch"><input id="tokenMaintenanceNogizakaEnabled" type="checkbox" role="switch" checked><i></i></span>
-              </label>
-              <label class="setting">
-                <span class="setting-name">包括日向坂46</span>
-                <span class="switch"><input id="tokenMaintenanceHinatazakaEnabled" type="checkbox" role="switch" checked><i></i></span>
-              </label>
-              <label class="setting">
-                <span class="setting-name">续期成功后发送私人通知<small>通过 Telegram 发给自己</small></span>
-                <span class="switch"><input id="tokenMaintenanceNotifySuccess" type="checkbox" role="switch" checked><i></i></span>
+                <span class="setting-name">自动保持登录<small>快到期时在后台续期，不用再输入密码</small></span>
+                <span class="switch"><input id="keepSignedIn" type="checkbox" role="switch"><i></i></span>
               </label>
               <div class="setting">
-                <label class="setting-name" for="tokenMaintenanceMinutes">提前续期<small>到期前 5 到 60 分钟</small></label>
-                <span class="with-unit"><input id="tokenMaintenanceMinutes" type="number" min="5" max="60" step="1" value="15">分钟</span>
+                <span class="setting-name">现在续期<small id="renewState"></small></span>
+                <span class="with-unit"><button class="btn secondary" type="button" data-renew="nogizaka">乃木坂46</button><button class="btn secondary" type="button" data-renew="hinatazaka">日向坂46</button></span>
               </div>
-            </div>
-            <div class="actions">
-              <button class="btn" id="saveTokenMaintenanceBtn" type="button">保存</button>
-              <button class="btn secondary" id="refreshNogizakaTokenBtn" type="button">乃木坂立即续期</button>
-              <button class="btn secondary" id="refreshHinatazakaTokenBtn" type="button">日向坂立即续期</button>
-              <button class="btn secondary" id="refreshTokenMaintenanceBtn" type="button">刷新状态</button>
-            </div>
-            <div class="ai-status" id="tokenMaintenanceStatus">正在读取账号状态...</div>
-          </section>
-          <details class="group">
-            <summary>登录不了？手动填写 Token</summary>
-            <div class="rows">
-              <div class="setting tall">
-                <label class="setting-name" for="messageToken">当前团体的 Bearer Token</label>
-                <input id="messageToken" type="password" autocomplete="off" placeholder="粘贴 Bearer 后面的 Token">
+              <div class="setting">
+                <label class="setting-name" for="messageToken">手动填写 Token<small>窗口里登录不了的时候才需要，用于左上角正选着的团体</small></label>
+                <span class="with-unit"><input id="messageToken" type="password" autocomplete="off" placeholder="Bearer 后面的内容"><button class="btn secondary" id="connectMessageBtn" type="button">连接</button></span>
               </div>
-              <label class="setting">
-                <span class="setting-name">记住手动填写的 Token<small>仅限个人设备</small></span>
-                <span class="switch"><input id="rememberMessageToken" type="checkbox" role="switch"><i></i></span>
-              </label>
-            </div>
-            <div class="actions">
-              <button class="btn" id="connectMessageBtn" type="button">连接账号</button>
-              <button class="btn danger" id="forgetMessageTokenBtn" type="button" disabled>删除已保存 Token</button>
             </div>
           </details>
         </div>
+
         <div class="tab panel" data-tab-of="settings" data-tab="receive" hidden>
-          <h1>接收消息</h1>
+          <h1>接收和提醒</h1>
           <section class="group">
+            <header><h2>自动保存到这台电脑</h2></header>
             <div class="rows">
               <label class="setting">
-                <span class="setting-name">自动接收新消息<small>已登录站点里全部付费订阅的新消息会自动保存到这台电脑，关闭窗口后也会在托盘里继续。</small></span>
+                <span class="setting-name">成员消息<small id="receiveState"></small></span>
                 <span class="switch"><input id="receiveSwitch" type="checkbox" role="switch"><i></i></span>
               </label>
               <label class="setting">
-                <span class="setting-name">新消息通知<small>收到新消息时在桌面右下角提醒。</small></span>
-                <span class="switch"><input id="notifySwitch" type="checkbox" role="switch"><i></i></span>
+                <span class="setting-name">博客和官方新闻<small id="siteState"></small></span>
+                <span class="switch"><input id="siteEnabled" type="checkbox" role="switch"><i></i></span>
               </label>
-              <div class="setting">
-                <label class="setting-name" for="quietSwitch">勿扰时段<small>这段时间里照常接收，只是不弹出通知。想单独关掉某位成员，可以在成员列表里点右键。</small></label>
-                <span class="with-unit" id="quietHours"><select id="quietFrom" aria-label="开始时间"></select>到<select id="quietUntil" aria-label="结束时间"></select></span>
-                <span class="switch"><input id="quietSwitch" type="checkbox" role="switch"><i></i></span>
-              </div>
               <label class="setting" id="startupSetting" hidden>
-                <span class="setting-name">开机后自动在后台接收<small>登录 Windows 后只出现托盘图标，不打开窗口，也不影响正在用的其他程序。</small></span>
+                <span class="setting-name">开机后在后台接收<small>只出现托盘图标，不打开窗口</small></span>
                 <span class="switch"><input id="startupSwitch" type="checkbox" role="switch"><i></i></span>
               </label>
             </div>
           </section>
-          <details class="group">
-            <summary>运行状态与手动操作</summary>
-            <div class="actions">
-              <button class="btn secondary" id="runWatchNowBtn" type="button">立即检查一次</button>
-              <button class="btn secondary" id="startWatchBtn" type="button">启动后台线程</button>
-              <button class="btn danger" id="stopWatchBtn" type="button">停止后台线程</button>
-              <button class="btn secondary" id="refreshWatchBtn" type="button">刷新状态</button>
-            </div>
-            <div class="ai-status" id="watchStatus">正在读取后台状态...</div>
-          </details>
-        </div>
-        <div class="tab panel" data-tab-of="settings" data-tab="translation" hidden>
-          <h1>翻译</h1>
-          <p class="lead">需要自己的 API Key。Key 只保存在这台电脑上。</p>
           <section class="group">
-            <div class="rows">
-              <div class="setting">
-                <label class="setting-name" for="apiProvider">服务</label>
-                <select id="apiProvider">
-                  <option value="openai">OpenAI（翻译 + 图片识别）</option>
-                  <option value="deepseek">DeepSeek（翻译）</option>
-                </select>
-              </div>
-              <div class="setting">
-                <label class="setting-name" for="ocrModel">模型</label>
-                <input id="ocrModel" value="gpt-5.4-mini">
-              </div>
-              <div class="setting">
-                <label class="setting-name" id="apiKeyLabel" for="openaiKey">OpenAI API Key（本机保存）</label>
-                <input id="openaiKey" type="password" autocomplete="off" placeholder="sk-...">
-              </div>
-            </div>
-            <div class="actions">
-              <button class="btn" id="saveKeyBtn" type="button">保存 Key</button>
-              <button class="btn secondary" id="saveWatchTranslationBtn" type="button">用它自动翻译新消息</button>
-              <button class="btn danger" id="forgetKeyBtn" type="button">删除 Key</button>
-            </div>
-            <div class="ai-status" id="translationStatus"></div>
-          </section>
-        </div>
-        <div class="tab panel" data-tab-of="settings" data-tab="blog" hidden>
-          <h1>博客和新闻</h1>
-          <p class="lead">通过 RSS 服务器读取两个团体的成员博客和官方新闻。第一次只把现有的文章收进来，不会弹通知，也不会转发。</p>
-          <section class="group">
+            <header><h2>桌面提醒</h2></header>
             <div class="rows">
               <label class="setting">
-                <span class="setting-name">接收博客和新闻<small id="siteState" aria-live="polite"></small></span>
-                <span class="switch"><input id="siteEnabled" type="checkbox" role="switch"><i></i></span>
+                <span class="setting-name">有新内容时提醒<small>也会在自己成员的生日当天提醒</small></span>
+                <span class="switch"><input id="notifySwitch" type="checkbox" role="switch"><i></i></span>
               </label>
-              <div class="setting">
-                <label class="setting-name" for="siteInterval">检查更新</label>
-                <span class="with-unit"><button class="btn secondary" id="siteCheck" type="button">现在检查</button><select id="siteInterval"></select></span>
-              </div>
-            </div>
-          </section>
-          <section class="group">
-            <header><h2>收到新文章以后</h2></header>
-            <div class="matrix rows" id="siteMatrix"></div>
-            <div class="rows">
               <label class="setting">
-                <span class="setting-name">只通知和我的成员有关的<small>博客看作者，新闻看有没有提到。其他文章照常收进来</small></span>
+                <span class="setting-name">博客和新闻只提醒我的成员<small>其他文章照常收进来</small></span>
                 <span class="switch"><input id="siteSubscribed" type="checkbox" role="switch"><i></i></span>
               </label>
+              <div class="setting">
+                <label class="setting-name" for="quietSwitch">勿扰时段</label>
+                <span class="with-unit"><span class="with-unit" id="quietHours"><select id="quietFrom" aria-label="开始时间"></select>到<select id="quietUntil" aria-label="结束时间"></select></span>
+                <span class="switch"><input id="quietSwitch" type="checkbox" role="switch"><i></i></span></span>
+              </div>
             </div>
-            <p class="hint">没有打开翻译的文章，读的时候也可以单独翻译。发到 Telegram 和 QQ 前，要先在对应的设置里连接好。</p>
+            <p class="hint">只想安静某一位成员，在成员列表里点右键。</p>
           </section>
-          <section class="group">
-            <header><h2>RSS 服务器</h2></header>
+          <details class="group">
+            <summary>更多选项</summary>
             <div class="rows">
               <div class="setting">
-                <label class="setting-name" for="siteServer">地址<small>RSSHub 服务器，换了也不会重复收旧文章</small></label>
-                <input id="siteServer" placeholder="https://rsshub.example.com">
+                <span class="setting-name">RSS 服务器<small id="siteServerName"></small></span>
+                <button class="btn secondary" id="siteServerChange" type="button">更改</button>
               </div>
               <div class="setting">
-                <label class="setting-name" for="siteKey">访问密钥</label>
-                <input id="siteKey" type="password" autocomplete="off">
+                <label class="setting-name" for="siteInterval">检查博客和新闻</label>
+                <span class="with-unit"><button class="btn secondary" id="siteCheck" type="button">现在检查</button><select id="siteInterval"></select></span>
               </div>
-              <div class="setting tall">
-                <label class="setting-name" for="siteExtra">另外的 RSS 地址<small>一般不用填，每行一个完整地址</small></label>
-                <textarea id="siteExtra" class="short" rows="2"></textarea>
-              </div>
-            </div>
-            <div class="actions">
-              <button class="btn" id="siteSave" type="button">保存</button>
-              <button class="btn secondary" id="siteTry" type="button">试一下这个服务器</button>
-            </div>
-            <div class="site-results" id="siteResults" aria-live="polite"></div>
-          </section>
-          <section class="group">
-            <header><h2>照片</h2></header>
-            <div class="rows">
               <div class="setting">
-                <label class="setting-name" for="sitePictures">新文章里的照片<small>收藏的文章总会留一份小图</small></label>
+                <label class="setting-name" for="sitePictures">文章里的照片<small>收藏的文章总会留一份小图</small></label>
                 <select id="sitePictures">
                   <option value="online">看的时候再读，不保存</option>
                   <option value="small">保存小图</option>
                   <option value="original">保存原图</option>
                 </select>
               </div>
-              <label class="setting">
-                <span class="setting-name">把新博客排成长图<small>发到 Telegram 时用长图代替照片</small></span>
-                <span class="switch"><input id="sitePng" type="checkbox" role="switch"><i></i></span>
-              </label>
+            </div>
+            <div class="matrix rows" id="siteMatrix"></div>
+            <div class="site-records rows" id="siteRecords"></div>
+          </details>
+        </div>
+
+        <div class="tab panel" data-tab-of="settings" data-tab="translate" hidden>
+          <h1>翻译</h1>
+          <p class="lead">用自己的 API Key 翻译。Key 加密保存在这台电脑上。</p>
+          <section class="group">
+            <div class="rows">
               <div class="setting">
-                <label class="setting-name" for="siteTheme">长图样式</label>
-                <select id="siteTheme">
-                  <option value="official">官网风格</option>
-                  <option value="violet">乃木坂紫</option>
-                  <option value="sakura">樱花</option>
-                  <option value="ink">墨色</option>
+                <label class="setting-name" for="apiProvider">翻译服务</label>
+                <select id="apiProvider">
+                  <option value="deepseek">DeepSeek</option>
+                  <option value="openai">OpenAI（还能识别截图）</option>
                 </select>
               </div>
+              <div class="setting">
+                <label class="setting-name" for="openaiKey">API Key</label>
+                <span class="with-unit"><input id="openaiKey" type="password" autocomplete="off" placeholder="sk-..."><button class="btn" id="saveKeyBtn" type="button">保存并试一下</button></span>
+              </div>
             </div>
+            <p class="said" id="translationStatus" aria-live="polite"></p>
           </section>
-          <section class="group">
-            <header><h2>最近处理的文章</h2></header>
-            <div class="site-records" id="siteRecords" aria-live="polite"></div>
-          </section>
-        </div>
-        <div class="tab panel" data-tab-of="settings" data-tab="bot" hidden>
-          <h1>Telegram 连接</h1>
-          <p class="lead">把消息自动转发到自己的 Telegram 频道或私聊。不使用 Telegram 可以跳过。</p>
-          <section class="group">
+          <section class="group" id="translateChoices">
+            <header><h2>自动翻译</h2></header>
             <div class="rows">
-              <div class="setting tall">
-                <label class="setting-name" for="telegramBotToken">Bot Token</label>
-                <input id="telegramBotToken" type="password" autocomplete="off" placeholder="留空则使用 config.local.json">
-              </div>
-              <div class="setting tall">
-                <label class="setting-name" for="telegramChatId">Chat ID 或频道用户名<small>可以填写多个，用逗号分隔</small></label>
-                <input id="telegramChatId" type="text" autocomplete="off" placeholder="例如 @channelname, 123456789">
-                <div class="chips" id="telegramChatOptions" role="group" aria-label="最近会话"></div>
-              </div>
-              <label class="setting">
-                <span class="setting-name">在本程序中保存 Bot Token 和目标列表<small>仅限个人设备</small></span>
-                <span class="switch"><input id="rememberTelegramConfig" type="checkbox" role="switch"><i></i></span>
-              </label>
-              <label class="setting">
-                <span class="setting-name">手动抓取后自动同步</span>
-                <span class="switch"><input id="autoSyncTelegram" type="checkbox" role="switch"><i></i></span>
-              </label>
-              <label class="setting">
-                <span class="setting-name">禁止转发和保存<small>发到 Telegram 的内容不能被转发或保存</small></span>
-                <span class="switch"><input id="protectTelegramContent" type="checkbox" role="switch" checked><i></i></span>
-              </label>
+              <label class="setting"><span class="setting-name">成员消息</span><span class="switch"><input id="translateMessages" type="checkbox" role="switch"><i></i></span></label>
+              <label class="setting"><span class="setting-name">成员博客<small data-source-note></small></span><span class="switch"><input data-source-kind="blog" data-source-flag="translate" type="checkbox" role="switch"><i></i></span></label>
+              <label class="setting"><span class="setting-name">官方新闻<small data-source-note></small></span><span class="switch"><input data-source-kind="news" data-source-flag="translate" type="checkbox" role="switch"><i></i></span></label>
             </div>
-            <div class="actions">
-              <button class="btn" id="testTelegramBtn" type="button">测试连接</button>
-              <button class="btn secondary" id="loadTelegramChatsBtn" type="button">读取最近会话</button>
-              <button class="btn danger" id="forgetTelegramBtn" type="button">删除已保存配置</button>
-            </div>
-            <div class="ai-status" id="telegramStatus">填写 Bot Token 和至少一个目标后测试连接。测试不会发送消息。</div>
+            <p class="hint">关着的也可以在读的时候单独翻译。</p>
           </section>
-          <section class="group">
-            <header><h2>全自动同步</h2></header>
-            <p class="hint">自动发现两个站点全部付费且有效的订阅，抓取后保存媒体、翻译并发送到全部 Telegram 目标。需要先填写上面的 Bot，以及“设置 → 翻译”里的 API Key。</p>
-            <div class="actions">
-              <button class="btn" id="enableAutoSubscribedBtn" type="button">启用全部订阅自动同步</button>
-            </div>
-          </section>
-        </div>
-        <div class="tab panel" data-tab-of="settings" data-tab="routing" hidden>
-          <h1>分流与日报</h1>
-          <p class="lead">抓取内容、后台通知、Token 提醒和每日报告可以发到不同的地方。</p>
-          <section class="group">
-            <header><h2 id="telegramRoutingHeading">发到哪里</h2></header>
+          <details class="group">
+            <summary>更多选项</summary>
             <div class="rows">
               <div class="setting">
-                <label class="setting-name" for="telegramContentTargets">抓取内容<small>成员文字、图片、视频和译文只发送到这里</small></label>
-                <input id="telegramContentTargets" type="text" autocomplete="off" placeholder="例如 @example_channel">
+                <label class="setting-name" for="ocrModel">模型</label>
+                <input id="ocrModel">
               </div>
               <div class="setting">
-                <label class="setting-name" for="telegramNotificationTargets">后台系统通知<small>启动状态、Token 失效、连续失败等</small></label>
-                <input id="telegramNotificationTargets" type="text" autocomplete="off" placeholder="例如 123456789">
-              </div>
-              <div class="setting">
-                <label class="setting-name" for="telegramTokenWarningTargets">Token 即将过期提醒</label>
-                <input id="telegramTokenWarningTargets" type="text" autocomplete="off" placeholder="例如 123456789">
-              </div>
-              <div class="setting">
-                <label class="setting-name" for="telegramReportTargets">每日报告</label>
-                <input id="telegramReportTargets" type="text" autocomplete="off" placeholder="例如 123456789">
+                <span class="setting-name">不再翻译</span>
+                <button class="btn danger" id="forgetKeyBtn" type="button">删除 API Key</button>
               </div>
             </div>
-          </section>
-          <section class="group">
-            <header><h2>日报</h2></header>
-            <div class="rows">
-              <label class="setting">
-                <span class="setting-name">每日运行报告</span>
-                <span class="switch"><input id="telegramDailyReportEnabled" type="checkbox" role="switch" checked><i></i></span>
-              </label>
-              <div class="setting">
-                <label class="setting-name" for="telegramDailyReportTime">发送时间<small>北京时间，统计前一日 12:00 至当日 12:00</small></label>
-                <input id="telegramDailyReportTime" class="narrow" value="12:00" disabled>
-              </div>
-            </div>
-            <div class="actions">
-              <button class="btn" id="saveTelegramRoutingBtn" type="button">保存分流设置</button>
-              <button class="btn secondary" id="sendDueDailyReportBtn" type="button">检查并补发日报</button>
-              <button class="btn secondary" id="refreshTelegramRoutingBtn" type="button">刷新状态</button>
-            </div>
-            <div class="ai-status" id="telegramRoutingStatus">正在读取分流和日报状态...</div>
-          </section>
-        </div>
-        <div class="tab panel" data-tab-of="settings" data-tab="template" hidden>
-          <h1>消息格式</h1>
-          <p class="lead">文字消息和图片/视频可以使用不同格式，保存后后台立即使用。</p>
-          <section class="group">
-            <header><h2 id="telegramTemplateHeading">推送格式模板</h2></header>
-            <div class="rows">
-              <label class="setting">
-                <span class="setting-name">启用自定义推送模板</span>
-                <span class="switch"><input id="telegramTemplateEnabled" type="checkbox" role="switch" checked><i></i></span>
-              </label>
-              <label class="setting">
-                <span class="setting-name">显示发布时间</span>
-                <span class="switch"><input id="telegramTemplateShowTimestamp" type="checkbox" role="switch" checked><i></i></span>
-              </label>
-              <label class="setting">
-                <span class="setting-name">显示中文译文</span>
-                <span class="switch"><input id="telegramTemplateShowTranslation" type="checkbox" role="switch" checked><i></i></span>
-              </label>
-              <label class="setting">
-                <span class="setting-name">保留日文原文</span>
-                <span class="switch"><input id="telegramTemplateShowOriginal" type="checkbox" role="switch" checked><i></i></span>
-              </label>
-              <div class="setting tall">
-                <label class="setting-name" for="telegramTextTemplate">文字消息模板</label>
-                <textarea id="telegramTextTemplate"></textarea>
-              </div>
-              <div class="setting tall">
-                <label class="setting-name" for="telegramMediaTemplate">图片 / 视频模板</label>
-                <textarea id="telegramMediaTemplate"></textarea>
-              </div>
-            </div>
-            <p class="hint pre">变量：{member_name} {published_at} {translated_text} {original_text} {message_type} {service_name} {media_count} {message_id}
-条件区块示例：{{#translation}}只有存在译文时显示{{/translation}}</p>
-            <div class="actions">
-              <button class="btn" id="saveTelegramTemplateBtn" type="button">保存模板</button>
-              <button class="btn secondary" id="restoreTelegramTemplateBtn" type="button">恢复默认</button>
-              <button class="btn secondary" id="testTelegramTemplateBtn" type="button">发送测试到个人目标</button>
-              <button class="btn secondary" id="refreshTelegramTemplateBtn" type="button">重新读取</button>
-            </div>
-            <div class="ai-status" id="telegramTemplateStatus">正在读取推送模板...</div>
-          </section>
-          <section class="group">
-            <header><h2>实时预览</h2>
-              <select id="telegramTemplatePreviewType" aria-label="预览类型">
-                <option value="text">文字</option>
-                <option value="photo">图片</option>
-                <option value="video">视频</option>
-              </select>
-            </header>
-            <div class="rows">
-              <p class="operation-copy selectable" id="telegramTemplatePreview" aria-live="polite">正在生成预览...</p>
-            </div>
-          </section>
-        </div>
-        <div class="tab panel" data-tab-of="settings" data-tab="console" hidden>
-          <h1>远程控制台</h1>
-          <p class="lead">在 Bot 私聊里发送 /panel 打开按钮菜单，出门在外也能管理后台。只有管理员能用，群组、频道和其他用户不能执行控制操作。</p>
-          <section class="group">
-            <header><h2 id="telegramConsoleHeading">Telegram Bot 按钮控制台</h2></header>
-            <div class="rows">
-              <div class="setting tall">
-                <label class="setting-name" for="telegramConsoleBotToken">控制台专用 Bot Token（可选）<small>仅当当前 Bot 已被其他程序轮询时需要</small></label>
-                <input id="telegramConsoleBotToken" type="password" autocomplete="off" placeholder="留空则使用当前推送 Bot">
-              </div>
-            </div>
-            <div class="actions">
-              <button class="btn" id="saveTelegramConsoleBotBtn" type="button">保存专用控制 Bot</button>
-              <button class="btn secondary" id="clearTelegramConsoleBotBtn" type="button">改回推送 Bot</button>
-              <button class="btn secondary" id="refreshTelegramConsoleBtn" type="button">刷新状态</button>
-            </div>
-            <div class="ai-status" id="telegramConsoleStatus">正在读取 Bot 控制台状态...</div>
-          </section>
-        </div>
-        <div class="tab panel" data-tab-of="settings" data-tab="records" hidden>
-          <h1>发送记录</h1>
-          <p class="lead">失败的消息会自动重试。“状态不明”表示 Telegram 可能已经收到，强制重试前请先到目标会话确认。移除发送记录后，同一条消息才允许再次发送。</p>
-            <div class="actions">
-              <button class="btn secondary" id="refreshOperationsBtn" type="button">刷新记录</button>
-            </div>
-            <div class="ai-status" id="operationsStatus">正在读取失败队列和投递记录...</div>
-          <section class="group">
-            <header><h2 id="failureQueueHeading">失败队列</h2><span class="operation-count" id="failureQueueCount">读取中</span></header>
-            <div class="operation-list" id="failureQueue" aria-live="polite"></div>
-          </section>
-          <section class="group">
-            <header><h2 id="deliveryLedgerHeading">Telegram 发送记录</h2><span class="operation-count" id="deliveryLedgerCount">读取中</span></header>
-            <div class="operation-list" id="deliveryLedger" aria-live="polite"></div>
-          </section>
-        </div>
-        <div class="tab panel" data-tab-of="settings" data-tab="qq" hidden>
-          <h1>QQ 机器人</h1>
-          <p class="lead">新消息会自动发到 QQ 群或私聊，由同一台电脑上的 AstrBot 连接 QQ 官方机器人。</p>
-          <div class="ai-status" id="qqState">正在读取状态...</div>
-          <details class="group" id="qqGuide">
-            <summary>怎么连接</summary>
-            <ol class="steps">
-              <li><b>准备 AstrBot</b>在电脑上安装并打开 AstrBot（4.26 或更新的版本）。</li>
-              <li><b>创建机器人</b>在 AstrBot 里点“机器人”→“创建机器人”，选“QQ 官方机器人（WebSocket）”和“扫码一键创建”，用手机 QQ 扫码后保存。</li>
-              <li><b>装上插件</b>先在这里保存插件文件，再到 AstrBot 的“插件”页点右下角的“+”，选“从文件安装”。<button class="btn secondary" id="qqPlugin" type="button">保存插件文件</button></li>
-              <li><b>加进群里</b>在手机 QQ 的机器人资料页点“添加到群聊”（需要是群主或管理员），再到群的机器人设置里打开“机器人主动在群聊内发言”。</li>
-              <li><b>订阅</b>在群里 @机器人 并发送“/坂道 订阅”，然后回到这里点“允许”。私聊机器人时直接发送同一句。</li>
-            </ol>
           </details>
-          <section class="group">
-            <header><h2>发送到</h2></header>
-            <div class="operation-list" id="qqChats" aria-live="polite"></div>
-          </section>
-          <section class="group">
-            <div class="rows">
-              <label class="setting">
-                <span class="setting-name">发送照片、视频和语音<small>关闭后只发送文字和译文。</small></span>
-                <span class="switch"><input id="qqMediaSwitch" type="checkbox" role="switch" checked><i></i></span>
-              </label>
-            </div>
-            <p class="hint">文字使用“消息格式”里的模板。没能发出的消息会自动重试；“状态不明”的请先在 QQ 里确认，再决定要不要重发。</p>
-          </section>
-          <section class="group">
-            <header><h2>发送记录</h2><span class="operation-count" id="qqCount"></span></header>
-            <div class="operation-list" id="qqRecords"></div>
-          </section>
         </div>
+
+        <div class="tab panel" data-tab-of="settings" data-tab="forward" hidden>
+          <header class="panel-head"><h1>转发</h1>
+            <div class="segmented" id="forwardTo" role="group" aria-label="转发到哪里"><button type="button" data-to="telegram">Telegram</button><button type="button" data-to="qq">QQ</button></div>
+          </header>
+          <div data-forward="telegram">
+            <section class="group" id="telegramForm">
+              <p class="lead">新消息会带着译文自动发到自己的频道或私聊。</p>
+              <ol class="steps">
+                <li><b>粘贴机器人的 Token</b>在 Telegram 里给 @BotFather 发送 /newbot，照着提示做，最后会收到一串 Token。
+                  <input id="telegramBotToken" type="password" autocomplete="off" placeholder="123456789:AA…" aria-label="机器人的 Token"></li>
+                <li><b>选择发到哪里</b>私聊：先给机器人发一句话。频道或群：把机器人加为管理员，再填写 @频道名。
+                  <span class="with-unit"><input id="telegramChatId" autocomplete="off" placeholder="@频道名，或点下面的名字" aria-label="发到哪里"><button class="btn secondary" id="loadTelegramChatsBtn" type="button">找一下</button></span>
+                  <div class="chips" id="telegramChatOptions" role="group" aria-label="最近的会话"></div></li>
+              </ol>
+              <div class="actions"><button class="btn" id="telegramConnect" type="button">连接</button><button class="btn secondary" id="telegramKeep" type="button" hidden>取消</button></div>
+              <p class="said" id="telegramStatus" aria-live="polite"></p>
+            </section>
+            <div id="telegramConnected" hidden>
+              <section class="group">
+                <div class="linked"><svg><use href="#i-check"/></svg><div><b id="telegramTargets"></b><small id="telegramBot"></small></div><button class="btn secondary" id="telegramMore" type="button" aria-haspopup="menu">更改</button></div>
+              </section>
+              <section class="group">
+                <header><h2>自动转发</h2></header>
+                <div class="rows">
+                  <label class="setting"><span class="setting-name">成员消息</span><span class="switch"><input id="telegramSend" type="checkbox" role="switch"><i></i></span></label>
+                  <label class="setting"><span class="setting-name">成员博客<small data-source-note></small></span><span class="switch"><input data-source-kind="blog" data-source-flag="telegram" type="checkbox" role="switch"><i></i></span></label>
+                  <label class="setting"><span class="setting-name">官方新闻<small data-source-note></small></span><span class="switch"><input data-source-kind="news" data-source-flag="telegram" type="checkbox" role="switch"><i></i></span></label>
+                  <label class="setting"><span class="setting-name">禁止再转发和保存<small>订阅内容只留给自己看</small></span><span class="switch"><input id="telegramProtect" type="checkbox" role="switch"><i></i></span></label>
+                </div>
+              </section>
+              <section class="group">
+                <header><h2>更多</h2></header>
+                <div class="rows folds">
+                  <details id="foldTemplate"><summary><span>消息格式<small>时间、译文和原文怎么排</small></span></summary>
+                    <div class="fold">
+                      <div class="checks">
+                        <label class="checkline"><input id="telegramTemplateShowTimestamp" type="checkbox"><span>发布时间</span></label>
+                        <label class="checkline"><input id="telegramTemplateShowTranslation" type="checkbox"><span>中文译文</span></label>
+                        <label class="checkline"><input id="telegramTemplateShowOriginal" type="checkbox"><span>日文原文</span></label>
+                        <label class="checkline"><input id="telegramTemplateEnabled" type="checkbox"><span>使用下面的模板</span></label>
+                      </div>
+                      <div class="field"><label for="telegramTextTemplate">文字消息</label><textarea id="telegramTextTemplate"></textarea></div>
+                      <div class="field"><label for="telegramMediaTemplate">照片和视频</label><textarea id="telegramMediaTemplate"></textarea></div>
+                      <p class="hint pre">可以用：{member_name} {published_at} {translated_text} {original_text} {message_type} {service_name} {media_count} {message_id}
+只在有译文时显示：{{#translation}}…{{/translation}}</p>
+                      <div class="field"><span class="field-name">预览</span><p class="template-preview selectable" id="telegramTemplatePreview" aria-live="polite"></p></div>
+                      <p class="said" id="telegramTemplateStatus" aria-live="polite"></p>
+                      <div class="actions"><button class="btn" id="saveTelegramTemplateBtn" type="button">保存</button><button class="btn secondary" id="testTelegramTemplateBtn" type="button">发一条试试</button><button class="btn secondary" id="restoreTelegramTemplateBtn" type="button">恢复默认</button></div>
+                    </div></details>
+                  <details id="foldPages"><summary><span>博客长图<small>用排好版的长图代替照片</small></span></summary>
+                    <div class="fold">
+                      <label class="checkline"><input id="sitePng" type="checkbox"><span>把新博客排成长图再发送</span></label>
+                      <div class="field"><label for="siteTheme">样式</label>
+                        <select id="siteTheme"><option value="official">官网风格</option><option value="violet">乃木坂紫</option><option value="sakura">樱花</option><option value="ink">墨色</option></select></div>
+                    </div></details>
+                  <details id="foldRouting"><summary><span>通知和日报<small>登录失效、运行状况发给谁</small></span></summary>
+                    <div class="fold">
+                      <div class="field"><label for="telegramNotificationTargets">出错或登录失效时通知</label><input id="telegramNotificationTargets" autocomplete="off" placeholder="自己的 Chat ID，留空就发到转发消息的地方"></div>
+                      <label class="checkline"><input id="telegramDailyReportEnabled" type="checkbox"><span>每天 12:00（北京时间）也发一份日报给上面的人</span></label>
+                      <p class="said" id="telegramRoutingStatus" aria-live="polite"></p>
+                      <div class="actions"><button class="btn" id="saveTelegramRoutingBtn" type="button">保存</button><button class="btn secondary" id="sendDueDailyReportBtn" type="button">补发日报</button></div>
+                    </div></details>
+                  <details id="foldConsole"><summary><span>用手机控制<small>私聊机器人，发送 /panel 打开菜单</small></span></summary>
+                    <div class="fold">
+                      <p class="said" id="telegramConsoleStatus"></p>
+                      <div class="field"><label for="telegramConsoleBotToken">另外用一个机器人（可选）<small>当前的机器人已被其他程序占用时才需要</small></label><input id="telegramConsoleBotToken" type="password" autocomplete="off" placeholder="Token"></div>
+                      <div class="actions"><button class="btn" id="saveTelegramConsoleBotBtn" type="button">保存</button><button class="btn secondary" id="clearTelegramConsoleBotBtn" type="button">不用另外的</button></div>
+                    </div></details>
+                  <details id="foldRecords"><summary><span>发送记录<small id="operationsStatus"></small></span></summary>
+                    <div class="fold">
+                      <div class="operation-list" id="failureQueue" aria-live="polite"></div>
+                      <div class="operation-list" id="deliveryLedger" aria-live="polite"></div>
+                    </div></details>
+                </div>
+              </section>
+            </div>
+          </div>
+          <div data-forward="qq" hidden>
+            <p class="lead">由同一台电脑上的 AstrBot 连接 QQ 官方机器人，新消息会自动发到群或私聊。</p>
+            <p class="said" id="qqState"></p>
+            <details class="group" id="qqGuide">
+              <summary>怎么连接</summary>
+              <ol class="steps">
+                <li><b>准备 AstrBot</b>在电脑上安装并打开 AstrBot（4.26 或更新的版本）。</li>
+                <li><b>创建机器人</b>在 AstrBot 里点“机器人”→“创建机器人”，选“QQ 官方机器人（WebSocket）”和“扫码一键创建”，用手机 QQ 扫码后保存。</li>
+                <li><b>装上插件</b>先在这里保存插件文件，再到 AstrBot 的“插件”页点右下角的“+”，选“从文件安装”。<button class="btn secondary" id="qqPlugin" type="button">保存插件文件</button></li>
+                <li><b>加进群里</b>在手机 QQ 的机器人资料页点“添加到群聊”（需要是群主或管理员），再到群的机器人设置里打开“机器人主动在群聊内发言”。</li>
+                <li><b>订阅</b>在群里 @机器人 并发送“/坂道 订阅”，然后回到这里点“允许”。私聊机器人时直接发送同一句。</li>
+              </ol>
+            </details>
+            <section class="group">
+              <header><h2>发送到</h2></header>
+              <div class="rows" id="qqChats" aria-live="polite"></div>
+            </section>
+            <section class="group">
+              <header><h2>自动转发</h2></header>
+              <div class="rows">
+                <label class="setting"><span class="setting-name">照片、视频和语音<small>关闭后成员消息只发文字和译文</small></span><span class="switch"><input id="qqMediaSwitch" type="checkbox" role="switch" checked><i></i></span></label>
+                <label class="setting"><span class="setting-name">成员博客<small data-source-note></small></span><span class="switch"><input data-source-kind="blog" data-source-flag="qq" type="checkbox" role="switch"><i></i></span></label>
+                <label class="setting"><span class="setting-name">官方新闻<small data-source-note></small></span><span class="switch"><input data-source-kind="news" data-source-flag="qq" type="checkbox" role="switch"><i></i></span></label>
+              </div>
+            </section>
+            <details class="group">
+              <summary>发送记录<span class="operation-count" id="qqCount"></span></summary>
+              <div class="operation-list" id="qqRecords"></div>
+            </details>
+          </div>
+        </div>
+
         <div class="tab panel" data-tab-of="settings" data-tab="app" hidden>
           <h1>程序</h1>
           <section class="group">
-            <header><h2>阅读</h2></header>
             <div class="rows">
               <div class="setting">
-                <label class="setting-name" for="nickname">你的昵称<small>消息原文里的 %%% 会显示成这个名字</small></label>
+                <span class="setting-name">外观</span>
+                <div class="segmented" id="appearance" role="group" aria-label="外观"><button type="button" data-look="light">浅色</button><button type="button" data-look="dark">深色</button><button type="button" data-look="system">跟随系统</button></div>
+              </div>
+              <div class="setting">
+                <label class="setting-name" for="nickname">你的昵称<small>消息里叫你名字的地方会显示成它</small></label>
                 <input id="nickname" maxlength="20" placeholder="成员怎么称呼你">
               </div>
             </div>
           </section>
           <section class="group">
-            <header><h2>本机数据</h2></header>
+            <header><h2>数据</h2></header>
             <div class="rows">
               <div class="setting">
-                <span class="setting-name">保存位置<small>消息、图片、视频和设置都在这台电脑上。只有你自己设置的翻译服务和 Telegram 会收到相应内容。</small></span>
-                <button class="btn secondary" id="openDataFolder" type="button" hidden>打开文件夹</button>
+                <span class="setting-name">备份<small id="backupState">消息、收藏和设置存成一个文件，不包括登录和 API Key</small></span>
+                <span class="with-unit"><button class="btn secondary" id="backupRestore" type="button">从备份恢复</button><button class="btn" id="backupSave" type="button">备份</button></span>
+              </div>
+              <div class="setting" id="folderSetting" hidden>
+                <span class="setting-name">保存位置<small>所有内容都只在这台电脑上</small></span>
+                <button class="btn secondary" id="openDataFolder" type="button">打开文件夹</button>
               </div>
             </div>
+            <input id="backupFile" type="file" accept=".zip" data-plain hidden>
           </section>
+          <details class="group" id="foldState">
+            <summary>运行状态</summary>
+            <div class="ai-status" id="watchStatus"></div>
+            <div class="actions"><button class="btn secondary" id="runWatchNowBtn" type="button">立即检查一次</button><button class="btn secondary" id="welcomeAgain" type="button">重新看一遍引导</button></div>
+          </details>
           <div class="about">
             <svg><use href="#logo"/></svg>
             <div><b>sakamichimsg <span id="appVersion"></span></b><p>粉丝自制的非官方软件，与乃木坂46、日向坂46 及其运营方无关。仅用于查看自己账号已订阅的内容。</p></div>
@@ -928,6 +756,8 @@
     <button type="button" class="viewer-step next" id="viewerNext" aria-label="下一张"><svg><use href="#i-next"/></svg></button>
   </div>
 
+  <div class="guide" id="guide" role="dialog" aria-label="开始使用" data-drag hidden></div>
+
   <dialog class="dialog" id="dialog">
     <form method="dialog">
       <h2 id="dialogTitle"></h2>
@@ -948,6 +778,8 @@
 
   <script src="/ui/widgets.js"></script>
   <script src="/ui/tools.js"></script>
+  <script src="/ui/settings.js"></script>
+  <script src="/ui/guide.js"></script>
   <script src="/ui/qq.js"></script>
   <script src="/ui/days.js"></script>
   <script src="/ui/memories.js"></script>

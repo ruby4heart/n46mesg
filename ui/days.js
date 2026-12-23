@@ -6,7 +6,9 @@ const SEARCH_RESULTS = 200;
 const OLDEST_YEAR = 2016;
 
 const days = {
-  month: "", day: "", group: "", counts: {}, query: "",
+  get group() { return memories.group; }, /* one member for the whole page */
+  set group(value) { memories.group = value; },
+  month: "", day: "", counts: {}, query: "",
   view: null, tried: new Set(), looking: "", organizer: null, storage: null
 };
 
@@ -15,7 +17,6 @@ const daysUrl = (path, values = {}) =>
   `${path}?${new URLSearchParams({ service: app.world, ...(days.group ? { group: days.group } : {}), ...values })}`;
 const today = () => tokyo(Date.now()).day;
 const niceDay = (day) => dayLabel(`${day}T12:00:00+09:00`);
-const daysMember = () => worldMembers().find((member) => String(member.group_id) === days.group);
 
 function fileSize(bytes) {
   if (bytes < 1024 * 1024) return `${Math.ceil(bytes / 1024)} KB`;
@@ -24,11 +25,6 @@ function fileSize(bytes) {
 }
 
 async function openDays() {
-  const select = $("daysMember");
-  select.replaceChildren(h("option", { value: "" }, "所有成员"), ...worldMembers().map((member) =>
-    h("option", { value: String(member.group_id) }, member.name)));
-  if (!daysMember()) days.group = "";
-  select.value = days.group;
   void refreshOrganizer(true);
   try {
     await loadCounts();
@@ -167,8 +163,7 @@ function drawDayHead() {
   const known = Object.keys(days.counts);
   $("dayPrevious").disabled = Boolean(days.query) || !known.some((day) => day < days.day);
   $("dayNext").disabled = Boolean(days.query) || !known.some((day) => day > days.day);
-  $("dayKeep").disabled = Boolean(days.query);
-  $("dayLookUp").disabled = Boolean(days.query) || Boolean(days.looking) || !app.connected.includes(app.world);
+  $("dayMore").disabled = Boolean(days.query);
 }
 
 function drawDay() {
@@ -266,7 +261,7 @@ async function chooseMedia() {
   for (const field of [photo, audio.input, video.input]) field.addEventListener("change", draw);
   void count();
   const confirmed = await askDialog({
-    title: `缓存${daysMember()?.name || "所有成员"}的照片`,
+    title: `缓存${memoriesMember()?.name || "所有成员"}的照片`,
     body: [
       h("p", {}, "没有缓存的照片平时也能看，会临时从官网读取。缓存后不联网也能看。"),
       h("div", { class: "choices" }, range, photo, audio.row, video.row), words
@@ -411,11 +406,14 @@ function connectDays() {
   $("daysMonth").addEventListener("change", jump);
   $("daysPrevious").addEventListener("click", () => moveMonth(-1));
   $("daysNext").addEventListener("click", () => moveMonth(1));
-  $("daysMember").addEventListener("change", (event) => { days.group = event.target.value; void openDays(); });
   $("dayPrevious").addEventListener("click", () => stepDay(-1));
   $("dayNext").addEventListener("click", () => stepDay(1));
-  $("dayLookUp").addEventListener("click", () => void lookUpDay(true));
-  $("dayKeep").addEventListener("click", () => void chooseMedia());
+  $("dayMore").addEventListener("click", (event) => menuBelow(event.currentTarget, [
+    { label: "回到今天", disabled: days.day === today(), run: () => void showDay(today()) },
+    { label: "去官网再查一次", disabled: Boolean(days.looking) || !app.connected.includes(app.world), run: () => void lookUpDay(true) },
+    "-",
+    { label: "缓存照片…", run: () => void chooseMedia() }
+  ]));
   let timer = 0;
   $("daysSearch").addEventListener("input", () => {
     window.clearTimeout(timer);

@@ -13,7 +13,11 @@ const NICKNAME_STORAGE = "sakamichimsg-nickname";
 const TIMELINE_PAGE = 40;
 const ALBUM_PAGE = 90;
 const COVER_PICTURES = 5;
-const PAGE_KEYS = ["home", "messages", "album", "blog", "studio", "settings", "days", "memories", "news"];
+const LAST_MEMBER_STORAGE = "sakamichimsg-last-member";
+const PAGE_KEYS = ["home", "messages", "blog", "news", "memories", "studio", "settings"];
+/* These two are tabs of the memories, next to the ones in memories.js. */
+const INSIDE = { album: "memories", days: "memories" };
+const MANY_MEMBERS = 8;
 const SLIDE_SECONDS = 4.5;
 const TOOLS_HIDE_AFTER = 2200;
 const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
@@ -105,8 +109,10 @@ function clock(seconds) {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
+/* The site puts the subscriber's nickname at this mark; without one it reads like the notifications. */
 function personalText(text) {
-  return app.nickname ? String(text).replaceAll("%%%", app.nickname) : String(text);
+  const written = String(text);
+  return written.replaceAll("%%%", app.nickname || (/[ぁ-ヶ]/.test(written) ? "あなた" : "你"));
 }
 
 function peekText(message) {
@@ -127,11 +133,12 @@ function toast(text, tone = "", action = null) {
   window.setTimeout(() => note.remove(), tone === "error" || action ? 6000 : 3200);
 }
 
-function askDialog({ title, body, ok = "确定" }) {
+function askDialog({ title, body, ok = "确定", cancel = true }) {
   const dialog = $("dialog");
   $("dialogTitle").textContent = title;
   $("dialogBody").replaceChildren(...[body].flat());
   $("dialogOk").textContent = ok;
+  $("dialogCancel").hidden = !cancel;
   return new Promise((resolve) => {
     dialog.returnValue = "cancel";
     dialog.addEventListener("close", () => resolve(dialog.returnValue === "ok"), { once: true });
@@ -165,29 +172,46 @@ function showTab(group, name) {
   if (group === "studio" && name === "blog" && !$("blogStudioFrame").src) {
     $("blogStudioFrame").src = $("blogStudioFrame").dataset.src;
   }
-  if (group === "settings" && name === "blog" && site.settings) void refreshSiteSettings();
 }
 
-function goTo(page, tab = "") {
+function goTo(wanted, tab = "") {
+  const place = wanted === "memories" ? tab || memories.place : wanted;
+  const page = INSIDE[place] ? place : wanted;
+  const shown = INSIDE[page] || page;
   if (app.viewer) closeViewer();
   stopMedia();
   app.page = page;
-  document.body.dataset.page = page;
   document.querySelectorAll(".page").forEach((section) => {
-    section.hidden = section.dataset.page !== page;
+    section.hidden = section.dataset.page !== shown;
   });
   document.querySelectorAll(".dock [data-goto]").forEach((button) => {
-    if (button.dataset.goto === page) button.setAttribute("aria-current", "page");
+    if (button.dataset.goto === shown) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
-  if (tab) showTab(page, tab);
+  if (shown === "memories") {
+    memories.place = place;
+    drawMemberChoice();
+    showTab("memories", place);
+  } else if (tab) showTab(page, tab);
   shadeButtons();
   if (page === "home") void renderHome();
   if (page === "album") void openAlbum();
   if (page === "days") void openDays();
-  if (page === "memories") void openMemories(tab || memories.tab);
+  if (page === "memories") void openMemories(place);
   if (page === "blog" || page === "news") void openSitePage(page);
-  if (page === "messages" && app.chat) markChatRead();
+  if (page === "settings") void refreshSettings().catch((error) => toast(error.message, "error"));
+  if (page === "messages") {
+    if (app.chat) markChatRead();
+    else openLastChat();
+  }
+}
+
+/* The member read last, so that the page never starts empty. */
+function openLastChat() {
+  const members = worldMembers().filter((member) => member.count);
+  const last = localStorage.getItem(`${LAST_MEMBER_STORAGE}-${app.world}`);
+  const member = members.find(({ group_id: id }) => String(id) === last) || members[0];
+  if (member) void openChat(member);
 }
 
 function setWorld(world) {
@@ -196,6 +220,7 @@ function setWorld(world) {
   app.world = world;
   localStorage.setItem(WORLD_STORAGE, world);
   document.body.dataset.world = world;
+  dressStudio($("blogStudioFrame").contentDocument);
   document.querySelectorAll("[data-world-choice]").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.worldChoice === world));
   });
@@ -211,19 +236,16 @@ function setWorld(world) {
     els.messageService.dispatchEvent(new Event("change"));
   }
   renderMembers();
-  if (app.page === "home") void renderHome();
-  if (app.page === "album") void openAlbum();
-  if (app.page === "days") void openDays();
-  if (app.page === "memories") void openMemories();
-  if (app.page === "blog" || app.page === "news") void openSitePage(app.page);
-  else void refreshSite(true).catch(() => {});
+  if (!app.loaded) return;
+  goTo(app.page, app.page === "memories" ? memories.place : "");
+  if (app.page !== "blog" && app.page !== "news") void refreshSite(true).catch(() => {});
 }
 
 /* The window buttons float on whatever is below them. */
 function shadeButtons() {
   const art = $("home").querySelector(".cover, .welcome");
   const onArt = app.page === "home" && Boolean(art) && $("homeScroll").scrollTop < art.offsetHeight - 34;
-  document.body.classList.toggle("on-dark", onArt || Boolean(app.viewer));
+  document.body.classList.toggle("on-dark", onArt || Boolean(app.viewer) || guide.open);
 }
 
 const worldMembers = () => app.members
@@ -233,11 +255,14 @@ const worldMembers = () => app.members
 /* ---------- library state ---------- */
 
 async function refreshLibrary() {
-  const data = await localApi("/api/library");
+  const [data, watch] = await Promise.all([localApi("/api/library"), localApi("/api/watch/status")]);
+  app.watch = watch;
+  renderReceiving();
   const before = JSON.stringify([app.members, app.connected, app.day]);
   app.day = today();
   app.members = data.members;
   app.connected = data.connected;
+  app.birthdays = data.birthdays || {};
   app.loaded = true;
   $("notifySwitch").checked = data.notifications;
   if (!$("quietHours").contains(document.activeElement)) showQuietHours(data.quiet_hours);
@@ -266,8 +291,10 @@ function renderReceiving() {
         : app.connected.length ? ["准备中", "准备接收"] : ["未登录", "登录后开始接收"];
   chip.lastElementChild.textContent = short;
   chip.dataset.hint = long;
+  chip.hidden = chip.classList.contains("on"); /* nothing to say while all is well */
   const toggle = $("receiveSwitch");
   if (!toggle.disabled) toggle.checked = enabled;
+  $("receiveState").textContent = receivingState();
 }
 
 function showQuietHours(quiet) {
@@ -345,9 +372,10 @@ function slopeArt() {
 }
 
 /* The newest pictures as slanted panels, with the greeting next to them. */
-function cover(title, words, action, pictures) {
+function cover(title, words, action, pictures, festive = false) {
   return h("header", { class: "cover", "data-drag": true },
     slopeArt(),
+    festive ? h("div", { class: "confetti", "aria-hidden": "true" }, Array.from({ length: 16 }, () => h("i"))) : null,
     h("div", { class: "strips" }, pictures.map((message, index) => {
       const name = memberName(message)?.name || "";
       return h("button", { type: "button", class: "strip", "aria-label": `${name} ${shortTime(message.published_at)}`, onclick: () => openViewer(pictures, index) },
@@ -357,18 +385,13 @@ function cover(title, words, action, pictures) {
     h("div", { class: "cover-words" }, h("h1", {}, title), h("p", {}, words), action));
 }
 
-function login(world, button) {
-  void requestTokenMaintenance(world, button, "login");
-  toast("请在弹出的窗口里登录，完成后关闭那个窗口");
-}
-
 function renderWelcome() {
   const world = WORLDS[app.world];
   const connected = app.connected.includes(app.world);
   const receiving = Boolean(app.watch?.settings?.enabled);
   const button = connected
     ? h("button", { type: "button", class: "btn", onclick: () => void setReceiving(true) }, "开始接收消息")
-    : h("button", { type: "button", class: "btn", onclick: (event) => login(app.world, event.currentTarget) }, `登录${world.name} Message`);
+    : h("button", { type: "button", class: "btn", onclick: () => openGuide(2) }, `登录${world.name} Message`);
   const waiting = connected && receiving;
   const more = site.overview?.blogs.length || site.overview?.news.length;
   return h("section", { class: `welcome ${more ? "with-more" : worldMembers().length ? "with-faces" : ""}`, "data-drag": true },
@@ -376,7 +399,7 @@ function renderWelcome() {
     slopeArt(),
     h("h1", {}, waiting ? "一切就绪，等第一条消息到来" : connected ? "登录好了" : "把每一条消息，留在自己身边"),
     h("p", {}, waiting
-      ? "新消息会自动出现在这里。想看以前的，可以打开成员，点右上角的时钟补抓。"
+      ? "新消息会自动出现在这里。想看以前的，可以打开成员，在右上角的菜单里补抓。"
       : connected
         ? "打开自动接收后，已订阅成员的文字、照片、视频和语音会保存到这台电脑，随时可以翻看。"
         : `用你自己的${world.name} Message 账号登录，已订阅的成员就会出现在这里。登录一次就好。`),
@@ -415,7 +438,7 @@ async function renderHome() {
   const archived = members.reduce((sum, member) => sum + member.count, 0);
   const home = $("home");
   if (!archived) {
-    const blocks = [upcomingBlock(), newsBlock(), blogBlock()].filter(Boolean);
+    const blocks = [blogBlock(), newsBlock(), upcomingBlock()].filter(Boolean);
     home.replaceChildren(renderWelcome(), ...(members.length || blocks.length ? [h("div", { class: "home" },
       members.length ? faces(members) : null,
       blocks.length ? h("div", { class: "home-columns" }, h("div", {}, blocks.slice(0, -1)), h("div", {}, blocks.at(-1))) : null)] : []));
@@ -423,8 +446,8 @@ async function renderHome() {
     return;
   }
   const [recent, photos, then] = await Promise.all([
-    localApi(`/api/library/messages?service=${world}&limit=7`),
-    localApi(`/api/library/messages?service=${world}&kind=photo,video&limit=${COVER_PICTURES + 6}`),
+    localApi(`/api/library/messages?service=${world}&limit=5`),
+    localApi(`/api/library/messages?service=${world}&kind=photo,video&limit=${COVER_PICTURES}`),
     thenBlock()
   ]);
   if (world !== app.world) return;
@@ -432,19 +455,21 @@ async function renderHome() {
   const photoCount = members.reduce((sum, member) => sum + member.counts.photo, 0);
   const today = tokyo(Date.now());
   const pictures = photos.messages.reverse().filter(previewOf);
-  const wall = pictures.slice(COVER_PICTURES);
   app.photos = pictures;
   const fresh = members.filter((member) => member.unread);
   const receiving = Boolean(app.watch?.settings?.enabled);
   const button = (label, run) => h("button", { type: "button", class: "btn", onclick: run }, label);
+  const born = birthdaysWithin(0, 0);
   home.replaceChildren(
     cover(
-      unread ? `${greetingText()}，有 ${unread} 条新消息` : greetingText(),
+      born.length ? `今天是${born.map(birthdayName).join("、")}的生日`
+        : unread ? `${greetingText()}，有 ${unread} 条新消息` : greetingText(),
       `东京时间 ${today.label} ${today.time}\n收着 ${archived} 条消息、${photoCount} 张照片`,
       app.watch && !receiving
         ? button("开始自动接收", () => void setReceiving(true))
         : fresh.length ? button("看新消息", () => void openChat(fresh[0])) : null,
-      pictures.slice(0, COVER_PICTURES)
+      pictures,
+      born.length > 0
     ),
     h("div", { class: "home" },
     faces(members),
@@ -454,17 +479,9 @@ async function renderHome() {
           h("header", {}, h("h2", {}, "最新消息"), h("button", { type: "button", class: "link", onclick: () => goTo("messages") }, "全部消息")),
           h("div", { class: "lines" }, recent.messages.reverse().map(messageNote))
         ),
-        newsBlock()
+        blogBlock()
       ),
-      h("div", {},
-        then,
-        upcomingBlock(),
-        blogBlock(),
-        wall.length ? h("section", { class: "home-block" },
-          h("header", {}, h("h2", {}, "最近的照片"), h("button", { type: "button", class: "link", onclick: () => goTo("album") }, "打开相册")),
-          h("div", { class: "photo-wall" }, wall.map((message, index) => mediaTile(message, () => openViewer(pictures, index + COVER_PICTURES))))
-        ) : null
-      )
+      h("div", {}, upcomingBlock(), then)
     ))
   );
   shadeButtons();
@@ -486,6 +503,7 @@ function renderMembers() {
   const needle = plainName($("memberFilter").value);
   const members = worldMembers();
   const shown = members.filter((member) => nameMatches(member, needle));
+  $("memberSearchBox").hidden = members.length < MANY_MEMBERS;
   $("memberList").replaceChildren(...shown.map((member) =>
     h("button", {
       type: "button", class: "member", role: "option", "data-member": member.group_id,
@@ -524,9 +542,8 @@ function closeChat() {
 async function openChat(member, messageId = 0) {
   if (!member) return;
   if (app.viewer) closeViewer();
-  if (app.page !== "messages") goTo("messages");
-  stopMedia();
   stopPicking();
+  localStorage.setItem(`${LAST_MEMBER_STORAGE}-${member.service_id}`, String(member.group_id));
   app.chat = {
     member, query: "", messages: [], senders: {}, hasOlder: false, hasNewer: false,
     loading: false, found: messageId, unreadFrom: member.unread
@@ -534,6 +551,8 @@ async function openChat(member, messageId = 0) {
   $("chatSearch").value = "";
   $("findBar").hidden = true;
   $("chatFind").setAttribute("aria-pressed", "false");
+  if (app.page === "messages") stopMedia();
+  else goTo("messages");
   $("chatBlank").hidden = true;
   $("chatHead").hidden = false;
   $("chatName").textContent = member.name;
@@ -860,8 +879,7 @@ async function fetchHistory() {
     ok: "开始补抓"
   });
   if (!confirmed) return;
-  const button = $("chatHistory");
-  button.disabled = true;
+  chat.fetching = true;
   let from = new Date(Date.now() - Number(range.value) * 86400000).toISOString();
   let total = 0;
   let failures = 0;
@@ -888,7 +906,7 @@ async function fetchHistory() {
   } catch (error) {
     toast(`补抓中断：${error.message}`, "error");
   } finally {
-    button.disabled = false;
+    chat.fetching = false;
   }
 }
 
@@ -899,7 +917,6 @@ function stopPicking() {
   app.picked.clear();
   $("timeline").classList.remove("picking");
   $("selectBar").hidden = true;
-  $("chatSelect").setAttribute("aria-pressed", "false");
   $("timeline").querySelectorAll(".picked").forEach((node) => node.classList.remove("picked"));
 }
 
@@ -907,7 +924,6 @@ function startPicking() {
   app.picking = true;
   $("timeline").classList.add("picking");
   $("selectBar").hidden = false;
-  $("chatSelect").setAttribute("aria-pressed", "true");
   renderPicked();
 }
 
@@ -1174,17 +1190,11 @@ function stepViewer(direction) {
 /* ---------- album ---------- */
 
 async function openAlbum() {
-  const members = worldMembers().filter((member) => member.count);
-  const select = $("albumMember");
-  const keep = app.album?.group || "";
-  select.replaceChildren(h("option", { value: "" }, "所有成员"), ...members.map((member) =>
-    h("option", { value: String(member.group_id) }, member.name)));
-  select.value = keep;
-  await loadAlbum(app.album?.kind || "photo,video", keep);
+  await loadAlbum(app.album?.kind || "photo,video");
 }
 
-async function loadAlbum(kind, group) {
-  const album = { kind, group, items: [], hasOlder: false, loading: false };
+async function loadAlbum(kind) {
+  const album = { kind, group: memories.group, items: [], hasOlder: false, loading: false };
   app.album = album;
   press($("albumKind"), "kind", kind);
   $("album").replaceChildren();
@@ -1269,8 +1279,18 @@ function memberMenu(member) {
     "-",
     { label: "看博客", run: () => openBlogOf(member.name, member.service_id) },
     { label: "看足迹", disabled: !member.count, run: () => openFootprint(member) },
-    { label: "只看照片和视频", disabled: !member.count, run: () => { app.album = { kind: "photo,video", group: String(member.group_id) }; goTo("album"); } },
-    { label: "补抓以前的消息…", run: () => void openChat(member).then(fetchHistory) }
+    { label: "只看照片和视频", disabled: !member.count, run: () => { memories.group = String(member.group_id); goTo("album"); } },
+    { label: "补抓以前的消息…", disabled: app.chat?.fetching, run: () => void openChat(member).then(fetchHistory) }
+  ];
+}
+
+function chatMenu() {
+  const { member, messages } = app.chat;
+  return [
+    { label: "按日期查找", run: () => openDaysOf(member, tokyo(messages.at(-1)?.published_at || Date.now()).day) },
+    { label: "挑几条做成图片", checked: app.picking, run: () => (app.picking ? stopPicking() : startPicking()) },
+    "-",
+    ...memberMenu(member).slice(3)
   ];
 }
 
@@ -1334,7 +1354,7 @@ function setMaximized(maximized) {
 async function initializeDesktop() {
   const api = window.pywebview?.api;
   if (!api?.frame) return;
-  $("openDataFolder").hidden = false;
+  $("folderSetting").hidden = false;
   $("openDataFolder").addEventListener("click", () => void api.open_data_folder());
   const frame = await api.frame();
   if (!frame) return;
@@ -1389,6 +1409,7 @@ function connectKeys() {
     if (event.key === "Escape") {
       if (app.viewer) closeViewer();
       else if (app.picking) stopPicking();
+      else if (site[app.page]?.kind && !$(`${app.page}SearchBox`).hidden) findInShelf(site[app.page], false);
       else if (!$("findBar").hidden) findInChat(false);
       return;
     }
@@ -1409,10 +1430,9 @@ function connectKeys() {
     else if (event.key.toLowerCase() === "k") openFinder();
     else if (event.key.toLowerCase() === "f" && !app.viewer) {
       if (app.page === "messages" && app.chat) findInChat(true);
-      else if (app.page === "messages") $("memberFilter").focus();
       else if (app.page === "days") $("daysSearch").focus();
-      else if (app.page === "blog" || app.page === "news") $(`${app.page}Search`).focus();
-      else return;
+      else if (app.page === "blog" || app.page === "news") findInShelf(site[app.page], true);
+      else openFinder();
     } else return;
     event.preventDefault();
   });
@@ -1425,8 +1445,8 @@ function connectEvents() {
     const world = event.target.closest("[data-world-choice]");
     if (world) setWorld(world.dataset.worldChoice);
     const tab = event.target.closest("[data-tabs] button");
-    if (tab) showTab(tab.parentElement.dataset.tabs, tab.dataset.tab);
-    if (tab?.closest(".page-memories")) void openMemories(tab.dataset.tab);
+    if (tab?.closest(".page-memories")) goTo("memories", tab.dataset.tab);
+    else if (tab) showTab(tab.closest("[data-tabs]").dataset.tabs, tab.dataset.tab);
   });
   $("memberFilter").addEventListener("input", renderMembers);
   $("textMode").addEventListener("click", (event) => {
@@ -1450,19 +1470,13 @@ function connectEvents() {
     if (app.chat?.hasNewer && timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 400) void loadNewer();
   }, { passive: true });
   $("toLatest").addEventListener("click", () => { app.chat.found = 0; void loadTimeline(); });
-  $("chatDays").addEventListener("click", () => {
-    const { member, messages } = app.chat;
-    openDaysOf(member, tokyo(messages.at(-1)?.published_at || Date.now()).day);
-  });
-  $("chatHistory").addEventListener("click", () => void fetchHistory());
-  $("chatSelect").addEventListener("click", () => (app.picking ? stopPicking() : startPicking()));
+  $("chatMore").addEventListener("click", (event) => menuBelow(event.currentTarget, chatMenu()));
   $("selectCancel").addEventListener("click", stopPicking);
   $("selectUse").addEventListener("click", () => sendToStudio([...app.picked.values()]));
 
   $("albumKind").addEventListener("click", (event) => {
-    if (event.target.dataset.kind) void loadAlbum(event.target.dataset.kind, app.album?.group || "");
+    if (event.target.dataset.kind) void loadAlbum(event.target.dataset.kind);
   });
-  $("albumMember").addEventListener("change", () => void loadAlbum(app.album.kind, $("albumMember").value));
   $("albumScroll").addEventListener("scroll", () => {
     const box = $("albumScroll");
     if (app.album?.hasOlder && box.scrollHeight - box.scrollTop - box.clientHeight < 600) void moreAlbum();
@@ -1498,12 +1512,7 @@ function connectEvents() {
   connectPlayer();
   connectFinder();
   connectSite();
-  $("nickname").addEventListener("input", () => {
-    app.nickname = $("nickname").value.trim();
-    localStorage.setItem(NICKNAME_STORAGE, app.nickname);
-    renderMembers();
-    redrawLetters();
-  });
+  connectSettings();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) markChatRead(); });
 }
 
@@ -1512,7 +1521,7 @@ async function start() {
   connectKeys();
   connectMenus(describeTarget);
   leaveBrowserBehind();
-  document.querySelectorAll('input[type="file"]').forEach(fileField);
+  document.querySelectorAll('input[type="file"]:not([data-plain])').forEach(fileField);
   [els.messageFrom, els.messageUntil].forEach(momentField);
   app.textMode = localStorage.getItem(TEXT_MODE_STORAGE) || "both";
   app.nickname = localStorage.getItem(NICKNAME_STORAGE) || "";
@@ -1533,17 +1542,17 @@ async function start() {
     app.wallpaper = await localApi("/api/app/wallpaper");
     await refreshSite(true);
     await refreshLibrary();
-    await refreshSiteSettings(true);
+    await refreshSettings();
   } catch (error) {
     toast(error.message, "error");
   }
   renderReceiving();
   goTo("home");
+  if (needsGuide()) openGuide();
   $("splash").classList.add("done");
   window.setInterval(() => {
     void refreshLibrary().then(() => refreshSite()).catch(() => {});
-    if ($("siteMatrix").offsetParent) void refreshSiteSettings();
-    if ($("qqChats").offsetParent) void refreshQq().catch(() => {});
+    if (app.page === "settings" || guide.open) void refreshSettings().catch(() => {});
   }, 5000);
 }
 

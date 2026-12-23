@@ -19,7 +19,7 @@ img, a { -webkit-user-drag: none; }
 
 .menu {
   position: fixed; z-index: 95; min-width: 176px; max-width: 320px; margin: 0; padding: 5px;
-  border: 1px solid #e4dee8; border-radius: 10px; background: #fff; color: #2b2430;
+  border: 1px solid var(--line, #e4dee8); border-radius: 10px; background: var(--card, #fff); color: var(--ink, #2b2430);
   font-size: 13px; line-height: 1.4; box-shadow: 0 10px 30px rgb(43 36 48 / .2); user-select: none;
 }
 .menu button {
@@ -27,19 +27,19 @@ img, a { -webkit-user-drag: none; }
   padding: 5px 12px 5px 28px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left;
 }
 .menu button.active { background: var(--tint, #f3e8f6); color: var(--accent-dark, #5d2370); }
-.menu button.danger { color: #bf3556; }
-.menu button.danger.active { background: #fbe9ee; }
+.menu button.danger { color: var(--danger, #bf3556); }
+.menu button.danger.active { background: var(--danger-soft, #fbe9ee); }
 .menu button:disabled { opacity: .4; }
 .menu button.checked { position: relative; }
 .menu button.checked::before {
   content: ""; position: absolute; left: 11px; top: 11px; width: 9px; height: 5px;
   border: solid currentColor; border-width: 0 0 1.7px 1.7px; transform: rotate(-45deg);
 }
-.menu kbd { color: #8a8291; font: inherit; font-size: 12px; }
-.menu hr { margin: 5px 10px; border: 0; border-top: 1px solid #ece7ef; }
+.menu kbd { color: var(--muted, #8a8291); font: inherit; font-size: 12px; }
+.menu hr { margin: 5px 10px; border: 0; border-top: 1px solid var(--line, #ece7ef); }
 
 .hint-bubble {
-  position: fixed; z-index: 96; max-width: 300px; padding: 5px 10px; border-radius: 7px; background: #2b2430; color: #fff;
+  position: fixed; z-index: 96; max-width: 300px; padding: 5px 10px; border-radius: 7px; background: var(--toast, #2b2430); color: #fff;
   font-size: 12px; line-height: 1.5; pointer-events: none;
 }
 .hint-bubble[hidden] { display: none; }

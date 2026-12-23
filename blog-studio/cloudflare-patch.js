@@ -14,11 +14,10 @@
     const apiKey = $("apiKey");
     const provider = $("provider");
     const model = $("model");
-    const clear = $("clearLocalButton");
     if (!rss || !apiKey || !provider || !model) return;
 
     loadDraft(rss, apiKey, provider, model);
-    bindDraft(rss, apiKey, provider, model, clear);
+    bindDraft(rss, apiKey, provider, model);
     patchTranslateFetch(provider, apiKey);
     patchOfficialTitleRow();
     patchCanvasRenderer();
@@ -46,7 +45,7 @@
     }
   }
 
-  function bindDraft(rss, _apiKey, provider, model, clear) {
+  function bindDraft(rss, _apiKey, provider, model) {
     const save = () => {
       try {
         localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify({
@@ -64,14 +63,6 @@
     provider.addEventListener("change", () => {
       if (model.dataset.touched !== "true") model.value = PROVIDER_MODELS[provider.value] || PROVIDER_MODELS.openai;
       save();
-    });
-    clear?.addEventListener("click", () => {
-      try { localStorage.removeItem(LOCAL_STORAGE_KEY); } catch {}
-      rss.value = DEFAULT_RSS_URL;
-      provider.value = "openai";
-      model.value = PROVIDER_MODELS.openai;
-      model.dataset.touched = "";
-      setStatus("本地记录已清除，RSS 已恢复默认。");
     });
   }
 
