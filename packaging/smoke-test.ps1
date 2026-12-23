@@ -67,9 +67,18 @@ try {
         $app.Refresh()
         if ($app.HasExited) { $problem = "Closing the window ended the background" }
         elseif (-not $problem) {
+            $reopened = Get-Date
             $null = Start-Process $exe -PassThru -Wait
-            # Until its page is there: an end in the middle of starting would be logged as a problem.
-            try { Wait-Until { (Get-Running | Where-Object Id -ne $app.Id).MainWindowTitle -and @(Select-String -SimpleMatch "GET /api/library " $log).Count -ge 2 } 60 "The window did not open again" } catch { $problem = $_ }
+            try {
+                Wait-Until { (Get-Running | Where-Object Id -ne $app.Id).MainWindowTitle } 30 "The window did not open again"
+                # The log notes every request only once, so look for the process that shows the page.
+                Wait-Until {
+                    Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
+                        Where-Object { $_.CommandLine -match "--type=renderer" -and $_.CreationDate -gt $reopened }
+                } 60 "The window that opened again shows no page"
+                # An end in the middle of starting would be logged as a problem.
+                Start-Sleep -Seconds 5
+            } catch { $problem = $_ }
         }
     }
     if (Test-Path $log) { Get-Content -Encoding utf8 $log | Write-Host }
