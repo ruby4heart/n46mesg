@@ -10,6 +10,8 @@ behind it needs many times the memory of everything else.
 from __future__ import annotations
 
 import argparse
+import os
+import sys
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -30,7 +32,11 @@ def main() -> int:
     if args.window:
         import main_window
 
-        return main_window.run(args.window)
+        code = main_window.run(args.window)
+        sys.stdout.flush()
+        # The thread that waits for commands never ends by itself, and it would
+        # keep the closed window and its memory in the process.
+        os._exit(code)
     import background
 
     return background.run(args.port, start_hidden=args.minimized or args.watch)

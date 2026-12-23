@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from app_paths import APP_NAME, DATA_ROOT
-from desktop_common import ICON_PATH, redirect_output, show_error
+from desktop_common import ICON_PATH, SHOW_AGAIN, redirect_output, show_error
 
 
 SHELL_COLOR = "#4b1a5c"  # shown until the page has painted its own background
@@ -96,6 +96,8 @@ class MainWindow:
         self.minimized = False
         self.hidden = False
         self.unfinished = False
+        self.closed = False
+        self.wanted_again = False
         self.frame: Any = None
         self.saved_file: Path | None = None
         self.placement = load_placement()
@@ -136,10 +138,14 @@ class MainWindow:
             return
         for line in commands:
             if line.strip() == b"show":
-                self.show()
+                if self.closed:
+                    self.wanted_again = True
+                else:
+                    self.show()
             elif line.strip() == b"quit":
                 break
-        self.quit()
+        if not self.closed:
+            self.quit()
 
     def _on_initialized(self, renderer: str) -> bool:
         # Without WebView2, pywebview would fall back to Internet Explorer.
@@ -217,6 +223,7 @@ class MainWindow:
     def _on_closing(self) -> bool:
         self._save_placement()
         if self.quitting or not self.unfinished or windows_is_shutting_down():
+            self.closed = True
             return True
         # Something is still being fetched, or a picture has not been saved.
         self.hidden = True
@@ -256,4 +263,4 @@ def run(url: str) -> int:
     if app.failed:
         offer_webview2()
         return 2
-    return 0
+    return SHOW_AGAIN if app.wanted_again else 0

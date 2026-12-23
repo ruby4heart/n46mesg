@@ -66,6 +66,10 @@ try {
         try { Wait-Until { $window.Refresh(); $window.HasExited } 20 "The window did not close" } catch { $problem = $_ }
         $app.Refresh()
         if ($app.HasExited) { $problem = "Closing the window ended the background" }
+        elseif (-not $problem) {
+            $null = Start-Process $exe -PassThru -Wait
+            try { Wait-Until { (Get-Running | Where-Object Id -ne $app.Id).MainWindowTitle } 30 "The window did not open again" } catch { $problem = $_ }
+        }
     }
     if (Test-Path $log) { Get-Content -Encoding utf8 $log | Write-Host }
     Stop-Process -InputObject $app -Force -ErrorAction SilentlyContinue

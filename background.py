@@ -20,7 +20,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 import autostart
 import server
 from app_paths import APP_NAME
-from desktop_common import ICON_PATH, redirect_output, show_error
+from desktop_common import ICON_PATH, SHOW_AGAIN, redirect_output, show_error
 from library import fill_nickname
 
 
@@ -131,6 +131,9 @@ class WindowProcess:
             process.stdin.close()
         except OSError:
             pass  # an unsent command
+        if code == SHOW_AGAIN:
+            self.show()
+            return
         if process is self.process:
             self.on_closed(code)
 

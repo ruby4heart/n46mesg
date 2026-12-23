@@ -11,6 +11,8 @@ from app_paths import APP_NAME, DATA_ROOT, RESOURCE_ROOT
 
 ICON_PATH = RESOURCE_ROOT / "assets" / "icon" / "sakamichimsg.ico"
 LOG_LIMIT = 5 * 1024 * 1024
+# Exit code of a window that was asked to show while it was closing.
+SHOW_AGAIN = 3
 
 
 def redirect_output(*, rotate: bool = True) -> None:

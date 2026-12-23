@@ -314,6 +314,64 @@ class WindowProcessTests(unittest.TestCase):
                 window.close()
             self.assertEqual(codes[0], 0)
 
+    # What pywebview does with a window that somebody closes at once.
+    WEBVIEW = """
+import os, threading, time, types
+
+class Event(list):
+    def __iadd__(self, handler):
+        self.append(handler)
+        return self
+
+class Events:
+    def __getattr__(self, name):
+        event = self.__dict__[name] = Event()
+        return event
+
+settings = {}
+window = types.SimpleNamespace(events=Events(), show=lambda: None)
+
+def create_window(*args, **options):
+    return window
+
+def start(func, **options):
+    threading.Thread(target=func).start()
+    assert all(handler() for handler in window.events.closing)
+    with open(os.environ["NOTES"], "a") as notes:
+        notes.write("closed\\n")
+    time.sleep(0.5)
+"""
+
+    def test_closed_window_leaves_no_process_and_can_be_opened_right_away(self):
+        with tempfile.TemporaryDirectory() as directory:
+            notes = Path(directory) / "notes"
+            (Path(directory) / "webview.py").write_text(self.WEBVIEW, encoding="utf-8")
+            environment = {
+                "PYTHONPATH": directory, "NOTES": str(notes), "SAKAMICHIMSG_HOME": directory
+            }
+            codes = []
+            ended = threading.Event()
+            window = background.WindowProcess(
+                "http://127.0.0.1:5173/", lambda code: (codes.append(code), ended.set())
+            )
+
+            def closed(times):
+                end = time.monotonic() + 20
+                while not notes.exists() or notes.read_text().count("closed") < times:
+                    self.assertLess(time.monotonic(), end)
+                    time.sleep(0.01)
+
+            with patch.dict("os.environ", environment):
+                window.show()
+                first = window.process
+                closed(1)
+                window.show()  # it is still there, but only for a moment
+                self.assertIs(window.process, first)
+                closed(2)
+                self.assertTrue(ended.wait(10), "the process of the closed window stays")
+            self.assertIsNot(window.process, first)
+            self.assertEqual(codes, [0])
+
     def test_window_uses_the_same_program(self):
         window = background.WindowProcess("http://x/", print)
         self.assertEqual(window.command()[-2:], ["--window", "http://x/"])
