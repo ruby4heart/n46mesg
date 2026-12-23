@@ -1,4 +1,4 @@
-/* The program's own pages: navigation, home, messages, album, blog and the
+/* The program's own pages: navigation, home, messages, album and the
    window frame.  Loaded before this file: widgets.js with menus and other small
    parts, and tools.js with the picture studio and the Telegram and account
    settings. */
@@ -13,7 +13,7 @@ const NICKNAME_STORAGE = "sakamichimsg-nickname";
 const TIMELINE_PAGE = 40;
 const ALBUM_PAGE = 90;
 const COVER_PICTURES = 5;
-const PAGE_KEYS = ["home", "messages", "album", "blog", "studio", "settings", "days", "memories"];
+const PAGE_KEYS = ["home", "messages", "album", "blog", "studio", "settings", "days", "memories", "news"];
 const SLIDE_SECONDS = 4.5;
 const TOOLS_HIDE_AFTER = 2200;
 const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
@@ -28,13 +28,11 @@ const app = {
   loaded: false,
   day: "",
   watch: null,
-  blog: [],
   chat: null,
   textMode: "both",
   nickname: "",
   picking: false,
   picked: new Map(),
-  article: "",
   album: null,
   photos: [],
   viewer: null,
@@ -167,6 +165,7 @@ function showTab(group, name) {
   if (group === "studio" && name === "blog" && !$("blogStudioFrame").src) {
     $("blogStudioFrame").src = $("blogStudioFrame").dataset.src;
   }
+  if (group === "settings" && name === "blog" && site.settings) void refreshSiteSettings();
 }
 
 function goTo(page, tab = "") {
@@ -187,7 +186,7 @@ function goTo(page, tab = "") {
   if (page === "album") void openAlbum();
   if (page === "days") void openDays();
   if (page === "memories") void openMemories(tab || memories.tab);
-  if (page === "blog") void refreshBlogShelf();
+  if (page === "blog" || page === "news") void openSitePage(page);
   if (page === "messages" && app.chat) markChatRead();
 }
 
@@ -205,6 +204,7 @@ function setWorld(world) {
   closeChat();
   resetDays();
   resetMemories();
+  resetSite();
   app.album = null;
   if (els.messageService.value !== world) {
     els.messageService.value = world;
@@ -215,6 +215,8 @@ function setWorld(world) {
   if (app.page === "album") void openAlbum();
   if (app.page === "days") void openDays();
   if (app.page === "memories") void openMemories();
+  if (app.page === "blog" || app.page === "news") void openSitePage(app.page);
+  else void refreshSite(true).catch(() => {});
 }
 
 /* The window buttons float on whatever is below them. */
@@ -412,7 +414,10 @@ async function renderHome() {
   const archived = members.reduce((sum, member) => sum + member.count, 0);
   const home = $("home");
   if (!archived) {
-    home.replaceChildren(renderWelcome(), ...(members.length ? [h("div", { class: "home" }, faces(members))] : []));
+    const blocks = [upcomingBlock(), newsBlock(), blogBlock()].filter(Boolean);
+    home.replaceChildren(renderWelcome(), ...(members.length || blocks.length ? [h("div", { class: "home" },
+      members.length ? faces(members) : null,
+      blocks.length ? h("div", { class: "home-columns" }, h("div", {}, blocks.slice(0, -1)), h("div", {}, blocks.at(-1))) : null)] : []));
     shadeButtons();
     return;
   }
@@ -443,22 +448,20 @@ async function renderHome() {
     h("div", { class: "home" },
     faces(members),
     h("div", { class: "home-columns" },
-      h("section", { class: "home-block" },
-        h("header", {}, h("h2", {}, "最新消息"), h("button", { type: "button", class: "link", onclick: () => goTo("messages") }, "全部消息")),
-        h("div", { class: "lines" }, recent.messages.reverse().map(messageNote))
+      h("div", {},
+        h("section", { class: "home-block" },
+          h("header", {}, h("h2", {}, "最新消息"), h("button", { type: "button", class: "link", onclick: () => goTo("messages") }, "全部消息")),
+          h("div", { class: "lines" }, recent.messages.reverse().map(messageNote))
+        ),
+        newsBlock()
       ),
       h("div", {},
         then,
+        upcomingBlock(),
+        blogBlock(),
         wall.length ? h("section", { class: "home-block" },
           h("header", {}, h("h2", {}, "最近的照片"), h("button", { type: "button", class: "link", onclick: () => goTo("album") }, "打开相册")),
           h("div", { class: "photo-wall" }, wall.map((message, index) => mediaTile(message, () => openViewer(pictures, index + COVER_PICTURES))))
-        ) : null,
-        world === "nogizaka" && app.blog.length ? h("section", { class: "home-block" },
-          h("header", {}, h("h2", {}, "新博客"), h("button", { type: "button", class: "link", onclick: () => goTo("blog") }, "全部博客")),
-          h("div", { class: "lines" }, app.blog.slice(0, 4).map((entry) => h("button", {
-            type: "button", class: "blog-line",
-            onclick: () => { goTo("blog"); void openArticle(entry.entry_id); }
-          }, h("b", { lang: "ja" }, entry.title || "无题"), h("span", { lang: "ja" }, `${entry.member_name} · ${shortTime(entry.published) || entry.published}`))))
         ) : null
       )
     ))
@@ -1051,8 +1054,9 @@ function openViewer(items, index) {
   drawHeart($("viewerHeart"), message.favorite);
   $("viewerWallpaper").hidden = !app.wallpaper.supported || message.type !== "photo";
   $("viewerSlides").disabled = items.length < 2;
+  $("viewerLocate").hidden = Boolean(message.article);
   $("viewerCaption").replaceChildren(
-    h("small", { lang: "ja" }, `${member?.name || ""}　${dayLabel(message.published_at)} ${tokyo(message.published_at)?.time || ""}`),
+    h("small", { lang: "ja" }, `${member?.name || message.author || ""}　${dayLabel(message.published_at)} ${tokyo(message.published_at)?.time || ""}`),
     peekText({ ...message, type: "" }));
   $("viewerPrev").hidden = index <= 0;
   $("viewerNext").hidden = index >= items.length - 1;
@@ -1136,12 +1140,16 @@ async function setWallpaper(values) {
   }
 }
 
-const wallpaperOf = (message) => () => void setWallpaper({
+const wallpaperOf = (message) => () => void setWallpaper(message.article ? { article: message.article, number: message.number } : {
   service_id: message.service_id, group_id: message.group_id, message_id: message.id
 });
 
 function saveMedia(message) {
-  const name = `${memberName(message)?.name || "message"}-${tokyo(message.published_at)?.day || ""}-${message.id}`;
+  const name = `${memberName(message)?.name || message.author || "message"}-${tokyo(message.published_at)?.day || ""}-${message.number || message.id}`;
+  if (message.article) {
+    saveFile(siteUrl("picture", { id: message.article, n: message.number, original: 1 }), `${name}.jpg`);
+    return;
+  }
   const url = message.original_url || message.file_url;
   saveFile(message.original_url ? `${url}?original=1` : url, name + (/\.\w+$/.exec(url)?.[0] || ""));
 }
@@ -1225,94 +1233,12 @@ function drawAlbum(album) {
   $("album").replaceChildren(...nodes);
 }
 
-/* ---------- blog ---------- */
-
-async function refreshBlogShelf() {
-  try {
-    const data = await localApi("/api/blog/status");
-    app.blog = (data.entries || []).slice().sort((a, b) => new Date(b.published) - new Date(a.published));
-    drawShelf(Boolean(data.settings?.enabled));
-  } catch (error) {
-    toast(error.message, "error");
-  }
-}
-
-function drawShelf(monitoring) {
-  $("blogShelf").replaceChildren(...(app.blog.length
-    ? app.blog.map((entry) => h("button", {
-      type: "button", class: "post", role: "option", "data-entry": entry.entry_id,
-      "aria-selected": String(entry.entry_id === app.article),
-      onclick: () => void openArticle(entry.entry_id)
-    },
-      h("div", {}, h("span", { lang: "ja" }, entry.member_name || "乃木坂46"), h("time", {}, shortTime(entry.published) || entry.published)),
-      h("b", { lang: "ja" }, entry.title || "无题")))
-    : [h("div", { class: "empty-note" },
-      h("p", {}, monitoring ? "正在留意新博客，抓到后会放在这里。" : "打开博客抓取后，乃木坂46 成员的新博客会翻译好放在这里。"),
-      monitoring ? null : h("button", { type: "button", class: "btn", onclick: () => goTo("settings", "blog") }, "去打开"))]));
-}
-
-async function openArticle(entryId) {
-  app.article = entryId;
-  $("blogShelf").querySelectorAll(".post").forEach((post) => {
-    post.setAttribute("aria-selected", String(post.dataset.entry === entryId));
-  });
-  let entry;
-  try {
-    entry = await localApi(`/api/blog/entry?id=${encodeURIComponent(entryId)}`);
-  } catch (error) {
-    toast(error.message, "error");
-    return;
-  }
-  if (app.article !== entryId) return;
-  const mode = h("div", { class: "segmented", role: "group", "aria-label": "显示的语言" },
-    h("button", { type: "button", "data-mode": "translation" }, "译文"),
-    h("button", { type: "button", "data-mode": "original" }, "原文"));
-  const content = h("div", { class: "blog-body" });
-  const title = h("h1", { class: "blog-title" });
-  const show = (name) => {
-    press(mode, "mode", name);
-    const japanese = name === "original";
-    const language = japanese ? "ja" : "zh-CN";
-    title.textContent = (!japanese && entry.title_zh) || entry.title || "无题";
-    title.lang = !japanese && entry.title_zh ? language : "ja";
-    const text = japanese ? entry.body : entry.translation;
-    content.replaceChildren(...text.split(/\[IMAGE_(\d+)\]/).flatMap((part, index) => {
-      if (index % 2) return entry.images[part] ? [h("figure", { class: "blog-photo" }, h("img", { src: entry.images[part], alt: "" }))] : [];
-      return part.split(/\n{2,}/).map((text) => text.trim()).filter(Boolean).map((text) => h("p", { lang: language }, text));
-    }));
-  };
-  mode.addEventListener("click", (event) => { if (event.target.dataset.mode) show(event.target.dataset.mode); });
-  const reader = $("reader");
-  reader.style.setProperty("--member-a", entry.colors[0]);
-  reader.style.setProperty("--member-b", entry.colors[1]);
-  reader.classList.add("open");
-  reader.replaceChildren(
-    h("div", { class: "reader-head", "data-drag": true },
-      entry.translation && entry.body ? mode : null,
-      entry.link ? h("a", { class: "btn secondary icon", href: entry.link, target: "_blank", rel: "noopener" }, "在官网打开") : null),
-    h("div", { class: "scroll" },
-      h("article", { class: "official-blog selectable" },
-        h("div", { class: "blog-kicker" }, h("span", { class: "blog-roman" }, entry.roman), h("span", { lang: "ja" }, entry.member_name)),
-        h("header", { class: "blog-title-row" },
-          h("div", { class: "blog-title-meta" }, title, h("time", { class: "blog-date" }, blogTime(entry.published))),
-          entry.link ? h("button", {
-            type: "button", class: "blog-share", title: "复制链接", "aria-label": "复制链接", onclick: () => void copyText(entry.link)
-          }, icon("share")) : null),
-        entry.body || entry.translation ? content : h("div", { class: "empty-note" }, "这篇博客还没有抓取到本机，可以先看官网原文。"))));
-  if (entry.body || entry.translation) show(entry.translation ? "translation" : "original");
-  else title.textContent = entry.title || "无题";
-}
-
-function blogTime(value) {
-  const then = tokyo(value);
-  return then ? `${then.day.replaceAll("-", ".")} ${then.time}` : value;
-}
-
 /* ---------- menus ---------- */
 
 function mediaMenu(message) {
   const label = { photo: "保存照片", video: "保存视频", audio: "保存语音" }[message.type];
-  return label && message.file_url ? [{ label: `${label}…`, run: () => saveMedia(message) }, ...keepMenu(message)] : [];
+  if (!label || !message.file_url) return [];
+  return [{ label: `${label}…`, run: () => saveMedia(message) }, ...(message.article ? [] : keepMenu(message))];
 }
 
 function letterMenu(message) {
@@ -1340,6 +1266,7 @@ function memberMenu(member) {
     { label: "置顶", checked: member.pinned, run: () => void flagMember(member, "pinned") },
     { label: "不弹出通知", checked: member.muted, run: () => void flagMember(member, "muted") },
     "-",
+    { label: "看博客", run: () => openBlogOf(member.name, member.service_id) },
     { label: "看足迹", disabled: !member.count, run: () => openFootprint(member) },
     { label: "只看照片和视频", disabled: !member.count, run: () => { app.album = { kind: "photo,video", group: String(member.group_id) }; goTo("album"); } },
     { label: "补抓以前的消息…", run: () => void openChat(member).then(fetchHistory) }
@@ -1357,12 +1284,19 @@ function describeTarget(target) {
       changed && { label: "换回原来的壁纸", run: () => void setWallpaper({ restore: true }) },
       "-",
       app.viewer.items.length > 1 && { label: "幻灯片", key: "空格", checked: app.viewer.slides, run: () => setSlides(!app.viewer.slides) },
-      { label: "在消息里查看", run: locateViewed },
+      !message.article && { label: "在消息里查看", run: locateViewed },
       "-", { label: "关闭", key: "Esc", run: closeViewer }
     ];
   }
   const member = target.closest("[data-member]");
   if (member) return memberMenu(worldMembers().find((item) => String(item.group_id) === member.dataset.member));
+  const listed = target.closest("[data-entry]");
+  if (listed) {
+    const article = articleOf(listed.dataset.entry);
+    return article ? articleMenu(article) : [];
+  }
+  const shelf = target.closest(".page-blog, .page-news")?.dataset.page;
+  if (shelf) return target.closest(".reader.open") ? articleMenu(site[shelf].article) : shelfMenu(site[shelf]);
   const letter = target.closest(".letter[data-message]");
   if (letter && !app.picking) return letterMenu(messageOf(letter.dataset.message));
   const tile = target.closest(".tile[data-message]");
@@ -1476,6 +1410,7 @@ function connectKeys() {
       if (app.page === "messages" && app.chat) findInChat(true);
       else if (app.page === "messages") $("memberFilter").focus();
       else if (app.page === "days") $("daysSearch").focus();
+      else if (app.page === "blog" || app.page === "news") $(`${app.page}Search`).focus();
       else return;
     } else return;
     event.preventDefault();
@@ -1561,6 +1496,7 @@ function connectEvents() {
   connectMemories();
   connectPlayer();
   connectFinder();
+  connectSite();
   $("nickname").addEventListener("input", () => {
     app.nickname = $("nickname").value.trim();
     localStorage.setItem(NICKNAME_STORAGE, app.nickname);
@@ -1594,8 +1530,9 @@ async function start() {
     $("appVersion").textContent = status.version;
     renderStartup(await localApi("/api/app/startup"));
     app.wallpaper = await localApi("/api/app/wallpaper");
-    await refreshBlogShelf();
+    await refreshSite(true);
     await refreshLibrary();
+    await refreshSiteSettings(true);
   } catch (error) {
     toast(error.message, "error");
   }
@@ -1603,7 +1540,8 @@ async function start() {
   goTo("home");
   $("splash").classList.add("done");
   window.setInterval(() => {
-    void refreshLibrary().catch(() => {});
+    void refreshLibrary().then(() => refreshSite()).catch(() => {});
+    if ($("siteMatrix").offsetParent) void refreshSiteSettings();
     if ($("qqChats").offsetParent) void refreshQq().catch(() => {});
   }, 5000);
 }

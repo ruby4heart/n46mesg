@@ -14,6 +14,9 @@
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 5h14a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 17h-7l-5 4v-4H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 5z"/></symbol>
     <symbol id="i-photo" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m4.5 17.5 5-4.5 3 2.5 3-3 4.5 4.5"/></symbol>
     <symbol id="i-blog" viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.5 4 5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5zm0 0V19"/></symbol>
+    <symbol id="i-news" viewBox="0 0 24 24"><path d="M4 5.5h12.5V17a2 2 0 0 0 2 2H6a2 2 0 0 1-2-2zM16.5 9H20v8.2a1.8 1.8 0 0 1-1.8 1.8M7.2 9h6M7.2 12.2h6M7.2 15.4h3.6"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6.5 16.5c1-1.2 1.2-2.6 1.2-5.6a4.3 4.3 0 0 1 8.6 0c0 3 .2 4.4 1.2 5.6zM10.3 19.2a1.9 1.9 0 0 0 3.4 0M12 6.6V5"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><path class="solid" d="M6 10.6a1.4 1.4 0 1 0 0 2.8 1.4 1.4 0 0 0 0-2.8zm6 0a1.4 1.4 0 1 0 0 2.8 1.4 1.4 0 0 0 0-2.8zm6 0a1.4 1.4 0 1 0 0 2.8 1.4 1.4 0 0 0 0-2.8z"/></symbol>
     <symbol id="i-studio" viewBox="0 0 24 24"><path d="m14.5 5.5 4 4L9 19l-5 1 1-5zM12.5 7.5l4 4"/></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 8h9m5 0h2M4 16h2m5 0h9"/><circle cx="15.5" cy="8" r="2.3"/><circle cx="8.5" cy="16" r="2.3"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m15.5 15.5 4.5 4.5"/></symbol>
@@ -76,7 +79,8 @@
       <button type="button" data-goto="album"><svg><use href="#i-photo"/></svg>相册</button>
       <button type="button" data-goto="days"><svg><use href="#i-calendar"/></svg>整理</button>
       <button type="button" data-goto="memories"><svg><use href="#i-heart"/></svg>回忆</button>
-      <button type="button" data-goto="blog"><svg><use href="#i-blog"/></svg>博客</button>
+      <button type="button" data-goto="blog"><svg><use href="#i-blog"/></svg>博客<b class="badge" id="blogBadge" hidden></b></button>
+      <button type="button" data-goto="news"><svg><use href="#i-news"/></svg>新闻<b class="badge" id="newsBadge" hidden></b></button>
       <button type="button" data-goto="studio"><svg><use href="#i-studio"/></svg>制图</button>
       <button type="button" class="last" data-goto="settings"><svg><use href="#i-settings"/></svg>设置</button>
     </nav>
@@ -190,7 +194,7 @@
       </header>
       <div class="memory" data-tab-of="memories" data-tab="favorites">
         <div class="memory-bar" id="favoriteBar"><div class="chips" id="favoriteKinds" role="group" aria-label="类型"></div><button type="button" class="link" id="favoriteOriginals" title="收藏的照片默认只留一张小图">把照片都存成原图</button></div>
-        <div class="scroll" id="favoriteScroll"><div id="favoriteLetters"></div></div>
+        <div class="scroll" id="favoriteScroll"><div class="article-lines" id="favoriteArticles"></div><div id="favoriteLetters"></div></div>
       </div>
       <div class="memory" data-tab-of="memories" data-tab="then" hidden>
         <div class="then-head">
@@ -211,14 +215,45 @@
       <div class="side">
         <header class="side-head" data-drag>
           <h1>博客</h1>
-          <button type="button" class="icon-button" data-goto="settings" data-goto-tab="blog" title="博客抓取设置" aria-label="博客抓取设置"><svg><use href="#i-settings"/></svg></button>
+          <button type="button" class="icon-button" id="blogMore" title="更多" aria-label="更多"><svg><use href="#i-more"/></svg></button>
         </header>
+        <label class="search" id="blogSearchBox"><svg><use href="#i-search"/></svg><input id="blogSearch" type="search" placeholder="找标题或正文" aria-label="找标题或正文"></label>
+        <div class="shelf-tools" id="blogTools">
+          <select id="blogChoice" aria-label="成员"></select>
+          <div class="chips" id="blogChips"></div>
+        </div>
         <div class="side-list" id="blogShelf" role="listbox" aria-label="文章"></div>
       </div>
       <div class="reader" id="reader">
         <div class="blank" data-drag>
           <svg><use href="#i-blog"/></svg>
           <p>选一篇博客开始读</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 新闻 -->
+    <section class="page split page-news" data-page="news" aria-label="新闻" hidden>
+      <div class="side">
+        <header class="side-head" data-drag>
+          <h1>新闻</h1>
+          <div class="segmented" id="newsView" role="group" aria-label="显示">
+            <button type="button" data-view="list">最新</button>
+            <button type="button" data-view="schedule">日程</button>
+          </div>
+          <button type="button" class="icon-button" id="newsMore" title="更多" aria-label="更多"><svg><use href="#i-more"/></svg></button>
+        </header>
+        <label class="search" id="newsSearchBox"><svg><use href="#i-search"/></svg><input id="newsSearch" type="search" placeholder="找标题或正文" aria-label="找标题或正文"></label>
+        <div class="shelf-tools" id="newsTools">
+          <select id="newsChoice" aria-label="类别"></select>
+          <div class="chips" id="newsChips"></div>
+        </div>
+        <div class="side-list" id="newsShelf" role="listbox" aria-label="文章"></div>
+      </div>
+      <div class="reader" id="newsReader">
+        <div class="blank" data-drag>
+          <svg><use href="#i-news"/></svg>
+          <p>选一条新闻看看</p>
         </div>
       </div>
     </section>
@@ -418,7 +453,7 @@
           <button type="button" data-tab="account"><svg><use href="#i-person"/></svg>账号</button>
           <button type="button" data-tab="receive"><svg><use href="#i-inbox"/></svg>接收消息</button>
           <button type="button" data-tab="translation"><svg><use href="#i-translate"/></svg>翻译</button>
-          <button type="button" data-tab="blog"><svg><use href="#i-blog"/></svg>博客抓取</button>
+          <button type="button" data-tab="blog"><svg><use href="#i-blog"/></svg>博客和新闻</button>
           <h2>Telegram 推送</h2>
           <button type="button" data-tab="bot"><svg><use href="#i-telegram"/></svg>Telegram 连接</button>
           <button type="button" data-tab="routing"><svg><use href="#i-split"/></svg>分流与日报</button>
@@ -554,53 +589,82 @@
           </section>
         </div>
         <div class="tab panel" data-tab-of="settings" data-tab="blog" hidden>
-          <h1>博客抓取</h1>
-          <p class="lead">定时抓取乃木坂46 成员博客，自动翻译、生成分页 PNG 并保存到本机，也可以发送到 Telegram 内容频道。首次启用只记录现有文章，不会把旧博客全部发出去。</p>
+          <h1>博客和新闻</h1>
+          <p class="lead">通过 RSS 服务器读取两个团体的成员博客和官方新闻。第一次只把现有的文章收进来，不会弹通知，也不会转发。</p>
           <section class="group">
-            <header><h2 id="blogRssHeading">乃木坂46 Blog RSS</h2></header>
             <div class="rows">
               <label class="setting">
-                <span class="setting-name">自动监控新博客</span>
-                <span class="switch"><input id="blogRssEnabled" type="checkbox" role="switch"><i></i></span>
-              </label>
-              <label class="setting">
-                <span class="setting-name">自动生成分页 PNG</span>
-                <span class="switch"><input id="blogRssRenderPng" type="checkbox" role="switch" checked><i></i></span>
-              </label>
-              <label class="setting">
-                <span class="setting-name">翻译排版后自动发送 Telegram</span>
-                <span class="switch"><input id="blogRssAutoSend" type="checkbox" role="switch" checked><i></i></span>
+                <span class="setting-name">接收博客和新闻<small id="siteState" aria-live="polite"></small></span>
+                <span class="switch"><input id="siteEnabled" type="checkbox" role="switch"><i></i></span>
               </label>
               <div class="setting">
-                <label class="setting-name" for="blogRssTheme">自动图片模板</label>
-                <select id="blogRssTheme">
-                  <option value="official">官网风格</option>
-                  <option value="violet">Nogizaka</option>
-                  <option value="sakura">Sakura</option>
-                  <option value="ink">Ink</option>
-                </select>
+                <label class="setting-name" for="siteInterval">检查更新</label>
+                <span class="with-unit"><button class="btn secondary" id="siteCheck" type="button">现在检查</button><select id="siteInterval"></select></span>
+              </div>
+            </div>
+          </section>
+          <section class="group">
+            <header><h2>收到新文章以后</h2></header>
+            <div class="matrix rows" id="siteMatrix"></div>
+            <div class="rows">
+              <label class="setting">
+                <span class="setting-name">只通知和我的成员有关的<small>博客看作者，新闻看有没有提到。其他文章照常收进来</small></span>
+                <span class="switch"><input id="siteSubscribed" type="checkbox" role="switch"><i></i></span>
+              </label>
+            </div>
+            <p class="hint">没有打开翻译的文章，读的时候也可以单独翻译。发到 Telegram 和 QQ 前，要先在对应的设置里连接好。</p>
+          </section>
+          <section class="group">
+            <header><h2>RSS 服务器</h2></header>
+            <div class="rows">
+              <div class="setting">
+                <label class="setting-name" for="siteServer">地址<small>RSSHub 服务器，换了也不会重复收旧文章</small></label>
+                <input id="siteServer" placeholder="https://rsshub.example.com">
               </div>
               <div class="setting">
-                <label class="setting-name" for="blogRssInterval">检查间隔</label>
-                <span class="with-unit"><input id="blogRssInterval" type="number" min="60" max="86400" step="30" value="300">秒</span>
+                <label class="setting-name" for="siteKey">访问密钥</label>
+                <input id="siteKey" type="password" autocomplete="off">
               </div>
               <div class="setting tall">
-                <label class="setting-name" for="blogRssUrls">RSS 地址<small>每行一个</small></label>
-                <textarea id="blogRssUrls" class="short" rows="2">https://rsshub.yuk15n0w.asia/nogizaka46/blog</textarea>
+                <label class="setting-name" for="siteExtra">另外的 RSS 地址<small>一般不用填，每行一个完整地址</small></label>
+                <textarea id="siteExtra" class="short" rows="2"></textarea>
               </div>
             </div>
             <div class="actions">
-              <button class="btn" id="saveBlogRssBtn" type="button">保存设置</button>
-              <button class="btn secondary" id="startBlogRssBtn" type="button">启动监控</button>
-              <button class="btn secondary" id="runBlogRssBtn" type="button">立即检查</button>
-              <button class="btn danger" id="stopBlogRssBtn" type="button">停止监控</button>
-              <button class="btn secondary" id="refreshBlogRssBtn" type="button">刷新状态</button>
+              <button class="btn" id="siteSave" type="button">保存</button>
+              <button class="btn secondary" id="siteTry" type="button">试一下这个服务器</button>
             </div>
-            <div class="ai-status" id="blogRssStatus">正在读取 Blog RSS 状态...</div>
+            <div class="site-results" id="siteResults" aria-live="polite"></div>
           </section>
           <section class="group">
-            <header><h2>处理记录</h2></header>
-            <div class="operation-list" id="blogRssEntries" aria-live="polite"></div>
+            <header><h2>照片</h2></header>
+            <div class="rows">
+              <div class="setting">
+                <label class="setting-name" for="sitePictures">新文章里的照片<small>收藏的文章总会留一份小图</small></label>
+                <select id="sitePictures">
+                  <option value="online">看的时候再读，不保存</option>
+                  <option value="small">保存小图</option>
+                  <option value="original">保存原图</option>
+                </select>
+              </div>
+              <label class="setting">
+                <span class="setting-name">把新博客排成长图<small>发到 Telegram 时用长图代替照片</small></span>
+                <span class="switch"><input id="sitePng" type="checkbox" role="switch"><i></i></span>
+              </label>
+              <div class="setting">
+                <label class="setting-name" for="siteTheme">长图样式</label>
+                <select id="siteTheme">
+                  <option value="official">官网风格</option>
+                  <option value="violet">乃木坂紫</option>
+                  <option value="sakura">樱花</option>
+                  <option value="ink">墨色</option>
+                </select>
+              </div>
+            </div>
+          </section>
+          <section class="group">
+            <header><h2>最近处理的文章</h2></header>
+            <div class="site-records" id="siteRecords" aria-live="polite"></div>
           </section>
         </div>
         <div class="tab panel" data-tab-of="settings" data-tab="bot" hidden>
@@ -889,6 +953,7 @@
   <script src="/ui/memories.js"></script>
   <script src="/ui/player.js"></script>
   <script src="/ui/finder.js"></script>
+  <script src="/ui/site.js"></script>
   <script src="/ui/app.js"></script>
 </body>
 </html>

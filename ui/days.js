@@ -10,6 +10,7 @@ const days = {
   view: null, tried: new Set(), looking: "", organizer: null, storage: null
 };
 
+const KIND_NAMES = { blog: "博客", news: "新闻" };
 const daysUrl = (path, values = {}) =>
   `${path}?${new URLSearchParams({ service: app.world, ...(days.group ? { group: days.group } : {}), ...values })}`;
 const today = () => tokyo(Date.now()).day;
@@ -111,7 +112,8 @@ async function showDay(day, keepPlace = false) {
   try {
     const data = await localApi(daysUrl("/api/library/day", { day }));
     if (key !== `${app.world}/${days.group}/${days.day}` || days.query) return;
-    days.view = { messages: data.messages, senders: data.senders, complete: data.complete };
+    days.view = { messages: data.messages, senders: data.senders, complete: data.complete, articles: data.articles };
+    site.elsewhere = data.articles;
     const position = keepPlace ? $("dayLetters").scrollTop : 0;
     drawDay();
     $("dayLetters").scrollTop = position;
@@ -174,6 +176,9 @@ function drawDay() {
   const view = days.view;
   const nodes = [];
   let day = "";
+  if (view.articles?.length) {
+    nodes.push(h("div", { class: "day-articles" }, view.articles.map((article) => articleLine(article, KIND_NAMES[article.kind]))));
+  }
   for (const message of view.messages) {
     const current = tokyo(message.published_at)?.day || "";
     if (days.query && current !== day) {
@@ -182,7 +187,7 @@ function drawDay() {
     }
     nodes.push(letterNode(message, view));
   }
-  if (!nodes.length) {
+  if (!view.messages.length && !(view.articles?.length && view.complete)) {
     const connected = app.connected.includes(app.world);
     nodes.push(h("div", { class: "empty-note" },
       h("p", {}, days.query ? "没有找到。只能搜到已经整理到这台电脑的消息。"

@@ -294,8 +294,7 @@ class MessageLibrary:
 
     # -- archive discovery -------------------------------------------------
 
-    def _archives(self, service_id: str = "") -> list[GroupArchive]:
-        found: dict[Path, GroupArchive] = {}
+    def _directories(self, service_id: str = "") -> Iterable[tuple[str, int, Path]]:
         for service in SERVICE_PROFILES:
             if service_id and service != service_id:
                 continue
@@ -314,10 +313,25 @@ class MessageLibrary:
                     if not match or not entry.is_dir() or int(match[1]) in seen:
                         continue
                     seen.add(int(match[1]))
-                    root = Path(entry.path)
-                    found[root] = self.groups.get(root) or GroupArchive(
-                        service, int(match[1]), root
-                    )
+                    yield service, int(match[1]), Path(entry.path)
+
+    def names(self, service_id: str) -> dict[int, str]:
+        """The members with local messages, without reading these."""
+        found = {}
+        for _, group_id, root in self._directories(service_id):
+            try:
+                name = json.loads((root / "group.json").read_text(encoding="utf-8")).get("name")
+            except (OSError, ValueError, AttributeError):
+                continue
+            if name:
+                found[group_id] = str(name)
+        return found
+
+    def _archives(self, service_id: str = "") -> list[GroupArchive]:
+        found = {
+            root: self.groups.get(root) or GroupArchive(service, group_id, root)
+            for service, group_id, root in self._directories(service_id)
+        }
         for archive in found.values():
             archive.refresh()
         self.groups.update(found)
@@ -754,35 +768,3 @@ class MessageLibrary:
         path = directory / f"{owner}-{version}{safe_extension(url, content_type)}"
         path.write_bytes(data)
         return path
-
-
-def blog_entry_detail(record: dict[str, Any], blog_root: Path) -> dict[str, Any]:
-    """Text and rendered pages of one archived blog post."""
-    directory = Path(str(record.get("archive_directory") or "")).resolve()
-    detail = {**record, "body": "", "translation": "", "title_zh": "", "pages": [], "images": {}}
-    if not directory.is_relative_to(blog_root.resolve()) or not directory.is_dir():
-        return detail
-
-    def optional(name: str) -> dict[str, Any]:
-        try:
-            value = json.loads((directory / name).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
-        return value if isinstance(value, dict) else {}
-
-    def url(path: Path) -> str:
-        relative = path.relative_to(blog_root.resolve())
-        return "/blog-archive/" + "/".join(quote(part) for part in relative.parts)
-
-    entry, translation = optional("entry.json"), optional("translation.json")
-    # Both texts carry [IMAGE_n] markers where the pictures belong.
-    detail["body"] = str(entry.get("contentTextMarked") or entry.get("contentText") or "")
-    detail["translation"] = str(translation.get("bodyZh") or "")
-    detail["title_zh"] = str(translation.get("titleZh") or "")
-    detail["pages"] = [url(path) for path in sorted((directory / "rendered").glob("*.png"))]
-    detail["images"] = {
-        str(int(path.stem)): url(path)
-        for path in sorted((directory / "media").glob("*"))
-        if path.stem.isdigit() and path.suffix != ".img"
-    }
-    return detail

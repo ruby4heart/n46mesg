@@ -1,7 +1,7 @@
 /* The page to come back to: favourites, this day in earlier years, and what the
    messages of a member add up to.  Uses the helpers of app.js. */
 
-const KIND_LABELS = { text: "文字", photo: "照片", video: "视频", audio: "语音" };
+const KIND_LABELS = { text: "文字", photo: "照片", video: "视频", audio: "语音", article: "博客和新闻" };
 const HEAT_STEPS = 4;
 
 const memories = { tab: "favorites", group: "", kind: "", day: "", opened: "", year: "", data: null, view: null, shown: [], asked: 0 };
@@ -36,7 +36,9 @@ async function openMemories(tab = memories.tab) {
       footprint: ["/api/library/footprint", { year: memories.year }]
     }[tab];
     const data = await localApi(memoriesUrl(path, values));
+    if (tab === "favorites") data.articles = await favoriteArticles();
     if (asked !== memories.asked) return;
+    site.elsewhere = data.articles || data.blogs || [];
     memories.data = data;
     drawMemories();
     $(tab === "then" ? "thenScroll" : "favoriteScroll").scrollTop = 0;
@@ -49,7 +51,18 @@ const drawMemories = () => ({ favorites: drawFavorites, then: drawThen, footprin
 
 /* ---------- favourites ---------- */
 
+async function favoriteArticles() {
+  const found = await Promise.all(["blog", "news"].map((kind) =>
+    localApi(siteUrl("articles", { source: siteSource(kind), favorite: 1, limit: 200 }))));
+  const articles = found.flatMap((page) => page.articles);
+  return memories.group ? articles.filter((article) => article.members.includes(Number(memories.group))) : articles;
+}
+
 async function toggleFavorite(message) {
+  if (message.article) {
+    void loveArticle(articleOf(message.article));
+    return;
+  }
   const favorite = !message.favorite;
   const show = (value) => {
     for (const copy of [message, ...copiesOf(message.id)]) copy.favorite = value;
@@ -86,8 +99,8 @@ const favoriteMenu = (message) =>
 
 function drawFavorites(data) {
   memories.view = data;
-  const { messages } = data;
-  const counts = {};
+  const { messages, articles } = data;
+  const counts = { article: articles.length };
   for (const { type } of messages) counts[type] = (counts[type] || 0) + 1;
   if (!counts[memories.kind]) memories.kind = "";
   const kinds = Object.keys(KIND_LABELS).filter((kind) => counts[kind]);
@@ -96,14 +109,17 @@ function drawFavorites(data) {
     onclick: () => { memories.kind = kind; drawFavorites(data); }
   }, `${label} ${count}`);
   $("favoriteKinds").replaceChildren(...(kinds.length > 1
-    ? [chip("", "全部", messages.length), ...kinds.map((kind) => chip(kind, KIND_LABELS[kind], counts[kind]))] : []));
+    ? [chip("", "全部", messages.length + articles.length), ...kinds.map((kind) => chip(kind, KIND_LABELS[kind], counts[kind]))] : []));
   memories.shown = messages.filter((message) => !memories.kind || message.type === memories.kind);
   $("favoriteOriginals").hidden = !app.connected.includes(app.world) || !smallFavorites().length;
-  $("favoriteBar").hidden = !messages.length;
+  $("favoriteBar").hidden = !messages.length && !articles.length;
   const box = $("favoriteLetters");
   const before = box.children.length;
+  $("favoriteArticles").replaceChildren(...(articles.length && ["", "article"].includes(memories.kind)
+    ? articles.map((article) => articleLine(article)) : []));
   box.className = memories.kind === "photo" || memories.kind === "video" ? "album-grid" : "timeline plain";
   box.replaceChildren();
+  if (memories.kind === "article" || (!messages.length && articles.length)) return;
   if (!messages.length) {
     box.append(h("div", { class: "memory-empty" }, icon("heart"),
       h("h2", {}, memoriesMember() ? `还没有收藏过${memoriesMember().name}的消息` : "把喜欢的消息留在这里"),
@@ -145,8 +161,13 @@ function drawThen(data) {
   $("thenNext").disabled = data.day >= today();
   $("thenToday").hidden = data.day === today();
   const total = memories.view.messages.length;
+  const blogs = data.blogs.length ? [
+    h("header", { class: "moment-head" }, h("h2", {}, "以前的这一天写的博客")),
+    h("div", { class: "article-lines" }, data.blogs.map((article) => articleLine(article, `${article.years} 年前`)))
+  ] : [];
   $("thenCount").textContent = total ? `以前的这一天，一共收到过 ${total} 条消息` : "以前的这一天";
-  if (!total) {
+  if (!total && blogs.length) $("thenLetters").replaceChildren(...blogs);
+  else if (!total) {
     $("thenLetters").replaceChildren(h("div", { class: "memory-empty" }, icon("history"),
       h("h2", {}, "这一天还没有过去的消息"),
       h("p", {}, "把以前的消息都整理进来以后，每天都可以在这里看到往年的今天。"),
@@ -157,7 +178,7 @@ function drawThen(data) {
         h("h2", {}, moment.label),
         h("button", { type: "button", class: "link", onclick: () => openDay(moment.day) }, `${niceDay(moment.day)} · ${moment.messages.length} 条`)),
       ...moment.messages.map((message) => letterNode(message, memories.view))
-    ]));
+    ]), ...blogs);
   }
 }
 

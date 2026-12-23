@@ -1,16 +1,22 @@
+import gzip
 import importlib.util
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
 
 from blog_rss import (
     BlogImageRenderer,
-    BlogRssManager,
+    BlogRssError,
     BlogSettings,
-    BlogStore,
     BlogTranslationSettings,
     BlogTranslator,
+    fetch_feed,
+    member_look,
+    normalize_remote_url,
     parse_feed,
 )
 
@@ -76,6 +82,92 @@ class BlogFeedTests(unittest.TestCase):
         self.assertNotIn("api_key", settings.public()["translation"])
 
 
+    def test_every_source_comes_from_the_same_server(self):
+        settings = BlogSettings.load({})
+        self.assertEqual(
+            settings.feeds()[1:3],
+            [
+                ("hinatazaka:blog", "https://rsshub.yuk15n0w.asia/hinatazaka46/blog"),
+                ("nogizaka:news", "https://rsshub.yuk15n0w.asia/nogizaka46/news"),
+            ],
+        )
+        home = BlogSettings.load({"blog_rss": {"server": "http://192.168.1.5:1200", "server_key": "a b"}})
+        self.assertEqual(home.feeds()[0], ("nogizaka:blog", "http://192.168.1.5:1200/nogizaka46/blog?key=a+b"))
+        self.assertNotIn("a b", json.dumps(home.public()))
+
+    def test_settings_of_earlier_versions_keep_their_meaning(self):
+        addresses = [
+            "https://rss.example.test/x/nogizaka46/blog?key=k",
+            "https://rss.example.test/x/nogizaka46/blog/55400",
+        ]
+        settings = BlogSettings.load({"blog_rss": {"rss_urls": addresses, "auto_send": False}})
+        self.assertEqual((settings.server, settings.server_key), ("https://rss.example.test/x", "k"))
+        self.assertEqual(settings.extra_urls, (addresses[1],))
+        self.assertFalse(settings.sources["nogizaka:blog"]["telegram"])
+        custom = BlogSettings.load({"blog_rss": {"rss_urls": ["https://rss.example.test/nogizaka"]}})
+        self.assertEqual(custom.feeds(), [("nogizaka:blog", "https://rss.example.test/nogizaka")])
+        self.assertTrue(custom.sources["nogizaka:blog"]["telegram"])
+
+    def test_pictures_may_not_come_from_this_computer(self):
+        for address in ("http://127.0.0.1/a.jpg", "http://localhost/a.jpg", "file:///etc/passwd"):
+            with self.assertRaises(BlogRssError):
+                normalize_remote_url(address)
+        self.assertEqual(normalize_remote_url("http://127.0.0.1:1200", own_server=True), "http://127.0.0.1:1200")
+
+    def test_an_announcement_keeps_its_lines_and_links(self):
+        content = """
+            <p>応募は<a href="/s/n46/apply?x=1">こちら
+            から</a></p>
+            <table><tr><th>日時</th><td>12月25日(木)</td></tr><tr><th>会場</th><td>横浜</td></tr></table>
+            <a href="javascript:x()">x</a>"""
+        feed = SAMPLE_RSS.replace("<p>第一段です。</p>", content)
+        entry = parse_feed(feed, "https://rss.example.test/n", 10)["entries"][0]
+        self.assertTrue(entry["contentText"].startswith("応募はこちら から\n\n日時　12月25日(木)\n会場　横浜"))
+        self.assertEqual(entry["links"], [{"text": "こちら から", "url": "https://www.nogizaka46.com/s/n46/apply?x=1"}])
+
+
+class FakeAnswer(io.BytesIO):
+    def __init__(self, body, headers):
+        super().__init__(body)
+        self.headers = headers
+
+
+class FeedDownloadTests(unittest.TestCase):
+    def test_an_unchanged_feed_is_not_read_again(self):
+        requests, seen = [], {}
+
+        def answer(request, timeout):
+            requests.append(request)
+            if request.get_header("If-none-match") == '"1"':
+                raise HTTPError(request.full_url, 304, "", {}, None)
+            headers = {"ETag": '"1"', "Content-Encoding": "gzip"}
+            return FakeAnswer(gzip.compress(SAMPLE_RSS.encode()), headers)
+
+        with patch("blog_rss.urlopen", answer):
+            address = "http://127.0.0.1:1200/nogizaka46/blog?key=secret"
+            feed = fetch_feed(address, own_server=True, seen=seen)
+            self.assertIsNone(fetch_feed(address, own_server=True, seen=seen))
+            seen["etag"] = ""  # a server without ETag, whose answer only has a new date
+            self.assertIsNone(fetch_feed(address, own_server=True, seen=seen))
+        self.assertEqual(len(requests), 3)
+        self.assertNotIn("secret", json.dumps(feed))
+
+    def test_the_reason_for_a_failure_is_named(self):
+        def refuse(request, timeout):
+            raise HTTPError(request.full_url, 403, "", {}, None)
+
+        with patch("blog_rss.urlopen", refuse), self.assertRaisesRegex(BlogRssError, "访问密钥"):
+            fetch_feed("https://rss.example.test/nogizaka46/blog")
+
+
+class MemberLookTests(unittest.TestCase):
+    def test_colors_and_names_of_the_members(self):
+        self.assertEqual(member_look("小川 彩"), {"roman": "Ogawa Aya", "colors": ["#b447c8", "#ffffff"]})
+        self.assertEqual(member_look("矢田 萌華")["colors"], ["#7f2aa5", "#7f2aa5"])
+        self.assertEqual(member_look("金村 美玖", "hinatazaka")["roman"], "Kanemura Miku")
+        self.assertEqual(member_look("ポカ", "hinatazaka")["roman"], "")
+
+
 class BlogTranslationTests(unittest.TestCase):
     def test_prompt_preserves_names_songs_and_proper_nouns(self):
         translator = BlogTranslator(
@@ -127,114 +219,19 @@ class BlogTranslationTests(unittest.TestCase):
         self.assertEqual(result[0]["member"], "井上 和")
 
 
-class BlogStoreTests(unittest.TestCase):
-    def test_first_discovery_is_baseline_and_new_items_are_pending(self):
-        with tempfile.TemporaryDirectory() as directory:
-            store = BlogStore(Path(directory) / "blog.sqlite3")
-            entry = parse_feed(SAMPLE_RSS, "https://rss.example.test/nogizaka", 10)["entries"][0]
+    def test_a_long_article_is_translated_in_parts(self):
+        asked = []
 
-            created, status = store.discover(entry, baseline=True)
-            self.assertTrue(created)
-            self.assertEqual(status, "baseline")
-            store.mark_initialized()
-            self.assertTrue(store.initialized())
+        class Translator(BlogTranslator):
+            def translate_entries(self, entries, *_args):
+                asked.append(entries[0]["contentTextMarked"])
+                return [{"id": "1", "titleZh": "标题", "bodyZh": f"第{len(asked)}部分"}]
 
-            duplicate, duplicate_status = store.discover(entry, baseline=False)
-            self.assertFalse(duplicate)
-            self.assertEqual(duplicate_status, "baseline")
-
-            newer = dict(entry, id="blog-new", title="新しいブログ")
-            created, status = store.discover(newer, baseline=False)
-            self.assertTrue(created)
-            self.assertEqual(status, "pending")
-            self.assertEqual(store.claim_due(5)[0]["entry_id"], "blog-new")
-
-
-class FakeTranslator:
-    def __init__(self, settings):
-        self.settings = settings
-
-    def translate_entries(self, entries, *_args):
-        entry = entries[0]
-        return [
-            {
-                "id": entry["id"],
-                "member": entry["member"],
-                "titleZh": "中文标题",
-                "bodyZh": "中文正文",
-            }
-        ]
-
-
-class FakeRenderer:
-    def __init__(self, _root, _settings):
-        pass
-
-    def render(self, _entry, _translation, _images, output):
-        output.mkdir(parents=True, exist_ok=True)
-        page = output / "page-01.png"
-        page.write_bytes(b"png")
-        return [page]
-
-
-class BlogManagerTests(unittest.TestCase):
-    def test_manager_baselines_old_feed_then_sends_only_new_entry(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            old_entry = parse_feed(SAMPLE_RSS, "https://rss.example.test/nogizaka", 10)["entries"][0]
-            new_entry = dict(
-                old_entry,
-                id="blog-new",
-                title="新しいブログ",
-                images=[],
-                image="",
-                contentBlocks=[{"type": "text", "text": "新しい本文"}],
-            )
-            feed_results = [
-                {"entries": [old_entry]},
-                {"entries": [new_entry, old_entry]},
-            ]
-            sent = []
-            config = {
-                "watch": {
-                    "translation": {
-                        "enabled": True,
-                        "provider": "deepseek",
-                        "api_key": "secret",
-                        "model": "test",
-                    }
-                },
-                "blog_rss": {
-                    "enabled": True,
-                    "rss_urls": ["https://rss.example.test/nogizaka"],
-                    "poll_interval_seconds": 300,
-                    "auto_send": True,
-                    "render_png": True,
-                    "theme": "official",
-                },
-            }
-
-            def fetcher(_url, _limit):
-                return feed_results.pop(0)
-
-            manager = BlogRssManager(
-                root=root,
-                config_provider=lambda: config,
-                target_provider=lambda: ["@channel"],
-                sender=lambda entry, pages, target: sent.append((entry["id"], len(pages), target)) or 1,
-                notification=lambda _message: None,
-                feed_fetcher=fetcher,
-                translator_factory=FakeTranslator,
-                renderer_factory=FakeRenderer,
-            )
-            settings = manager.settings()
-            manager._cycle(settings)
-            self.assertEqual(sent, [])
-            manager._cycle(settings)
-
-            self.assertEqual(sent, [("blog-new", 1, "@channel")])
-            self.assertEqual(manager.store.stats()["sent"], 1)
-            self.assertEqual(manager.store.stats()["baseline"], 1)
+        text = "\n\n".join(f"{number}" + "あ" * 900 for number in range(6))
+        translation = Translator(None).translate_article({"id": "1", "contentTextMarked": text})
+        self.assertGreater(len(asked), 1)
+        self.assertEqual("\n\n".join(asked), text)
+        self.assertEqual(translation["bodyZh"], "第1部分\n\n第2部分")
 
 
 @unittest.skipUnless(importlib.util.find_spec("PIL"), "Pillow is only required in the packaged runtime")
@@ -254,17 +251,7 @@ class BlogRendererTests(unittest.TestCase):
 
     def test_renderer_exports_paginated_png(self):
         root = Path(__file__).resolve().parents[1]
-        settings = BlogSettings(
-            enabled=True,
-            rss_urls=("https://rss.example.test/nogizaka",),
-            poll_interval_seconds=300,
-            auto_send=True,
-            render_png=True,
-            theme="official",
-            page_width=1080,
-            page_height=1440,
-            translation=BlogTranslationSettings(True, "deepseek", "secret", "test"),
-        )
+        settings = BlogSettings.load({"blog_rss": {"render_png": True}})
         with tempfile.TemporaryDirectory() as directory:
             pages = BlogImageRenderer(root, settings).render(
                 {

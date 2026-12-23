@@ -182,7 +182,7 @@ class BackgroundApp:
                 APP_NAME,
                 pystray.Menu(
                     pystray.MenuItem("打开主窗口", self.show, default=True),
-                    pystray.MenuItem("立即检查新消息", self.check_now),
+                    pystray.MenuItem("立即检查更新", self.check_now),
                     pystray.Menu.SEPARATOR,
                     pystray.MenuItem("退出", self.quit),
                 ),
@@ -226,6 +226,7 @@ class BackgroundApp:
         watcher = server.get_background_watcher()
         watcher.start()
         watcher.trigger()
+        server.get_blog_manager().trigger()
 
     def notify(self, message: str, title: str = APP_NAME) -> None:
         """The work of the caller must not stop because of a failed notification."""
@@ -267,10 +268,12 @@ def run(port: int | None, *, start_hidden: bool) -> int:
     watcher = server.get_background_watcher()
     watcher.new_messages = app.announce
     watcher.sign_in_needed = app.notify
+    articles = server.get_blog_manager()
+    articles.new_articles = server.announce_articles
     try:
         app.run(start_hidden=start_hidden)
     finally:
         server.SHOW_WINDOW = server.DESKTOP_NOTICE = None
-        watcher.new_messages = watcher.sign_in_needed = None
+        watcher.new_messages = watcher.sign_in_needed = articles.new_articles = None
         service.stop()
     return 0

@@ -11,8 +11,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import server
-from blog_rss import member_look
-from library import MessageLibrary, blog_entry_detail
+from library import MessageLibrary
 from nogizaka_downloader import Archive, DownloadError
 
 
@@ -217,22 +216,6 @@ class MessageLibraryTests(LibraryCase):
         self.assertEqual(len(self.downloaded), 1)
         archive.save_group_info({"id": 1, "name": "x", "thumbnail": "https://x.test/gone.jpg"}, [])
         self.assertEqual(self.library.avatar("nogizaka", 1), path)
-
-    def test_blog_entry_stays_inside_the_archive(self):
-        directory = self.root / "blog" / "2026-05-01" / "x" / "1"
-        (directory / "media").mkdir(parents=True)
-        (directory / "media" / "01.jpg").write_bytes(b"x")
-        (directory / "entry.json").write_text(
-            json.dumps({"contentTextMarked": "a[IMAGE_1]b"}), encoding="utf-8"
-        )
-        blog = self.root / "blog"
-        detail = blog_entry_detail({"archive_directory": str(directory)}, blog)
-        self.assertEqual(detail["body"], "a[IMAGE_1]b")
-        self.assertEqual(detail["images"], {"1": "/blog-archive/2026-05-01/x/1/media/01.jpg"})
-        self.assertEqual(member_look("小川 彩"), {"roman": "Ogawa Aya", "colors": ["#b447c8", "#ffffff"]})
-        self.assertEqual(member_look("矢田 萌華")["colors"], ["#7f2aa5", "#7f2aa5"])
-        outside = blog_entry_detail({"archive_directory": str(self.root)}, blog)
-        self.assertEqual((outside["body"], outside["images"]), ("", {}))
 
 
 class LibraryEndpointTests(LibraryCase):

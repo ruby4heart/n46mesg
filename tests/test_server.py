@@ -1031,7 +1031,7 @@ class HttpEndpointTests(unittest.TestCase):
             )
         self.assertEqual(response.status, 200)
         self.assertEqual(payload, feed)
-        fetched.assert_called_once_with("https://rss.example.test/feed", 3)
+        fetched.assert_called_once_with("https://rss.example.test/feed", 3, own_server=True)
 
         request = Request(self.base_url + "/blog-studio/", method="GET")
         with urlopen(request, timeout=5) as response:

@@ -9,6 +9,7 @@ PAGE = (ROOT / "index.html").read_text(encoding="utf-8")
 TOOLS = (ROOT / "ui" / "tools.js").read_text(encoding="utf-8")
 APP = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
 DAYS = (ROOT / "ui" / "days.js").read_text(encoding="utf-8")
+SITE = (ROOT / "ui" / "site.js").read_text(encoding="utf-8")
 WIDGETS = (ROOT / "ui" / "widgets.js").read_text(encoding="utf-8")
 
 
@@ -283,7 +284,7 @@ class ManagementPanelTests(unittest.TestCase):
             self.assertNotIn("<datalist", page)
 
     def test_archived_text_is_never_inserted_as_markup(self):
-        self.assertNotIn("innerHTML", APP + DAYS + WIDGETS)
+        self.assertNotIn("innerHTML", APP + DAYS + WIDGETS + SITE)
 
 
 class BlogRssUiTests(unittest.TestCase):
@@ -293,12 +294,11 @@ class BlogRssUiTests(unittest.TestCase):
 
     def test_blog_rss_management_is_in_the_settings(self):
         settings = section("settings")
-        self.assertIn('id="blogRssHeading"', settings)
-        self.assertIn('id="blogRssEnabled"', settings)
-        self.assertIn('id="blogRssRenderPng"', settings)
+        for name in ("siteEnabled", "siteMatrix", "siteServer", "siteKey", "siteTry", "sitePictures", "sitePng"):
+            self.assertIn(f'id="{name}"', settings)
         self.assertIn('data-src="/blog-studio/"', section("studio"))
-        self.assertIn('localApi("/api/blog/status")', self.source)
-        self.assertIn('localApi("/api/blog/config"', self.source)
+        for path in ("/api/blog/status", "/api/site/settings", "/api/site/try-server"):
+            self.assertIn(path, SITE)
 
     def test_messages_and_posts_keep_their_original_layout(self):
         browse = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
@@ -311,7 +311,7 @@ class BlogRssUiTests(unittest.TestCase):
         official = (BLOG_STUDIO / "styles.css").read_text(encoding="utf-8")
         for name in ("blog-kicker", "blog-title-row", "blog-title", "blog-date", "blog-share", "blog-body"):
             self.assertIn(f".{name}", official)
-            self.assertIn(f'"{name}"', browse)
+            self.assertIn(f'"{name}"', SITE)
 
     def test_integrated_blog_studio_keeps_current_and_batch_png_export(self):
         index = (BLOG_STUDIO / "index.html").read_text(encoding="utf-8")

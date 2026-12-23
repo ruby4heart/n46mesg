@@ -180,19 +180,6 @@ const els = {
   loginNogizakaTokenBtn: document.querySelector("#loginNogizakaTokenBtn"),
   loginHinatazakaTokenBtn: document.querySelector("#loginHinatazakaTokenBtn"),
   tokenMaintenanceStatus: document.querySelector("#tokenMaintenanceStatus"),
-  blogRssEnabled: document.querySelector("#blogRssEnabled"),
-  blogRssAutoSend: document.querySelector("#blogRssAutoSend"),
-  blogRssRenderPng: document.querySelector("#blogRssRenderPng"),
-  blogRssUrls: document.querySelector("#blogRssUrls"),
-  blogRssInterval: document.querySelector("#blogRssInterval"),
-  blogRssTheme: document.querySelector("#blogRssTheme"),
-  saveBlogRssBtn: document.querySelector("#saveBlogRssBtn"),
-  startBlogRssBtn: document.querySelector("#startBlogRssBtn"),
-  runBlogRssBtn: document.querySelector("#runBlogRssBtn"),
-  stopBlogRssBtn: document.querySelector("#stopBlogRssBtn"),
-  refreshBlogRssBtn: document.querySelector("#refreshBlogRssBtn"),
-  blogRssStatus: document.querySelector("#blogRssStatus"),
-  blogRssEntries: document.querySelector("#blogRssEntries"),
   translationStatus: document.querySelector("#translationStatus"),
   accountNogizaka: document.querySelector("#accountNogizaka"),
   accountHinatazaka: document.querySelector("#accountHinatazaka"),
@@ -886,161 +873,6 @@ function watchStateLabel(value) {
     renewing: "正在自动续期",
     error: "发生错误"
   }[value] || value || "尚未检查";
-}
-
-function blogStateLabel(value) {
-  return {
-    baseline: "历史基线（不会发送）",
-    pending: "等待处理",
-    processing: "翻译/排版中",
-    archived: "已生成本地留档",
-    sent: "已发送",
-    failed: "等待自动重试",
-    uncertain: "Telegram 接收状态不明"
-  }[value] || value || "未知";
-}
-
-function renderBlogEntries(entries = []) {
-  els.blogRssEntries.replaceChildren();
-  if (!entries.length) {
-    els.blogRssEntries.append(operationEmpty("暂无 Blog 记录；首次检查会建立历史基线。"));
-    return;
-  }
-  entries.slice(0, 10).forEach((entry) => {
-    const card = operationElement("article", "operation-card");
-    const head = operationElement("div", "operation-card-head");
-    const titleWrap = operationElement("div");
-    titleWrap.append(
-      operationElement("h3", "operation-card-title", entry.title || "未命名 Blog"),
-      operationElement(
-        "div",
-        "operation-meta",
-        `${entry.member_name || "乃木坂46"} · ${blogStateLabel(entry.status)} · PNG ${entry.page_count || 0} 张`
-      )
-    );
-    head.append(titleWrap);
-    card.append(head);
-    if (entry.published) {
-      card.append(operationElement("p", "operation-copy", `发布时间：${entry.published}`));
-    }
-    if (entry.last_error) {
-      card.append(operationElement("p", "operation-copy error", entry.last_error));
-    }
-    const actions = operationElement("div", "actions");
-    if (entry.link) {
-      const source = operationElement("a", "btn secondary", "打开原文");
-      source.href = entry.link;
-      source.target = "_blank";
-      source.rel = "noopener";
-      actions.append(source);
-    }
-    if (["failed", "uncertain"].includes(entry.status)) {
-      const retry = operationElement(
-        "button",
-        entry.status === "uncertain" ? "btn danger" : "btn secondary",
-        entry.status === "uncertain" ? "确认后强制重试" : "立即重试"
-      );
-      retry.type = "button";
-      retry.addEventListener("click", async () => {
-        const force = entry.status === "uncertain";
-        if (force && !await appConfirm("Telegram 可能已经收到这篇 Blog。确认频道中没有后再强制重试，否则可能重复发送。仍要继续吗？")) return;
-        setButtonBusy(retry, true, "排队中...");
-        try {
-          await localApi("/api/blog/retry", {
-            method: "POST",
-            body: JSON.stringify({ entry_id: entry.entry_id, force_uncertain: force })
-          });
-          await refreshBlogRss(false);
-        } catch (error) {
-          els.blogRssStatus.textContent = error.message || "Blog 重试排队失败。";
-          els.blogRssStatus.className = "ai-status error";
-        } finally {
-          setButtonBusy(retry, false, "排队中...");
-        }
-      });
-      actions.append(retry);
-    }
-    if (actions.childElementCount) card.append(actions);
-    els.blogRssEntries.append(card);
-  });
-}
-
-function renderBlogRssStatus(data, fillInputs = false) {
-  const settings = data.settings || {};
-  const store = data.store || {};
-  if (fillInputs) {
-    els.blogRssEnabled.checked = settings.enabled === true;
-    els.blogRssAutoSend.checked = settings.auto_send !== false;
-    els.blogRssRenderPng.checked = settings.render_png !== false;
-    els.blogRssUrls.value = Array.isArray(settings.rss_urls)
-      ? settings.rss_urls.join("\n")
-      : "https://rsshub.yuk15n0w.asia/nogizaka46/blog";
-    els.blogRssInterval.value = String(settings.poll_interval_seconds || 300);
-    els.blogRssTheme.value = settings.theme || "official";
-  }
-  const lines = [
-    `线程：${data.running ? "运行中" : "未运行"}${data.cycle_running ? "（正在抓取/翻译/排版）" : ""}`,
-    `自动监控：${settings.enabled ? "已启用" : "已关闭"}；检查间隔：${settings.poll_interval_seconds || "-"} 秒`,
-    `流程：RSS → ${settings.translation?.enabled ? `${settings.translation.provider} 翻译` : "不翻译"} → ${settings.render_png ? `${settings.theme || "official"} 分页 PNG` : "不生成 PNG"} → ${settings.auto_send ? "Telegram 内容目标" : "只留档"}`,
-    `翻译 Key：${settings.translation?.api_key_configured ? "已配置" : "未配置"}；首次基线：${store.baseline || 0} 篇`,
-    `记录：总计 ${store.total || 0} · 已发送 ${store.sent || 0} · 已留档 ${store.archived || 0} · 待处理 ${store.active || 0}`,
-    `上次完成：${data.last_cycle_finished || "尚未运行"}；下次检查：${data.next_cycle || "—"}`
-  ];
-  if (data.last_error) lines.push(`错误：${data.last_error}`);
-  if (settings.error) lines.push(`配置错误：${settings.error}`);
-  els.blogRssStatus.textContent = lines.join("\n");
-  els.blogRssStatus.className = `ai-status ${data.last_error || settings.error ? "error" : data.running ? "ok" : ""}`.trim();
-  els.startBlogRssBtn.disabled = Boolean(data.running);
-  els.stopBlogRssBtn.disabled = !data.running;
-  renderBlogEntries(Array.isArray(data.entries) ? data.entries : []);
-}
-
-async function refreshBlogRss(fillInputs = false) {
-  try {
-    renderBlogRssStatus(await localApi("/api/blog/status"), fillInputs);
-  } catch (error) {
-    els.blogRssStatus.textContent = error.message || "无法读取 Blog RSS 状态。";
-    els.blogRssStatus.className = "ai-status error";
-  }
-}
-
-async function saveBlogRss() {
-  setButtonBusy(els.saveBlogRssBtn, true, "保存中...");
-  try {
-    const data = await localApi("/api/blog/config", {
-      method: "POST",
-      body: JSON.stringify({
-        enabled: els.blogRssEnabled.checked,
-        rss_urls: els.blogRssUrls.value,
-        poll_interval_seconds: Number(els.blogRssInterval.value || 300),
-        auto_send: els.blogRssAutoSend.checked,
-        render_png: els.blogRssRenderPng.checked,
-        theme: els.blogRssTheme.value,
-        page_width: 1080,
-        page_height: 1440
-      })
-    });
-    renderBlogRssStatus(data, true);
-  } catch (error) {
-    els.blogRssStatus.textContent = error.message || "Blog RSS 设置保存失败。";
-    els.blogRssStatus.className = "ai-status error";
-  } finally {
-    setButtonBusy(els.saveBlogRssBtn, false, "保存中...");
-  }
-}
-
-async function blogAction(path, button, busyText) {
-  setButtonBusy(button, true, busyText);
-  try {
-    const data = await localApi(path, { method: "POST", body: "{}" });
-    renderBlogRssStatus(data, false);
-    window.setTimeout(() => void refreshBlogRss(false), 1200);
-  } catch (error) {
-    els.blogRssStatus.textContent = error.message || "Blog RSS 操作失败。";
-    els.blogRssStatus.className = "ai-status error";
-  } finally {
-    setButtonBusy(button, false, busyText);
-  }
 }
 
 function renderWatchStatus(data) {
@@ -3701,17 +3533,6 @@ els.loginNogizakaTokenBtn.addEventListener("click", () => {
 els.loginHinatazakaTokenBtn.addEventListener("click", () => {
   void requestTokenMaintenance("hinatazaka", els.loginHinatazakaTokenBtn, "login");
 });
-els.saveBlogRssBtn.addEventListener("click", () => void saveBlogRss());
-els.startBlogRssBtn.addEventListener("click", () => {
-  void blogAction("/api/blog/start", els.startBlogRssBtn, "启动中...");
-});
-els.runBlogRssBtn.addEventListener("click", () => {
-  void blogAction("/api/blog/run-once", els.runBlogRssBtn, "检查中...");
-});
-els.stopBlogRssBtn.addEventListener("click", () => {
-  void blogAction("/api/blog/stop", els.stopBlogRssBtn, "停止中...");
-});
-els.refreshBlogRssBtn.addEventListener("click", () => void refreshBlogRss(false));
 [els.telegramTextTemplate, els.telegramMediaTemplate].forEach((input) => {
   input.addEventListener("input", scheduleTelegramTemplatePreview);
 });
@@ -3801,8 +3622,6 @@ void refreshTelegramConsole();
 window.setInterval(() => void refreshTelegramConsole(), 15000);
 void refreshTokenMaintenance(true);
 window.setInterval(() => void refreshTokenMaintenance(false), 10000);
-void refreshBlogRss(true);
-window.setInterval(() => void refreshBlogRss(false), 10000);
 void refreshWatchStatus();
 window.setInterval(refreshWatchStatus, 5000);
 void refreshOperations();

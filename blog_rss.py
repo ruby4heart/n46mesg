@@ -1,4 +1,4 @@
-"""Nogizaka46 Blog RSS automation, archive, translation, and PNG rendering."""
+"""Reads the feeds of blogs and news, translates them and draws blogs as pictures."""
 
 from __future__ import annotations
 
@@ -6,35 +6,43 @@ import hashlib
 import html
 import ipaddress
 import json
-import mimetypes
 import os
 import re
 import socket
-import sqlite3
-import threading
-import time
-from contextlib import closing
+import ssl
+import zlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urljoin, urlparse
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 
-from app_paths import RESOURCE_ROOT
+from site_sources import (
+    DEFAULT_SERVER,
+    SOURCES,
+    article_key,
+    feed_address,
+    kind_of,
+    source_of,
+    split_server,
+    utc_moment,
+    without_key,
+)
 
 
 UTC = timezone.utc
-DEFAULT_RSS_URL = "https://rsshub.yuk15n0w.asia/nogizaka46/blog"
-MAX_RSS_BYTES = 5_000_000
+MAX_RSS_BYTES = 8_000_000
 MAX_IMAGE_BYTES = 20_000_000
-MAX_FEED_ENTRIES = 50
-MAX_ENTRY_IMAGES = 12
-SERVICE_ID = "blog"
+MAX_FEED_ENTRIES = 100
+MAX_ENTRY_IMAGES = 40
+MAX_ENTRY_LINKS = 40
+# One answer of a translation service has room for about this much.
+TRANSLATION_PART = 3500
 
 
 class BlogRssError(RuntimeError):
@@ -53,12 +61,44 @@ class BlogTranslationSettings:
     model: str
 
 
+PICTURES = ("online", "small", "original")
+FLAGS = ("receive", "notify", "translate", "telegram", "qq")
+
+
+def _source_flags(raw: dict[str, Any]) -> dict[str, dict[str, bool]]:
+    """What happens with each of the four sources.
+
+    News is only translated or sent on when somebody asked for it.
+    """
+    saved = raw.get("sources")
+    saved = saved if isinstance(saved, dict) else {}
+    result = {}
+    for source in SOURCES:
+        is_blog = kind_of(source) == "blog"
+        flags = {
+            "receive": True,
+            "notify": True,
+            "translate": is_blog,
+            # The first versions only knew this one blog.
+            "telegram": source == SOURCES[0] and raw.get("auto_send", True) is True,
+            "qq": False,
+        }
+        own = saved.get(source)
+        own = own if isinstance(own, dict) else {}
+        result[source] = flags | {name: own[name] is True for name in FLAGS if name in own}
+    return result
+
+
 @dataclass(frozen=True)
 class BlogSettings:
     enabled: bool
-    rss_urls: tuple[str, ...]
+    server: str
+    server_key: str
+    extra_urls: tuple[str, ...]
+    sources: dict[str, dict[str, bool]]
+    subscribed_only: bool
+    pictures: str
     poll_interval_seconds: int
-    auto_send: bool
     render_png: bool
     theme: str
     page_width: int
@@ -70,23 +110,39 @@ class BlogSettings:
         raw = config.get("blog_rss", {})
         if not isinstance(raw, dict):
             raise BlogRssError("config.local.json 中的 blog_rss 必须是对象")
-        urls_value = raw.get("rss_urls", [DEFAULT_RSS_URL])
-        if isinstance(urls_value, str):
-            urls_value = [line.strip() for line in urls_value.splitlines() if line.strip()]
-        if not isinstance(urls_value, list):
+        urls = raw.get("rss_urls", [])
+        if isinstance(urls, str):
+            urls = urls.splitlines()
+        if not isinstance(urls, list):
             raise BlogRssError("blog_rss.rss_urls 必须是数组")
-        rss_urls = tuple(dict.fromkeys(normalize_remote_url(value) for value in urls_value))
-        if not rss_urls:
-            raise BlogRssError("请至少填写一个 Blog RSS 地址")
+        urls = [str(value).strip() for value in urls if str(value).strip()]
+        if "server" in raw:
+            server, server_key = str(raw["server"] or "").strip(), str(raw.get("server_key") or "").strip()
+        else:
+            # Before 1.6 every feed had to be written out.
+            servers = [split_server(url) for url in urls if re.search(r"/nogizaka46/blog/?(?:\?|$)", url)]
+            server, server_key = servers[0] if servers else ("" if urls else DEFAULT_SERVER, "")
+            urls = [
+                url for url in urls
+                if server != split_server(url)[0] or not re.search(r"46/(?:blog|news)/?(?:\?|$)", url)
+            ]
+        if server:
+            server = normalize_remote_url(server, own_server=True).rstrip("/")
+        extra_urls = tuple(dict.fromkeys(normalize_remote_url(url, own_server=True) for url in urls))
+        if not server and not extra_urls:
+            raise BlogRssError("请填写 RSS 服务器地址")
         try:
             interval = int(raw.get("poll_interval_seconds", 300))
         except (TypeError, ValueError) as exc:
-            raise BlogRssError("Blog RSS 检查间隔必须是整数") from exc
+            raise BlogRssError("RSS 检查间隔必须是整数") from exc
         if not 60 <= interval <= 86400:
-            raise BlogRssError("Blog RSS 检查间隔必须在 60 到 86400 秒之间")
+            raise BlogRssError("RSS 检查间隔必须在 1 分钟到 24 小时之间")
         theme = str(raw.get("theme", "official")).strip().lower()
         if theme not in {"official", "violet", "sakura", "ink"}:
             raise BlogRssError("Blog 图片模板无效")
+        pictures = str(raw.get("pictures", "small"))
+        if pictures not in PICTURES:
+            raise BlogRssError("照片的保存方式无效")
         try:
             page_width = int(raw.get("page_width", 1080))
             page_height = int(raw.get("page_height", 1440))
@@ -117,22 +173,38 @@ class BlogSettings:
         )
         return cls(
             enabled=bool(raw.get("enabled", False)),
-            rss_urls=rss_urls,
+            server=server,
+            server_key=server_key,
+            extra_urls=extra_urls,
+            sources=_source_flags(raw),
+            subscribed_only=raw.get("subscribed_only") is True,
+            pictures=pictures,
             poll_interval_seconds=interval,
-            auto_send=bool(raw.get("auto_send", True)),
-            render_png=bool(raw.get("render_png", True)),
+            render_png=bool(raw.get("render_png", False)),
             theme=theme,
             page_width=page_width,
             page_height=page_height,
             translation=translation,
         )
 
+    def feeds(self) -> list[tuple[str, str]]:
+        """Every address to read, and which of the sources it belongs to."""
+        own = [
+            (source, feed_address(self.server, self.server_key, source))
+            for source in SOURCES if self.server and self.sources[source]["receive"]
+        ]
+        return own + [(source_of(url), url) for url in self.extra_urls]
+
     def public(self) -> dict[str, Any]:
         return {
             "enabled": self.enabled,
-            "rss_urls": list(self.rss_urls),
+            "server": self.server,
+            "server_key_set": bool(self.server_key),
+            "extra_urls": list(self.extra_urls),
+            "sources": self.sources,
+            "subscribed_only": self.subscribed_only,
+            "pictures": self.pictures,
             "poll_interval_seconds": self.poll_interval_seconds,
-            "auto_send": self.auto_send,
             "render_png": self.render_png,
             "theme": self.theme,
             "page_width": self.page_width,
@@ -146,11 +218,14 @@ class BlogSettings:
         }
 
 
-def normalize_remote_url(value: Any) -> str:
+def normalize_remote_url(value: Any, *, own_server: bool = False) -> str:
+    """Only the server the user typed in may be on this computer or at home."""
     raw = str(value or "").strip()
     parsed = urlparse(raw)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         raise BlogRssError("RSS 或图片地址必须是有效的 HTTP/HTTPS URL")
+    if own_server:
+        return parsed.geturl()
     hostname = parsed.hostname.lower().rstrip(".")
     if hostname in {"localhost", "localhost.localdomain"} or hostname.endswith(".local"):
         raise BlogRssError("不允许访问本机或局域网地址")
@@ -176,47 +251,104 @@ def _read_limited(response: Any, limit: int, label: str) -> bytes:
     return data
 
 
-def fetch_feed(url: str, limit: int = MAX_FEED_ENTRIES) -> dict[str, Any]:
-    normalized = normalize_remote_url(url)
-    request = Request(
-        normalized,
-        headers={
-            "User-Agent": "sakamichimsg-blog/1.0 (+http://127.0.0.1)",
-            "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml, */*",
-        },
-    )
+def _unpacked(payload: bytes, encoding: str) -> bytes:
+    if encoding.lower() != "gzip":
+        return payload
+    unpacker = zlib.decompressobj(wbits=31)
     try:
-        with urlopen(request, timeout=30) as response:
-            payload = _read_limited(response, MAX_RSS_BYTES, "RSS 内容")
+        data = unpacker.decompress(payload, MAX_RSS_BYTES)
+    except zlib.error as exc:
+        raise BlogRssError("RSS 内容不完整") from exc
+    if unpacker.unconsumed_tail:
+        raise BlogRssError("RSS 内容超过大小限制")
+    return data
+
+
+def network_trouble(error: OSError) -> str:
+    """What to look at when a connection fails; the system only knows it in English."""
+    reason = getattr(error, "reason", error)
+    if isinstance(reason, ConnectionRefusedError):
+        return "那里没有程序在运行，请检查地址和端口"
+    if isinstance(reason, socket.gaierror):
+        return "找不到这个地址，请检查有没有写错"
+    if isinstance(reason, TimeoutError):
+        return "对方很久没有回答"
+    if isinstance(reason, ssl.SSLError):
+        return "加密连接失败，请检查该用 http 还是 https"
+    if isinstance(reason, ConnectionError):
+        return "连接被断开"
+    return str(reason)
+
+
+def fetch_feed(
+    url: str,
+    limit: int = MAX_FEED_ENTRIES,
+    *,
+    own_server: bool = False,
+    seen: dict[str, str] | None = None,
+) -> dict[str, Any] | None:
+    """The entries of a feed, or None if it is the same as the last time.
+
+    "seen" remembers what the server called its last answer.  Most of the time
+    nothing has changed, and then the server does not send everything again.
+    """
+    address = normalize_remote_url(url, own_server=own_server)
+    seen = {} if seen is None else seen
+    headers = {
+        "User-Agent": "sakamichimsg-blog/1.0 (+http://127.0.0.1)",
+        "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml, */*",
+        "Accept-Encoding": "gzip",
+    }
+    if seen.get("etag"):
+        headers["If-None-Match"] = seen["etag"]
+    try:
+        with urlopen(Request(address, headers=headers), timeout=60) as response:
+            payload = _unpacked(
+                _read_limited(response, MAX_RSS_BYTES, "RSS 内容"),
+                str(response.headers.get("Content-Encoding", "")),
+            )
+            etag = str(response.headers.get("ETag", ""))
     except HTTPError as exc:
-        raise BlogRssError(f"RSS 请求失败：HTTP {exc.code}") from exc
-    except URLError as exc:
-        raise BlogRssError(f"无法连接 RSS：{exc.reason}") from exc
+        if exc.code == 304:
+            return None
+        if exc.code in {401, 403}:
+            raise BlogRssError("RSS 服务器不允许访问，请检查访问密钥") from exc
+        if exc.code == 404:
+            raise BlogRssError("RSS 服务器上没有这个地址") from exc
+        raise BlogRssError(f"RSS 服务器暂时读不到官网：HTTP {exc.code}") from exc
     except OSError as exc:
-        raise BlogRssError(f"RSS 连接中断：{exc}") from exc
-    try:
-        xml = payload.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        xml = payload.decode("utf-8", errors="replace")
-    return parse_feed(xml, normalized, limit)
+        raise BlogRssError(f"连不上 RSS 服务器：{network_trouble(exc)}") from exc
+    # Some servers stamp every answer with the time and so never repeat themselves.
+    digest = hashlib.sha256(re.sub(rb"<lastBuildDate>.*?</lastBuildDate>", b"", payload)).hexdigest()
+    if digest == seen.get("digest"):
+        seen["etag"] = etag
+        return None
+    parsed = parse_feed(payload.decode("utf-8-sig", errors="replace"), without_key(address), limit)
+    seen.update(etag=etag, digest=digest)
+    return parsed
 
 
 class _ContentParser(HTMLParser):
-    BLOCK_TAGS = {"p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote"}
+    BLOCK_TAGS = {"p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "table", "dl"}
+    LINE_TAGS = {"tr", "dt", "dd"}
 
     def __init__(self, base_url: str) -> None:
         super().__init__(convert_charrefs=True)
         self.base_url = base_url
         self.blocks: list[dict[str, Any]] = []
         self.images: list[dict[str, str]] = []
+        self.links: list[dict[str, str]] = []
         self._text: list[str] = []
+        self._link: tuple[str, int] | None = None
         self._ignored = 0
 
     def _flush(self) -> None:
         text = re.sub(r"[ \t]+", " ", "".join(self._text))
-        text = re.sub(r" *\n *", "\n", text)
+        text = re.sub(r"[ \u3000]*\n *", "\n", text)
         text = re.sub(r"\n{3,}", "\n\n", text).strip()
         self._text.clear()
+        if self._link:
+            self._link = (self._link[0], 0)
         if text:
             for paragraph in re.split(r"\n{2,}", text):
                 cleaned = paragraph.strip()
@@ -235,6 +367,8 @@ class _ContentParser(HTMLParser):
             self._text.append("\n")
         elif lower == "li":
             self._text.append("・")
+        elif lower == "a":
+            self._link = (values.get("href", "").strip(), len(self._text))
         elif lower == "img" and len(self.images) < MAX_ENTRY_IMAGES:
             source = (
                 values.get("src")
@@ -268,12 +402,37 @@ class _ContentParser(HTMLParser):
         if lower in {"script", "style"}:
             self._ignored = max(0, self._ignored - 1)
             return
-        if not self._ignored and lower in self.BLOCK_TAGS:
+        if self._ignored:
+            return
+        if lower == "a":
+            self._finish_link()
+        elif lower in self.BLOCK_TAGS:
             self._text.append("\n\n")
+        elif lower in self.LINE_TAGS:
+            self._text.append("\n")
+        elif lower in {"td", "th"}:
+            self._text.append("　")
+
+    def _finish_link(self) -> None:
+        """Announcements lead to other pages, for example to apply for tickets."""
+        if self._link is None:
+            return
+        address, start = self._link
+        self._link = None
+        text = re.sub(r"\s+", " ", "".join(self._text[start:])).strip()
+        if not address or address.startswith("#") or len(self.links) >= MAX_ENTRY_LINKS:
+            return
+        try:
+            resolved = normalize_remote_url(urljoin(self.base_url, address))
+        except (BlogRssError, ValueError):
+            return
+        if text and all(item["url"] != resolved for item in self.links):
+            self.links.append({"text": text[:200], "url": resolved})
 
     def handle_data(self, data: str) -> None:
         if not self._ignored:
-            self._text.append(data)
+            # Line breaks of the source mean nothing, <br> does.
+            self._text.append(re.sub(r"[ \r\n\t]+", " ", data))
 
     def finish(self) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
         self._flush()
@@ -309,9 +468,9 @@ def _clean_inline(value: str) -> str:
     ).strip()
 
 
-def _stable_entry_id(feed_url: str, guid: str, link: str, title: str, published: str) -> str:
-    identity = guid.strip() or link.strip() or f"{title}\n{published}"
-    return "blog-" + hashlib.sha256(f"{feed_url}\n{identity}".encode("utf-8")).hexdigest()[:24]
+def _stable_entry_id(key: str, title: str, published: str) -> str:
+    identity = key or f"{title}\n{published}"
+    return "blog-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24]
 
 
 def parse_feed(xml: str, feed_url: str, limit: int = MAX_FEED_ENTRIES) -> dict[str, Any]:
@@ -330,9 +489,18 @@ def parse_feed(xml: str, feed_url: str, limit: int = MAX_FEED_ENTRIES) -> dict[s
         published = _child_value(item, {"pubdate", "published", "updated", "date"})
         author = _clean_inline(_child_value(item, {"creator", "author", "name"}))
         guid = _child_value(item, {"guid", "id"})
+        category = " ".join(
+            _clean_inline("".join(child.itertext())) or str(child.attrib.get("term", ""))
+            for child in item if _local_name(child.tag) == "category"
+        ).strip()
+        key = article_key(link if link != feed_link else "", guid)
         raw_content = _child_value(item, {"encoded", "content", "description", "summary"})
         parser = _ContentParser(link or feed_link or feed_url)
-        parser.feed(html.unescape(raw_content))
+        if "<" not in raw_content:  # escaped twice, or no HTML at all
+            raw_content = html.unescape(raw_content)
+        if "<" not in raw_content:
+            raw_content = raw_content.replace("\n", "<br>")
+        parser.feed(raw_content)
         blocks, images = parser.finish()
         for child in list(item):
             if _local_name(child.tag) not in {"content", "thumbnail", "enclosure"}:
@@ -366,7 +534,8 @@ def parse_feed(xml: str, feed_url: str, limit: int = MAX_FEED_ENTRIES) -> dict[s
         ).strip()
         entries.append(
             {
-                "id": _stable_entry_id(feed_url, guid, link, title, published),
+                "id": _stable_entry_id(key, title, published),
+                "key": key,
                 "guid": guid or f"{feed_url}#{index}",
                 "feedTitle": feed_title,
                 "feedLink": feed_link,
@@ -374,6 +543,9 @@ def parse_feed(xml: str, feed_url: str, limit: int = MAX_FEED_ENTRIES) -> dict[s
                 "title": title,
                 "link": link,
                 "published": published,
+                "publishedAt": utc_moment(published),
+                "category": category,
+                "links": parser.links,
                 "contentText": content_text,
                 "contentTextMarked": content_marked,
                 "contentBlocks": blocks,
@@ -453,7 +625,7 @@ class BlogTranslator:
         if not entries:
             return []
         if not self.settings.api_key:
-            raise BlogRssError("Blog 自动翻译已开启，但尚未配置翻译 API Key")
+            raise BlogRssError("还没有保存翻译服务的 API Key，请先到“设置 → 翻译”填写")
         compact = [
             {
                 "id": str(entry.get("id", "")),
@@ -465,7 +637,7 @@ class BlogTranslator:
                     or entry.get("contentText")
                     or entry.get("summary")
                     or ""
-                )[:12000],
+                ),
                 "sourceUrl": str(entry.get("link", ""))[:500],
             }
             for entry in entries[:12]
@@ -545,6 +717,36 @@ class BlogTranslator:
         return result
 
 
+    def translate_article(self, entry: dict[str, Any]) -> dict[str, str]:
+        """One article, in several requests if it is a long one."""
+        parts = _text_parts(str(entry.get("contentTextMarked") or entry.get("contentText") or ""))
+        answers = []
+        for part in parts or [""]:
+            posts = self.translate_entries([entry | {"contentTextMarked": part, "contentText": part}])
+            answer = posts[0] if posts else {}
+            if part and not answer.get("bodyZh"):
+                raise BlogRssError("翻译服务没有返回中文正文")
+            answers.append(answer)
+        return answers[0] | {"bodyZh": "\n\n".join(item.get("bodyZh", "") for item in answers).strip()}
+
+
+def _text_parts(text: str, limit: int = TRANSLATION_PART) -> list[str]:
+    """Cut between paragraphs where possible."""
+    parts: list[str] = []
+    for paragraph in re.split(r"(?<=\n)\n+", text.strip()):
+        paragraph = paragraph.strip()
+        while len(paragraph) > limit:
+            cut = max(paragraph.rfind("\n", limit // 2, limit), paragraph.rfind("。", limit // 2, limit)) + 1
+            cut = cut or limit
+            parts.append(paragraph[:cut].strip())
+            paragraph = paragraph[cut:].strip()
+        if parts and len(parts[-1]) + len(paragraph) + 2 <= limit:
+            parts[-1] = f"{parts[-1]}\n\n{paragraph}"
+        elif paragraph:
+            parts.append(paragraph)
+    return parts
+
+
 def fetch_remote_image(url: str) -> tuple[bytes, str]:
     normalized = normalize_remote_url(url)
     request = Request(
@@ -562,10 +764,8 @@ def fetch_remote_image(url: str) -> tuple[bytes, str]:
             return _read_limited(response, MAX_IMAGE_BYTES, "图片"), content_type
     except HTTPError as exc:
         raise BlogRssError(f"图片下载失败：HTTP {exc.code}") from exc
-    except URLError as exc:
-        raise BlogRssError(f"无法下载博客图片：{exc.reason}") from exc
     except OSError as exc:
-        raise BlogRssError(f"博客图片连接中断：{exc}") from exc
+        raise BlogRssError(f"图片下载失败：{network_trouble(exc)}") from exc
 
 
 def _safe_name(value: str, fallback: str = "blog") -> str:
@@ -610,6 +810,21 @@ MEMBER_PROFILES = {
     "森平麗心": ("Morihira Urumi", "#f4d23a", "#f4d23a"),
     "矢田萌華": ("Yada Moeka", "#ffffff", "#7f2aa5"),
 }
+# Members of the other group; their posts are shown in its sky blue.
+HINATAZAKA_NAMES = {
+    "潮紗理菜": "Ushio Sarina", "影山優佳": "Kageyama Yuka", "加藤史帆": "Kato Shiho", "齊藤京子": "Saito Kyoko",
+    "佐々木久美": "Sasaki Kumi", "佐々木美玲": "Sasaki Mirei", "高瀬愛奈": "Takase Mana",
+    "高本彩花": "Takamoto Ayaka", "東村芽依": "Higashimura Mei", "金村美玖": "Kanemura Miku",
+    "河田陽菜": "Kawata Hina", "小坂菜緒": "Kosaka Nao", "富田鈴花": "Tomita Suzuka", "丹生明里": "Nibu Akari",
+    "濱岸ひより": "Hamagishi Hiyori", "松田好花": "Matsuda Konoka", "宮田愛萌": "Miyata Manamo",
+    "渡邉美穂": "Watanabe Miho", "上村ひなの": "Kamimura Hinano", "髙橋未来虹": "Takahashi Mikuni",
+    "森本茉莉": "Morimoto Marie", "山口陽世": "Yamaguchi Haruyo", "石塚瑶季": "Ishizuka Tamaki",
+    "岸帆夏": "Kishi Honoka", "小西夏菜実": "Konishi Nanami", "清水理央": "Shimizu Rio",
+    "正源司陽子": "Shogenji Yoko", "竹内希来里": "Takeuchi Kirari", "平尾帆夏": "Hirao Honoka",
+    "平岡海月": "Hiraoka Mitsuki", "藤嶌果歩": "Fujishima Kaho", "宮地すみれ": "Miyachi Sumire",
+    "山下葉留花": "Yamashita Haruka", "渡辺莉奈": "Watanabe Rina",
+}
+HINATAZAKA_COLORS = ("#2787b8", "#5bbee5")
 FALLBACK_PALETTES = (
     ("#b447c8", "#7f2aa5"),
     ("#8e67d7", "#a84bb8"),
@@ -620,23 +835,26 @@ FALLBACK_PALETTES = (
 )
 
 
-def _member_profile(member: str) -> tuple[str, str, str]:
+def _member_profile(member: str, service: str = "nogizaka") -> tuple[str, str, str]:
     compact = re.sub(r"\s+", "", member)
+    if service == "hinatazaka":
+        return HINATAZAKA_NAMES.get(compact, ""), *HINATAZAKA_COLORS
     for name, profile in MEMBER_PROFILES.items():
         if name in compact or compact in name:
             return profile
     digest = int(hashlib.sha256(compact.encode("utf-8")).hexdigest()[:8], 16)
     first, second = FALLBACK_PALETTES[digest % len(FALLBACK_PALETTES)]
-    return "Nogizaka46 Member", first, second
+    return "", first, second
 
 
 def roman_name(member: str) -> str:
     """The name in Latin letters, if this member is known."""
-    profile = MEMBER_PROFILES.get("".join(member.split()))
-    return profile[0] if profile else ""
+    compact = "".join(member.split())
+    profile = MEMBER_PROFILES.get(compact)
+    return profile[0] if profile else HINATAZAKA_NAMES.get(compact, "")
 
 
-def member_look(member: str) -> dict[str, Any]:
+def member_look(member: str, service: str = "nogizaka") -> dict[str, Any]:
     """Name in Latin letters and the colours a post is shown in."""
 
     def luminance(color: str) -> float:
@@ -647,7 +865,7 @@ def member_look(member: str) -> dict[str, Any]:
         )
         return sum(weight * value for weight, value in zip((0.2126, 0.7152, 0.0722), linear))
 
-    roman, first, second = _member_profile(member)
+    roman, first, second = _member_profile(member, service)
     # A white penlight cannot colour a title, so the member's other one does.
     readable = [color for color in (first, second) if luminance(color) < 0.78]
     title = readable[0] if readable else FALLBACK_PALETTES[0][0]
@@ -977,582 +1195,6 @@ def format_blog_time(value: str) -> str:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
     return parsed.astimezone().strftime("%Y.%m.%d  %H:%M")
-
-
-class BlogStore:
-    PUBLIC_COLUMNS = (
-        "entry_id, member_name, title, link, published, status, attempts, last_error,"
-        " archive_directory, page_paths_json, first_seen_at, last_seen_at, sent_at"
-    )
-
-    def __init__(self, path: Path) -> None:
-        self.path = path
-        self.lock = threading.RLock()
-        self._ensure_schema()
-
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.path, timeout=10)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA busy_timeout = 10000")
-        return connection
-
-    def _ensure_schema(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.lock, closing(self._connect()) as connection, connection:
-            connection.execute("PRAGMA journal_mode = WAL")
-            connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS blog_entries (
-                    entry_id TEXT PRIMARY KEY,
-                    feed_url TEXT NOT NULL,
-                    member_name TEXT NOT NULL,
-                    title TEXT NOT NULL,
-                    link TEXT NOT NULL,
-                    published TEXT NOT NULL,
-                    entry_json TEXT NOT NULL,
-                    translation_json TEXT NOT NULL DEFAULT '{}',
-                    page_paths_json TEXT NOT NULL DEFAULT '[]',
-                    archive_directory TEXT NOT NULL DEFAULT '',
-                    status TEXT NOT NULL,
-                    attempts INTEGER NOT NULL DEFAULT 0,
-                    next_retry_at REAL,
-                    last_error TEXT NOT NULL DEFAULT '',
-                    first_seen_at REAL NOT NULL,
-                    last_seen_at REAL NOT NULL,
-                    sent_at REAL
-                )
-                """
-            )
-            connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS blog_deliveries (
-                    entry_id TEXT NOT NULL,
-                    chat_id TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    attempts INTEGER NOT NULL DEFAULT 0,
-                    last_error TEXT NOT NULL DEFAULT '',
-                    updated_at REAL NOT NULL,
-                    PRIMARY KEY (entry_id, chat_id)
-                )
-                """
-            )
-            connection.execute(
-                "CREATE TABLE IF NOT EXISTS blog_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
-            )
-            connection.execute(
-                "UPDATE blog_entries SET status='failed', next_retry_at=0, last_error='上次处理意外中断' WHERE status='processing'"
-            )
-
-    def initialized(self) -> bool:
-        with self.lock, closing(self._connect()) as connection:
-            row = connection.execute(
-                "SELECT value FROM blog_metadata WHERE key='feed_initialized'"
-            ).fetchone()
-        return bool(row and str(row["value"]) == "1")
-
-    def mark_initialized(self) -> None:
-        with self.lock, closing(self._connect()) as connection, connection:
-            connection.execute(
-                "INSERT OR REPLACE INTO blog_metadata (key, value) VALUES ('feed_initialized', '1')"
-            )
-
-    def discover(self, entry: dict[str, Any], *, baseline: bool) -> tuple[bool, str]:
-        now = time.time()
-        entry_id = str(entry.get("id", ""))
-        payload = json.dumps(entry, ensure_ascii=False, separators=(",", ":"))
-        with self.lock, closing(self._connect()) as connection, connection:
-            row = connection.execute(
-                "SELECT status FROM blog_entries WHERE entry_id=?", (entry_id,)
-            ).fetchone()
-            if row:
-                connection.execute(
-                    "UPDATE blog_entries SET last_seen_at=?, entry_json=? WHERE entry_id=?",
-                    (now, payload, entry_id),
-                )
-                return False, str(row["status"])
-            status = "baseline" if baseline else "pending"
-            connection.execute(
-                """
-                INSERT INTO blog_entries
-                    (entry_id, feed_url, member_name, title, link, published,
-                     entry_json, status, first_seen_at, last_seen_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    entry_id,
-                    str(entry.get("sourceUrl", "")),
-                    str(entry.get("member") or entry.get("feedTitle") or "乃木坂46"),
-                    str(entry.get("title", "")),
-                    str(entry.get("link", "")),
-                    str(entry.get("published", "")),
-                    payload,
-                    status,
-                    now,
-                    now,
-                ),
-            )
-            return True, status
-
-    def claim_due(self, limit: int = 10) -> list[dict[str, Any]]:
-        now = time.time()
-        with self.lock, closing(self._connect()) as connection, connection:
-            rows = connection.execute(
-                """
-                SELECT * FROM blog_entries
-                WHERE status IN ('pending','failed')
-                  AND (next_retry_at IS NULL OR next_retry_at <= ?)
-                  AND attempts < 6
-                ORDER BY first_seen_at ASC
-                LIMIT ?
-                """,
-                (now, max(1, min(int(limit), 50))),
-            ).fetchall()
-            claimed: list[dict[str, Any]] = []
-            for row in rows:
-                changed = connection.execute(
-                    "UPDATE blog_entries SET status='processing', attempts=attempts+1 WHERE entry_id=? AND status IN ('pending','failed')",
-                    (str(row["entry_id"]),),
-                )
-                if changed.rowcount:
-                    item = dict(row)
-                    item["attempts"] = int(item["attempts"]) + 1
-                    try:
-                        item["entry"] = json.loads(str(item["entry_json"]))
-                    except json.JSONDecodeError:
-                        item["entry"] = {}
-                    claimed.append(item)
-            return claimed
-
-    def prepared(self, entry_id: str, translation: dict[str, Any], pages: list[Path], archive: Path) -> None:
-        with self.lock, closing(self._connect()) as connection, connection:
-            connection.execute(
-                """
-                UPDATE blog_entries
-                SET translation_json=?, page_paths_json=?, archive_directory=?, last_error=''
-                WHERE entry_id=?
-                """,
-                (
-                    json.dumps(translation, ensure_ascii=False),
-                    json.dumps([str(path) for path in pages], ensure_ascii=False),
-                    str(archive),
-                    entry_id,
-                ),
-            )
-
-    def delivery_status(self, entry_id: str, chat_id: str) -> str:
-        with self.lock, closing(self._connect()) as connection:
-            row = connection.execute(
-                "SELECT status FROM blog_deliveries WHERE entry_id=? AND chat_id=?",
-                (entry_id, chat_id),
-            ).fetchone()
-        return str(row["status"]) if row else "pending"
-
-    def mark_delivery(self, entry_id: str, chat_id: str, status: str, error: str = "") -> None:
-        with self.lock, closing(self._connect()) as connection, connection:
-            connection.execute(
-                """
-                INSERT INTO blog_deliveries (entry_id, chat_id, status, attempts, last_error, updated_at)
-                VALUES (?, ?, ?, 1, ?, ?)
-                ON CONFLICT(entry_id, chat_id) DO UPDATE SET
-                    status=excluded.status,
-                    attempts=blog_deliveries.attempts+1,
-                    last_error=excluded.last_error,
-                    updated_at=excluded.updated_at
-                """,
-                (entry_id, chat_id, status, error[:1000], time.time()),
-            )
-
-    def sent(self, entry_id: str) -> None:
-        with self.lock, closing(self._connect()) as connection, connection:
-            connection.execute(
-                "UPDATE blog_entries SET status='sent', sent_at=?, next_retry_at=NULL, last_error='' WHERE entry_id=?",
-                (time.time(), entry_id),
-            )
-
-    def archived(self, entry_id: str) -> None:
-        with self.lock, closing(self._connect()) as connection, connection:
-            connection.execute(
-                "UPDATE blog_entries SET status='archived', next_retry_at=NULL, last_error='' WHERE entry_id=?",
-                (entry_id,),
-            )
-
-    def failed(self, entry_id: str, error: str, attempts: int, *, uncertain: bool = False) -> None:
-        delays = (60, 300, 900, 1800, 3600, 21600)
-        status = "uncertain" if uncertain else "failed"
-        retry = None if uncertain else time.time() + delays[min(max(attempts - 1, 0), len(delays) - 1)]
-        with self.lock, closing(self._connect()) as connection, connection:
-            connection.execute(
-                "UPDATE blog_entries SET status=?, next_retry_at=?, last_error=? WHERE entry_id=?",
-                (status, retry, error[:2000], entry_id),
-            )
-
-    def retry(self, entry_id: str, *, force_uncertain: bool = False) -> None:
-        with self.lock, closing(self._connect()) as connection, connection:
-            row = connection.execute(
-                "SELECT status FROM blog_entries WHERE entry_id=?", (entry_id,)
-            ).fetchone()
-            if not row:
-                raise BlogRssError("找不到这篇 Blog 记录")
-            if str(row["status"]) == "uncertain" and not force_uncertain:
-                raise BlogRssError("Telegram 接收状态不明，确认频道未收到后才能强制重试")
-            connection.execute(
-                "UPDATE blog_entries SET status='pending', attempts=0, next_retry_at=0, last_error='' WHERE entry_id=?",
-                (entry_id,),
-            )
-            if force_uncertain:
-                connection.execute(
-                    "UPDATE blog_deliveries SET status='pending', last_error='' WHERE entry_id=? AND status='uncertain'",
-                    (entry_id,),
-                )
-
-    def list(self, limit: int = 50) -> list[dict[str, Any]]:
-        with self.lock, closing(self._connect()) as connection:
-            rows = connection.execute(
-                f"SELECT {self.PUBLIC_COLUMNS} FROM blog_entries"
-                " ORDER BY first_seen_at DESC LIMIT ?",
-                (max(1, min(int(limit), 200)),),
-            ).fetchall()
-        return [self._public(row) for row in rows]
-
-    def get(self, entry_id: str) -> dict[str, Any]:
-        with self.lock, closing(self._connect()) as connection:
-            row = connection.execute(
-                f"SELECT {self.PUBLIC_COLUMNS} FROM blog_entries WHERE entry_id=?", (entry_id,)
-            ).fetchone()
-        if row is None:
-            raise BlogRssError("找不到这篇 Blog")
-        return self._public(row)
-
-    @staticmethod
-    def _public(row: sqlite3.Row) -> dict[str, Any]:
-        item = dict(row)
-        try:
-            pages = json.loads(str(item.pop("page_paths_json")))
-        except json.JSONDecodeError:
-            pages = []
-        item["page_count"] = len(pages) if isinstance(pages, list) else 0
-        for key in ("first_seen_at", "last_seen_at", "sent_at"):
-            value = item.get(key)
-            item[key] = datetime.fromtimestamp(float(value), tz=UTC).isoformat() if value else ""
-        return item
-
-    def stats(self) -> dict[str, int]:
-        with self.lock, closing(self._connect()) as connection:
-            rows = connection.execute(
-                "SELECT status, COUNT(*) AS count FROM blog_entries GROUP BY status"
-            ).fetchall()
-        counts = {str(row["status"]): int(row["count"]) for row in rows}
-        counts["total"] = sum(counts.values())
-        counts["active"] = sum(counts.get(key, 0) for key in ("pending", "processing", "failed", "uncertain"))
-        return counts
-
-
-class BlogRssManager:
-    def __init__(
-        self,
-        root: Path,
-        config_provider: Callable[[], dict[str, Any]],
-        target_provider: Callable[[], list[str]],
-        sender: Callable[[dict[str, Any], list[Path], str], int],
-        notification: Callable[[str], None],
-        report_store: Any | None = None,
-        feed_fetcher: Callable[[str, int], dict[str, Any]] = fetch_feed,
-        translator_factory: Callable[[BlogTranslationSettings], BlogTranslator] = BlogTranslator,
-        renderer_factory: Callable[[Path, BlogSettings], BlogImageRenderer] = BlogImageRenderer,
-    ) -> None:
-        self.root = root
-        self.config_provider = config_provider
-        self.target_provider = target_provider
-        self.sender = sender
-        self.notification = notification
-        self.report_store = report_store
-        self.feed_fetcher = feed_fetcher
-        self.translator_factory = translator_factory
-        self.renderer_factory = renderer_factory
-        self.store = BlogStore(root / "state" / "blog-rss.sqlite3")
-        self.stop_event = threading.Event()
-        self.wake_event = threading.Event()
-        self.run_lock = threading.Lock()
-        self.status_lock = threading.RLock()
-        self.thread: threading.Thread | None = None
-        self.runtime: dict[str, Any] = {
-            "running": False,
-            "cycle_running": False,
-            "last_cycle_started": "",
-            "last_cycle_finished": "",
-            "next_cycle": "",
-            "last_error": "",
-            "last_feed_count": 0,
-            "new_entries": 0,
-            "baseline_entries": 0,
-            "sent_entries": 0,
-        }
-        self._last_notice = ""
-
-    def settings(self) -> BlogSettings:
-        return BlogSettings.load(self.config_provider())
-
-    def start(self) -> None:
-        with self.status_lock:
-            if self.thread and self.thread.is_alive():
-                return
-            self.stop_event.clear()
-            self.thread = threading.Thread(target=self._loop, name="sakamichimsg-blog-rss", daemon=True)
-            self.thread.start()
-
-    def stop(self) -> None:
-        self.stop_event.set()
-        self.wake_event.set()
-        if self.thread and self.thread.is_alive():
-            self.thread.join(timeout=15)
-
-    def trigger(self) -> None:
-        self.wake_event.set()
-
-    def retry(self, entry_id: str, *, force_uncertain: bool = False) -> dict[str, Any]:
-        self.store.retry(entry_id, force_uncertain=force_uncertain)
-        self.start()
-        self.trigger()
-        return self.status()
-
-    def status(self) -> dict[str, Any]:
-        try:
-            settings = self.settings()
-            public_settings = settings.public()
-        except BlogRssError as exc:
-            public_settings = {"enabled": False, "error": str(exc)}
-        with self.status_lock:
-            runtime = dict(self.runtime)
-            runtime["running"] = bool(self.thread and self.thread.is_alive())
-        runtime["settings"] = public_settings
-        runtime["store"] = self.store.stats()
-        runtime["entries"] = self.store.list(30)
-        return runtime
-
-    def _set_runtime(self, **values: Any) -> None:
-        with self.status_lock:
-            self.runtime.update(values)
-
-    def _loop(self) -> None:
-        self._set_runtime(running=True)
-        try:
-            while not self.stop_event.is_set():
-                try:
-                    settings = self.settings()
-                    if settings.enabled:
-                        self._cycle(settings)
-                    else:
-                        self._set_runtime(next_cycle="", last_error="")
-                except Exception as exc:
-                    self._set_runtime(last_error=str(exc)[:1000])
-                    self._notify_once(f"乃木坂 Blog RSS 后台异常：{exc}")
-                try:
-                    interval = self.settings().poll_interval_seconds
-                except BlogRssError:
-                    interval = 300
-                next_at = datetime.fromtimestamp(time.time() + interval, tz=UTC).isoformat()
-                self._set_runtime(next_cycle=next_at)
-                self.wake_event.wait(interval)
-                self.wake_event.clear()
-        finally:
-            self._set_runtime(running=False, cycle_running=False, next_cycle="")
-
-    def _notify_once(self, message: str) -> None:
-        fingerprint = hashlib.sha256(message.encode("utf-8")).hexdigest()
-        if fingerprint == self._last_notice:
-            return
-        self._last_notice = fingerprint
-        try:
-            self.notification(message)
-        except Exception:
-            pass
-
-    def _report(self, metric: str, entry: dict[str, Any], page_count: int = 1) -> None:
-        if self.report_store is None:
-            return
-        member = str(entry.get("member") or entry.get("feedTitle") or "乃木坂46 Blog")
-        group_id = int(hashlib.sha256(member.encode("utf-8")).hexdigest()[:8], 16) % 2_000_000_000 + 1
-        base_id = int(hashlib.sha256(str(entry.get("id", "")).encode("utf-8")).hexdigest()[:12], 16) % 1_900_000_000 + 1
-        try:
-            if metric == "sent":
-                self.report_store.record_message(
-                    SERVICE_ID,
-                    group_id,
-                    member,
-                    {"id": base_id, "type": "text"},
-                )
-                for index in range(max(1, page_count)):
-                    self.report_store.record_message(
-                        SERVICE_ID,
-                        group_id,
-                        member,
-                        {"id": base_id + index + 1, "type": "photo"},
-                    )
-            elif metric == "failed":
-                self.report_store.record_failure(SERVICE_ID, group_id, member, base_id)
-            elif metric == "duplicate":
-                self.report_store.record_duplicate(SERVICE_ID, group_id, member, base_id)
-        except Exception:
-            pass
-
-    def _cycle(self, settings: BlogSettings) -> None:
-        if not self.run_lock.acquire(blocking=False):
-            return
-        started = datetime.now(tz=UTC).isoformat()
-        self._set_runtime(cycle_running=True, last_cycle_started=started, last_error="")
-        try:
-            baseline = not self.store.initialized()
-            feed_count = new_count = baseline_count = 0
-            for url in settings.rss_urls:
-                parsed = self.feed_fetcher(url, MAX_FEED_ENTRIES)
-                entries = parsed.get("entries", []) if isinstance(parsed, dict) else []
-                if not isinstance(entries, list):
-                    raise BlogRssError("RSS 返回的博客列表无效")
-                feed_count += len(entries)
-                for entry in entries:
-                    if not isinstance(entry, dict) or not str(entry.get("id", "")):
-                        continue
-                    is_new, status = self.store.discover(entry, baseline=baseline)
-                    if is_new and status == "pending":
-                        new_count += 1
-                    elif is_new and status == "baseline":
-                        baseline_count += 1
-                    elif not baseline:
-                        self._report("duplicate", entry)
-            if baseline:
-                self.store.mark_initialized()
-            sent_count = 0
-            for record in self.store.claim_due(10):
-                if self.stop_event.is_set():
-                    break
-                if self._process(record, settings):
-                    sent_count += 1
-            self._set_runtime(
-                last_feed_count=feed_count,
-                new_entries=new_count,
-                baseline_entries=baseline_count,
-                sent_entries=int(self.runtime.get("sent_entries", 0)) + sent_count,
-            )
-        finally:
-            self._set_runtime(
-                cycle_running=False,
-                last_cycle_finished=datetime.now(tz=UTC).isoformat(),
-            )
-            self.run_lock.release()
-
-    def _archive_directory(self, entry: dict[str, Any]) -> Path:
-        published = format_blog_time(str(entry.get("published", "")))
-        date_match = re.search(r"\d{4}\.\d{2}\.\d{2}", published)
-        date_part = date_match.group(0).replace(".", "-") if date_match else datetime.now().strftime("%Y-%m-%d")
-        member = _safe_name(str(entry.get("member") or entry.get("feedTitle") or "乃木坂46"))
-        entry_id = _safe_name(str(entry.get("id", "blog")))
-        return self.root / "downloads" / "blog" / date_part / member / entry_id
-
-    def _download_images(self, entry: dict[str, Any], archive: Path) -> dict[int, Path]:
-        images = entry.get("images", []) if isinstance(entry.get("images"), list) else []
-        media = archive / "media"
-        media.mkdir(parents=True, exist_ok=True)
-        paths: dict[int, Path] = {}
-        for index, item in enumerate(images[:MAX_ENTRY_IMAGES]):
-            if not isinstance(item, dict) or not str(item.get("url", "")):
-                continue
-            try:
-                data, content_type = fetch_remote_image(str(item["url"]))
-            except BlogRssError:
-                continue
-            suffix = mimetypes.guess_extension(content_type) or Path(urlparse(str(item["url"])).path).suffix
-            if suffix.lower() in {".jpe", ".jpeg"}:
-                suffix = ".jpg"
-            if not re.fullmatch(r"\.[A-Za-z0-9]{1,8}", suffix or ""):
-                suffix = ".img"
-            path = media / f"{index + 1:02d}{suffix.lower()}"
-            path.write_bytes(data)
-            paths[index] = path
-        return paths
-
-    def _process(self, record: dict[str, Any], settings: BlogSettings) -> bool:
-        entry_id = str(record.get("entry_id", ""))
-        attempts = int(record.get("attempts", 1) or 1)
-        entry = record.get("entry", {})
-        if not isinstance(entry, dict):
-            self.store.failed(entry_id, "Blog 队列数据无效", attempts)
-            return False
-        try:
-            translation: dict[str, str]
-            if settings.translation.enabled:
-                posts = self.translator_factory(settings.translation).translate_entries([entry])
-                translation = posts[0] if posts else {}
-                if not translation.get("bodyZh"):
-                    raise BlogRssError("Blog 翻译没有返回中文正文")
-            else:
-                translation = {
-                    "id": entry_id,
-                    "member": str(entry.get("member", "")),
-                    "titleZh": str(entry.get("title", "")),
-                    "bodyZh": str(entry.get("contentTextMarked") or entry.get("contentText") or ""),
-                }
-            archive = self._archive_directory(entry)
-            archive.mkdir(parents=True, exist_ok=True)
-            (archive / "entry.json").write_text(
-                json.dumps(entry, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-            )
-            (archive / "translation.json").write_text(
-                json.dumps(translation, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-            )
-            image_paths = self._download_images(entry, archive)
-            pages = (
-                self.renderer_factory(RESOURCE_ROOT, settings).render(entry, translation, image_paths, archive / "rendered")
-                if settings.render_png
-                else []
-            )
-            if settings.render_png and not pages:
-                raise BlogRssError("Blog 排版图片没有生成")
-            self.store.prepared(entry_id, translation, pages, archive)
-            if not settings.auto_send:
-                self.store.archived(entry_id)
-                return True
-            targets = self.target_provider()
-            if not targets:
-                raise BlogRssError("尚未配置 Blog Telegram 内容目标")
-            failures: list[str] = []
-            uncertain = False
-            for target in targets:
-                state = self.store.delivery_status(entry_id, target)
-                if state == "delivered":
-                    continue
-                if state == "uncertain":
-                    failures.append(f"{target}: 上次投递状态不明")
-                    uncertain = True
-                    continue
-                try:
-                    self.sender(entry | {"translation": translation}, pages, target)
-                    self.store.mark_delivery(entry_id, target, "delivered")
-                except BlogDeliveryUncertainError as exc:
-                    self.store.mark_delivery(entry_id, target, "uncertain", str(exc))
-                    failures.append(f"{target}: {exc}")
-                    uncertain = True
-                except Exception as exc:
-                    self.store.mark_delivery(entry_id, target, "failed", str(exc))
-                    failures.append(f"{target}: {exc}")
-            if failures:
-                raise BlogDeliveryUncertainError("；".join(failures)) if uncertain else BlogRssError("；".join(failures))
-            self.store.sent(entry_id)
-            self._report("sent", entry, len(pages))
-            return True
-        except BlogDeliveryUncertainError as exc:
-            self.store.failed(entry_id, str(exc), attempts, uncertain=True)
-            self._report("failed", entry)
-            self._notify_once(
-                f"乃木坂 Blog Telegram 投递状态不明，已停止自动重发。\n成员：{entry.get('member', '')}\n标题：{entry.get('title', '')}\n{exc}"
-            )
-        except Exception as exc:
-            self.store.failed(entry_id, str(exc), attempts)
-            self._report("failed", entry)
-            if attempts >= 3:
-                self._notify_once(
-                    f"乃木坂 Blog 自动处理连续失败。\n成员：{entry.get('member', '')}\n标题：{entry.get('title', '')}\n{exc}"
-                )
-        return False
 
 
 def public_providers() -> dict[str, dict[str, str]]:

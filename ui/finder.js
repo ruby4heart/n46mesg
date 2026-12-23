@@ -47,6 +47,8 @@ function finderPlaces() {
     place("相册", "photo", "xiangce zhaopian", () => goTo("album")),
     place("整理", "calendar", "zhengli rili", () => goTo("days")),
     place("博客", "blog", "boke blog", () => goTo("blog")),
+    place("新闻", "news", "xinwen news", () => { site.view = "list"; goTo("news"); }),
+    place("日程", "bell", "richeng jiezhi", () => { site.view = "schedule"; goTo("news"); }),
     place("制图", "studio", "zhitu", () => goTo("studio")),
     place(`切换到${WORLDS[WORLDS[app.world].other].name}`, "split", "qiehuan rixiangban naimuban", () => setWorld(WORLDS[app.world].other)),
     place(receiving ? "停止自动接收" : "开始自动接收", "inbox", "jieshou", () => void setReceiving(!receiving)),
@@ -95,6 +97,14 @@ function finderMessage(message, needle) {
     face: member, label: excerpt(message, needle), japanese: true,
     note: `${member?.name || ""} · ${shortTime(message.published_at)}`,
     run: () => void openChat(member, message.id)
+  };
+}
+
+function finderArticle(article) {
+  return {
+    icon: article.kind, label: articleTitle(article), japanese: !article.title_zh,
+    note: [article.kind === "blog" ? article.member_name : article.category_name, articleShortDate(article)].join(" · "),
+    run: () => visitArticle(article)
   };
 }
 
@@ -165,8 +175,8 @@ async function runFinder() {
   if (asked !== finder.asked) return;
   try {
     const query = new URLSearchParams({ service: app.world, q: text, limit: FINDER_MESSAGES });
-    const data = await localApi(`/api/library/messages?${query}`);
-    if (asked !== finder.asked || !data.total) return;
+    const [data, articles] = await Promise.all([localApi(`/api/library/messages?${query}`), findArticles(text)]);
+    if (asked !== finder.asked || !(data.total || articles.length)) return;
     const { active } = finder;
     const found = data.messages.reverse().map((message) => finderMessage(message, text.toLowerCase()));
     if (data.total > found.length) {
@@ -175,7 +185,7 @@ async function runFinder() {
         run: () => { days.query = $("daysSearch").value = text; goTo("days"); }
       });
     }
-    drawFinder([...groups, ["消息", found]]);
+    drawFinder([...groups, ["博客和新闻", articles.map(finderArticle)], ["消息", found]]);
     markFound(active);
   } catch (error) {
     toast(error.message, "error");

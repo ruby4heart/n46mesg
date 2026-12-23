@@ -176,7 +176,7 @@ class SakamichiMessage(Star):
 
     @filter.command("坂道", alias={"sakamichi"})
     async def command(self, event: AstrMessageEvent):
-        """坂道消息：最新 [名字]、状态、订阅、帮助"""
+        """坂道消息：最新 [名字]、博客 [名字]、新闻 [名字]、状态、订阅、帮助"""
         words = event.message_str.split(maxsplit=1)
         platform = self.context.get_platform_inst(event.get_platform_id())
         scenes = getattr(platform, "_session_scene", {})

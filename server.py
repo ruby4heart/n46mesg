@@ -19,9 +19,10 @@ import threading
 import time
 import webbrowser
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -32,7 +33,8 @@ from urllib.request import Request, getproxies, urlopen
 
 import autostart
 from app_paths import DATA_ROOT, RESOURCE_ROOT
-from library import MessageLibrary, blog_entry_detail, fill_nickname, message_kind
+from history import JAPAN, japan_day
+from library import MessageLibrary, fill_nickname, message_kind
 from nogizaka_downloader import (
     SERVICE_PROFILES,
     ApiClient,
@@ -51,7 +53,18 @@ from nogizaka_downloader import (
 from organizer import Organizer
 from names import plain_name
 from qq_bot import PLUGIN_NAME, QqBotQueue, message_parts, plugin_archive
+from reminders import Reminders, due_text
 from secure_store import DPAPI_SECRET_MARKER, TokenStoreError, TokenVault
+from site_sources import (
+    CATEGORY_NAMES,
+    SERVICES as SITE_SERVICES,
+    SOURCES,
+    feed_address,
+    kind_of,
+    news_category,
+    service_of,
+    split_server,
+)
 from wallpaper import Wallpaper
 from watcher import BackgroundWatcher, TranslationClient, WatchSettings
 from reporting import (
@@ -74,24 +87,22 @@ from telegram_templates import (
     render_telegram_template,
     template_payload,
 )
+from articles import ArticleManager, news_line
 from blog_rss import (
     BlogDeliveryUncertainError,
-    BlogImageRenderer,
     BlogRssError,
-    BlogRssManager,
     BlogSettings,
     BlogTranslationSettings,
     roman_name,
     BlogTranslator,
     fetch_feed as fetch_blog_feed,
     fetch_remote_image as fetch_blog_remote_image,
-    member_look,
     public_providers as blog_public_providers,
 )
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.6.0"
 DOWNLOAD_ROOT = ROOT / "downloads"
 LOCAL_CONFIG_PATH = ROOT / "config.local.json"
 TOKEN_VAULT = TokenVault(ROOT / "state" / "message-tokens.dpapi.json")
@@ -647,12 +658,13 @@ TELEGRAM_CONSOLE_LOCK = threading.RLock()
 TELEGRAM_GET_UPDATES_LOCK = threading.Lock()
 TOKEN_MAINTENANCE: TokenMaintenanceManager | None = None
 TOKEN_MAINTENANCE_LOCK = threading.RLock()
-BLOG_MANAGER: BlogRssManager | None = None
+BLOG_MANAGER: ArticleManager | None = None
 BLOG_MANAGER_LOCK = threading.RLock()
 # Set by the desktop program so that a second launch can raise its window.
 SHOW_WINDOW: Callable[[], None] | None = None
 # Set by the desktop program: shows a message and its title beside the tray.
 DESKTOP_NOTICE: Callable[[str, str], None] | None = None
+REMINDERS = Reminders(ROOT / "state" / "reminders.json")
 QQ_BOT = QqBotQueue(ROOT / "state" / "qq-bot.sqlite3")
 CONFIG_WRITE_LOCK = threading.RLock()
 
@@ -742,6 +754,12 @@ def load_local_config() -> dict[str, Any]:
             translation["api_key"] = vault.load(secret_name)
         except TokenStoreError as exc:
             raise DownloadError(f"无法解密 {section_name} 翻译 API Key：{exc}") from exc
+    feeds = data.get("blog_rss")
+    if isinstance(feeds, dict) and feeds.get("server_key") == DPAPI_SECRET_MARKER:
+        try:
+            feeds["server_key"] = vault.load("rss_server_key")
+        except TokenStoreError as exc:
+            raise DownloadError(f"无法解密 RSS 服务器的访问密钥：{exc}") from exc
     return data
 
 
@@ -797,6 +815,13 @@ def write_local_config(data: dict[str, Any]) -> None:
             except TokenStoreError as exc:
                 raise DownloadError(f"无法加密 {section_name} 翻译 API Key：{exc}") from exc
         translation["api_key"] = DPAPI_SECRET_MARKER
+    feeds = safe_data.get("blog_rss")
+    if isinstance(feeds, dict) and feeds.get("server_key") not in {None, "", DPAPI_SECRET_MARKER}:
+        try:
+            vault.save("rss_server_key", str(feeds["server_key"]))
+        except TokenStoreError as exc:
+            raise DownloadError(f"无法加密 RSS 服务器的访问密钥：{exc}") from exc
+        feeds["server_key"] = DPAPI_SECRET_MARKER
     temporary = LOCAL_CONFIG_PATH.with_suffix(LOCAL_CONFIG_PATH.suffix + ".tmp")
     temporary.write_text(
         json.dumps(safe_data, ensure_ascii=False, indent=2) + "\n",
@@ -860,40 +885,62 @@ def blog_rss_status() -> dict[str, Any]:
         raise DownloadError(str(exc)) from exc
 
 
-def save_blog_rss_config(body: dict[str, Any]) -> dict[str, Any]:
-    rss_urls = body.get("rss_urls", ["https://rsshub.yuk15n0w.asia/nogizaka46/blog"])
-    if isinstance(rss_urls, str):
-        rss_urls = [line.strip() for line in rss_urls.splitlines() if line.strip()]
-    candidate = {
-        "enabled": body.get("enabled") is True,
-        "rss_urls": rss_urls,
-        "poll_interval_seconds": body.get("poll_interval_seconds", 300),
-        "auto_send": body.get("auto_send") is True,
-        "render_png": body.get("render_png") is True,
-        "theme": str(body.get("theme", "official")),
-        "page_width": body.get("page_width", 1080),
-        "page_height": body.get("page_height", 1440),
-    }
+def change_blog_config(change: Callable[[dict[str, Any]], None]) -> BlogSettings:
+    """Change the section for blogs and news, unless the result makes no sense."""
     with CONFIG_WRITE_LOCK:
         data = load_local_config()
-        existing = data.get("blog_rss", {})
-        if isinstance(existing, dict) and isinstance(existing.get("translation"), dict):
-            candidate["translation"] = existing["translation"]
-        validation = dict(data)
-        validation["blog_rss"] = candidate
-        try:
-            BlogSettings.load(validation)
-        except BlogRssError as exc:
-            raise DownloadError(str(exc)) from exc
-        data["blog_rss"] = candidate
+        section = data.setdefault("blog_rss", {})
+        if not isinstance(section, dict):
+            raise DownloadError("config.local.json 中的 blog_rss 必须是对象")
+        change(section)
+        settings = BlogSettings.load(data)
         write_local_config(data)
-    if BLOG_MANAGER is not None:
-        if candidate["enabled"]:
-            BLOG_MANAGER.start()
-            BLOG_MANAGER.trigger()
-        else:
-            BLOG_MANAGER.stop()
-    return blog_rss_status()
+    return settings
+
+
+def save_site_settings(body: dict[str, Any]) -> dict[str, Any]:
+    """Everything the page sends along is changed, the rest stays as it is."""
+
+    def change(section: dict[str, Any]) -> None:
+        current = BlogSettings.load({"blog_rss": section})
+        server, server_key = current.server, current.server_key
+        if "server" in body:
+            address, key = split_server(str(body["server"] or ""))
+            # A key belongs to one server only.
+            server_key = key or (server_key if address == server else "")
+            server = address
+        if isinstance(body.get("server_key"), str):
+            server_key = body["server_key"].strip()
+        extra = body.get("extra_urls", list(current.extra_urls))
+        if isinstance(extra, str):
+            extra = extra.splitlines()
+        section.update(server=server, server_key=server_key, rss_urls=extra)
+        sources = body.get("sources")
+        sources = sources if isinstance(sources, dict) else {}
+        section["sources"] = {
+            source: flags | {
+                name: value for name, value in (sources.get(source) or {}).items() if name in flags
+            }
+            for source, flags in current.sources.items()
+        }
+        for name in (
+            "enabled", "subscribed_only", "pictures", "poll_interval_seconds",
+            "render_png", "theme", "page_width", "page_height",
+        ):
+            if name in body:
+                section[name] = body[name]
+
+    return apply_blog_settings(change_blog_config(change))
+
+
+def apply_blog_settings(settings: BlogSettings) -> dict[str, Any]:
+    manager = get_blog_manager()
+    if settings.enabled:
+        manager.start()
+        manager.trigger()
+    else:
+        manager.stop()
+    return manager.status()
 
 
 def blog_translation_config_status() -> dict[str, Any]:
@@ -936,14 +983,6 @@ def save_blog_translation_config(
         blog = data.setdefault("blog_rss", {})
         if not isinstance(blog, dict):
             raise DownloadError("config.local.json 中的 blog_rss 必须是对象")
-        blog.setdefault("enabled", False)
-        blog.setdefault("rss_urls", ["https://rsshub.yuk15n0w.asia/nogizaka46/blog"])
-        blog.setdefault("poll_interval_seconds", 300)
-        blog.setdefault("auto_send", True)
-        blog.setdefault("render_png", True)
-        blog.setdefault("theme", "official")
-        blog.setdefault("page_width", 1080)
-        blog.setdefault("page_height", 1440)
         blog["translation"] = {
             "enabled": True,
             "provider": settings.provider,
@@ -974,31 +1013,7 @@ def delete_blog_translation_config() -> dict[str, Any]:
 
 
 def set_blog_rss_enabled(enabled: bool) -> dict[str, Any]:
-    with CONFIG_WRITE_LOCK:
-        data = load_local_config()
-        raw = data.setdefault("blog_rss", {})
-        if not isinstance(raw, dict):
-            raise DownloadError("config.local.json 中的 blog_rss 必须是对象")
-        raw.setdefault("rss_urls", ["https://rsshub.yuk15n0w.asia/nogizaka46/blog"])
-        raw.setdefault("poll_interval_seconds", 300)
-        raw.setdefault("auto_send", True)
-        raw.setdefault("render_png", True)
-        raw.setdefault("theme", "official")
-        raw.setdefault("page_width", 1080)
-        raw.setdefault("page_height", 1440)
-        raw["enabled"] = bool(enabled)
-        try:
-            BlogSettings.load(data)
-        except BlogRssError as exc:
-            raise DownloadError(str(exc)) from exc
-        write_local_config(data)
-    manager = get_blog_manager()
-    if enabled:
-        manager.start()
-        manager.trigger()
-    else:
-        manager.stop()
-    return manager.status()
+    return apply_blog_settings(change_blog_config(lambda section: section.update(enabled=bool(enabled))))
 
 
 def manual_blog_translation_settings(
@@ -2421,14 +2436,26 @@ def watcher_daily_report_notification(message: str) -> None:
             raise
 
 
+def article_heading(entry: dict[str, Any]) -> str:
+    """Such as 【乃木坂46 Blog · 久保史緒里】 or 【日向坂46 新闻 · 媒体出演】."""
+    source = str(entry.get("source") or "nogizaka:blog")
+    group = SITE_SERVICES[service_of(source)]
+    if kind_of(source) == "news":
+        category = CATEGORY_NAMES[news_category(str(entry.get("title") or ""), str(entry.get("category") or ""))]
+        return f"【{group} 新闻 · {category}】"
+    translation = entry.get("translation", {})
+    translation = translation if isinstance(translation, dict) else {}
+    member = clean_blog_telegram_text(
+        translation.get("member") or entry.get("member") or entry.get("feedTitle") or group
+    )
+    return f"【{group} Blog · {member}】"
+
+
 def blog_telegram_caption(entry: dict[str, Any]) -> str:
     translation = entry.get("translation", {})
     translation = translation if isinstance(translation, dict) else {}
-    member = str(translation.get("member") or entry.get("member") or "乃木坂46")
     title = str(translation.get("titleZh") or entry.get("title") or "Blog")
-    parts = [f"【乃木坂46 Blog · {member}】", title]
-    caption = "\n\n".join(parts)
-    return caption[:TELEGRAM_CAPTION_LIMIT]
+    return f"{article_heading(entry)}\n\n{title}"[:TELEGRAM_CAPTION_LIMIT]
 
 
 def clean_blog_telegram_text(value: Any) -> str:
@@ -2439,22 +2466,28 @@ def clean_blog_telegram_text(value: Any) -> str:
     return text.strip()
 
 
+def article_time(entry: dict[str, Any]) -> str:
+    """In Japan; news only has a date."""
+    published = str(entry.get("publishedAt") or "")
+    if not published:
+        return clean_blog_telegram_text(entry.get("published"))
+    moment = parse_timestamp(published).astimezone(JAPAN)
+    return f"{moment:%Y.%m.%d}" if f"{moment:%H%M}" == "0000" else f"{moment:%Y.%m.%d %H:%M}"
+
+
 def blog_telegram_text(entry: dict[str, Any]) -> str:
     translation = entry.get("translation", {})
     translation = translation if isinstance(translation, dict) else {}
-    member = clean_blog_telegram_text(
-        translation.get("member") or entry.get("member") or entry.get("feedTitle") or "乃木坂46"
-    )
     original_title = clean_blog_telegram_text(entry.get("title"))
     translated_title = clean_blog_telegram_text(translation.get("titleZh")) or original_title or "Blog"
     translated_body = clean_blog_telegram_text(translation.get("bodyZh"))
     original_body = clean_blog_telegram_text(
         entry.get("contentText") or entry.get("summary") or entry.get("contentTextMarked")
     )
-    published = clean_blog_telegram_text(entry.get("published"))
+    published = article_time(entry)
     link = str(entry.get("link", "")).strip()
 
-    parts = [f"【乃木坂46 Blog · {member}】", translated_title]
+    parts = [article_heading(entry), translated_title]
     if original_title and original_title != translated_title:
         parts.append(f"原题：{original_title}")
     if published:
@@ -2462,7 +2495,7 @@ def blog_telegram_text(entry: dict[str, Any]) -> str:
     if translated_body:
         parts.append(f"中文翻译\n{translated_body}")
     if original_body:
-        parts.append(f"────────────\n日文原文\n{original_body}")
+        parts.append(f"────────────\n日文原文\n{original_body}" if translated_body else original_body)
     if link:
         parts.append(f"原文链接\n{link}")
     return "\n\n".join(part for part in parts if part)
@@ -2473,8 +2506,6 @@ def send_blog_telegram_entry(
     pages: list[Path],
     chat_id: str,
 ) -> int:
-    if not pages:
-        raise DownloadError("Blog 没有可发送的排版图片")
     normalized_target = normalize_telegram_chat_id(chat_id)
     telegram = local_telegram_config()
     token = resolve_telegram_token()
@@ -2495,6 +2526,8 @@ def send_blog_telegram_entry(
             blog_telegram_text(entry),
             protect_content,
         )
+        if not pages:
+            return completed
         if len(pages) == 1:
             page = pages[0]
             as_document = page.stat().st_size > TELEGRAM_PHOTO_LIMIT
@@ -2646,11 +2679,11 @@ def send_manual_blog_entry(body: dict[str, Any]) -> dict[str, Any]:
         shutil.rmtree(batch, ignore_errors=True)
 
 
-def get_blog_manager() -> BlogRssManager:
+def get_blog_manager() -> ArticleManager:
     global BLOG_MANAGER
     with BLOG_MANAGER_LOCK:
         if BLOG_MANAGER is None:
-            BLOG_MANAGER = BlogRssManager(
+            BLOG_MANAGER = ArticleManager(
                 root=ROOT,
                 config_provider=load_local_config,
                 target_provider=configured_telegram_chat_ids,
@@ -2658,6 +2691,7 @@ def get_blog_manager() -> BlogRssManager:
                 notification=watcher_notification,
                 report_store=DAILY_REPORT_STORE,
             )
+            BLOG_MANAGER.article_ready = queue_article_for_qq
         return BLOG_MANAGER
 
 
@@ -3355,6 +3389,206 @@ def release_reader() -> None:
     """Give back the memory that was only needed by a window."""
     LIBRARY.release()
     ORGANIZER.release()
+    if BLOG_MANAGER is not None:
+        BLOG_MANAGER.release()
+
+
+def member_names(service_id: str) -> dict[int, str]:
+    """The members the user follows; the account of a whole group is not one of them."""
+    names = LIBRARY.names(service_id)
+    for group in visible_groups(SESSION.account(service_id)[1]):
+        subscription = group.get("subscription")
+        if isinstance(subscription, dict) and subscription.get("state") == "active":
+            names.setdefault(int(group["id"]), str(group.get("name") or ""))
+    return {group: name for group, name in names.items() if "坂46" not in name and len(name) > 1}
+
+
+def site_source(value: str) -> str:
+    if value not in SOURCES:
+        raise DownloadError("不支持的来源")
+    return value
+
+
+def site_articles(params: dict[str, list[str]]) -> dict[str, Any]:
+    def value(name: str) -> str:
+        return params.get(name, [""])[0]
+
+    source = site_source(value("source"))
+    return get_blog_manager().page(
+        source,
+        member=value("member"),
+        category=value("category"),
+        query=value("q"),
+        favorite=value("favorite") == "1",
+        unread=value("unread") == "1",
+        only_named=value("mine") == "1",
+        names=member_names(service_of(source)),
+        before=value("before"),
+        limit=int(value("limit") or 40),
+    )
+
+
+def site_article(entry_id: str) -> dict[str, Any]:
+    manager = get_blog_manager()
+    service = service_of(manager.store.get(entry_id)["source"])
+    reminders = [item for item in REMINDERS.list() if item["article"] == entry_id]
+    return manager.detail(entry_id, member_names(service)) | {
+        "reminders": reminders, "neighbours": manager.neighbours(entry_id)
+    }
+
+
+def site_overview(service_id: str) -> dict[str, Any]:
+    """What the start page and the lists show around the articles."""
+    service_id = get_service_profile(service_id).service_id
+    manager, names = get_blog_manager(), member_names(service_id)
+    today = japan_day(format_timestamp(datetime.now(timezone.utc)))
+    until = f"{date.fromisoformat(today) + timedelta(days=14):%Y-%m-%d}"
+    status = manager.runtime
+    own = {source: status["sources"].get(source, {}) for source in SOURCES if service_of(source) == service_id}
+    try:
+        enabled = manager.settings().enabled
+    except BlogRssError:
+        enabled = False
+    schedule = manager.schedule(service_id, today, names)
+    return {
+        "enabled": enabled,
+        "checking": status["cycle_running"],
+        "sources": own,
+        "unread": {source: count for source, count in manager.store.unread().items() if source in own},
+        "authors": manager.authors(f"{service_id}:blog"),
+        "blogs": manager.page(f"{service_id}:blog", limit=6, names=names)["articles"],
+        "news": manager.page(f"{service_id}:news", limit=6, names=names)["articles"],
+        "upcoming": [item for item in schedule if item["day"] <= until][:8],
+        "reminders": [item for item in REMINDERS.list() if item["service"] == service_id],
+    }
+
+
+def site_schedule(service_id: str) -> dict[str, Any]:
+    service_id = get_service_profile(service_id).service_id
+    today = japan_day(format_timestamp(datetime.now(timezone.utc)))
+    return {
+        "today": today,
+        "items": get_blog_manager().schedule(service_id, today, member_names(service_id))[:300],
+        "reminders": [item for item in REMINDERS.list() if item["service"] == service_id],
+    }
+
+
+def articles_of_day(service_id: str, day: str, group_id: int = 0) -> list[dict[str, Any]]:
+    """What the sites published on a day; for one member only the own blogs."""
+    articles = get_blog_manager().on_days(service_id, [day])[day]
+    if group_id:
+        name = plain_name(LIBRARY.names(service_id).get(group_id, ""))
+        articles = [item for item in articles if item["kind"] == "blog" and plain_name(item["member_name"]) == name]
+    return articles
+
+
+def blogs_of_past_years(service_id: str, day: str) -> list[dict[str, Any]]:
+    this_year = int(day[:4])
+    # 29 February exists in some years only.
+    days = [other for year in range(2011, this_year) if is_day(other := f"{year}{day[4:]}")]
+    found = get_blog_manager().on_days(service_id, days)
+    return [
+        item | {"years": this_year - int(other[:4])}
+        for other in sorted(days, reverse=True) for item in found[other] if item["kind"] == "blog"
+    ]
+
+
+def is_day(text: str) -> bool:
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
+def change_article(body: dict[str, Any]) -> dict[str, Any]:
+    entry_id, manager = str(body.get("id") or ""), get_blog_manager()
+    manager.store.get(entry_id)
+    if isinstance(body.get("unread"), bool):
+        manager.store.mark_unread(entry_id) if body["unread"] else manager.store.mark_read(entry_id)
+    if isinstance(body.get("favorite"), bool):
+        manager.store.set_favorite(entry_id, body["favorite"])
+        if body["favorite"]:
+            # The site may take an article down one day.
+            threading.Thread(target=keep_quietly, args=(entry_id,), daemon=True).start()
+    if body.get("keep") in {"small", "original"}:
+        manager.keep(entry_id, original=body["keep"] == "original")
+    return site_article(entry_id)
+
+
+def keep_quietly(entry_id: str) -> None:
+    try:
+        get_blog_manager().keep(entry_id)
+    except (BlogRssError, OSError) as exc:
+        print(f"收藏的文章没有完整保存：{exc}")
+
+
+def change_reminder(body: dict[str, Any]) -> dict[str, Any]:
+    if body.get("remove"):
+        REMINDERS.remove(str(body["remove"]))
+        return {"reminders": REMINDERS.list()}
+    article = get_blog_manager().detail(str(body.get("id") or ""))
+    day, clock_time = str(body.get("day") or ""), str(body.get("time") or "")
+    if not is_day(day) or (clock_time and not re.fullmatch(r"\d\d:\d\d", clock_time)):
+        raise DownloadError("日期无效")
+    REMINDERS.add(article, day, clock_time, str(body.get("text") or ""), str(body.get("at") or ""))
+    return {"reminders": REMINDERS.list()}
+
+
+def show_reminder(reminder: dict[str, Any]) -> bool:
+    if DESKTOP_NOTICE is None:
+        return False
+    text = reminder["text"] or reminder["title"]
+    DESKTOP_NOTICE(f"{due_text(reminder)}\n{text[:150]}", f"提醒：{reminder['title'][:40]}")
+    return True
+
+
+def announce_articles(articles: list[dict[str, Any]]) -> None:
+    """One notification for everything that one look at the sites has brought."""
+    settings = get_blog_manager().settings()
+    now = datetime.now()
+    wanted = []
+    for article in articles:
+        service = article["service"]
+        names = {group: plain_name(name) for group, name in member_names(service).items()}
+        about = plain_name(article["member_name"] if article["kind"] == "blog" else article["title"] + article["body"])
+        groups = [group for group, name in names.items() if name in about]
+        if settings.subscribed_only and not groups:
+            continue
+        # Who does not want to hear of a member's messages means the blogs as well.
+        author = groups[0] if groups and article["kind"] == "blog" else 0
+        if LIBRARY.reader.may_notify(f"{service}:{author}", now):
+            wanted.append(article)
+    if wanted and DESKTOP_NOTICE:
+        title, text = news_line(wanted)
+        DESKTOP_NOTICE(text, title)
+
+
+def try_rss_server(body: dict[str, Any]) -> dict[str, Any]:
+    """Whether a server knows all four sources, before it is saved."""
+    server, server_key = split_server(str(body.get("server") or ""))
+    saved = get_blog_manager().settings()
+    server_key = server_key or str(body.get("server_key") or "").strip()
+    if not server_key and server == saved.server:
+        server_key = saved.server_key
+
+    def attempt(source: str) -> dict[str, Any]:
+        started = time.monotonic()
+        try:
+            feed = fetch_blog_feed(feed_address(server, server_key, source), own_server=True) or {}
+        except BlogRssError as exc:
+            return {"source": source, "error": str(exc)}
+        entries = feed.get("entries") or []
+        return {
+            "source": source,
+            "error": "" if entries else "没有内容",
+            "count": len(entries),
+            "newest": entries[0]["title"] if entries else "",
+            "seconds": round(time.monotonic() - started, 1),
+        }
+
+    with ThreadPoolExecutor(len(SOURCES)) as pool:
+        return {"server": server, "results": list(pool.map(attempt, SOURCES))}
 
 
 def query_day(params: dict[str, list[str]]) -> tuple[str, str, int]:
@@ -3367,7 +3601,8 @@ def query_day(params: dict[str, list[str]]) -> tuple[str, str, int]:
 def library_day(params: dict[str, list[str]]) -> dict[str, Any]:
     service_id, day, group_id = query_day(params)
     return LIBRARY.day(service_id, day, group_id) | {
-        "complete": ORGANIZER.day_is_complete(service_id, day, group_id)
+        "complete": ORGANIZER.day_is_complete(service_id, day, group_id),
+        "articles": articles_of_day(service_id, day, group_id),
     }
 
 
@@ -3417,13 +3652,16 @@ def set_library_favorite(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def photo_for_wallpaper(body: dict[str, Any]) -> bytes:
-    found = ORGANIZER.media(
-        str(body.get("service_id", "")),
-        int(body.get("group_id", 0)),
-        int(body.get("message_id", 0)),
-        "file",
-        original=True,
-    )
+    if body.get("article"):
+        found = get_blog_manager().picture(str(body["article"]), int(body.get("number", 1)) - 1, original=True)
+    else:
+        found = ORGANIZER.media(
+            str(body.get("service_id", "")),
+            int(body.get("group_id", 0)),
+            int(body.get("message_id", 0)),
+            "file",
+            original=True,
+        )
     return found.read_bytes() if isinstance(found, Path) else found[0]
 
 
@@ -3454,6 +3692,72 @@ def queue_for_qq(service_id: str, group: dict[str, Any], message: dict[str, Any]
         parse_timestamp(str(message.get("published_at") or "")).timestamp(),
         qq_parts(service_id, group, message, media=QQ_BOT.send_media),
     )
+
+
+def article_parts(article: dict[str, Any], *, media: bool) -> list[dict[str, str]]:
+    """An article the way it appears in QQ, where robots must not send links."""
+    group = SITE_SERVICES[article["service"]]
+    what = article["member_name"] if article["kind"] == "blog" else article["category_name"]
+    title = article["title_zh"] or article["title"]
+    body = re.sub(r"\s*\[IMAGE_\d+\]\s*", "\n\n", article["translation"] or article["body"]).strip()
+    body = re.sub(r"https?://\S+", "", re.sub(r"\n{3,}", "\n\n", body))
+    if len(body) > QQ_ARTICLE_LENGTH:
+        body = f"{body[:QQ_ARTICLE_LENGTH].rstrip()}…\n（全文在电脑上的程序里）"
+    kind = "Blog" if article["kind"] == "blog" else "新闻"
+    text = f"【{group} {kind} · {what}】\n{title}\n\n{body}".strip()
+    picture = get_blog_manager().kept_picture(article["entry_id"]) if media else None
+    parts = message_parts(text, None, "text")
+    if picture:
+        parts.append({"kind": "photo", "text": "", "path": str(picture)})
+    return parts
+
+
+def queue_article_for_qq(article: dict[str, Any]) -> None:
+    if not QQ_BOT.has_chats():
+        return
+    published = parse_timestamp(article["published_at"]).timestamp()
+    if article["kind"] == "news":
+        published += 24 * 60 * 60  # there is only a date, so it may be the end of that day
+    QQ_BOT.enqueue(
+        f"article:{article['entry_id']}",
+        article["member_name"],
+        published,
+        article_parts(article, media=QQ_BOT.send_media),
+    )
+
+
+def newest_blog_for_qq(name: str) -> list[dict[str, str]]:
+    manager = get_blog_manager()
+    for source in ("nogizaka:blog", "hinatazaka:blog"):
+        for author in manager.authors(source):
+            if plain_name(name) in plain_name(author["name"]):
+                found = manager.page(source, member=author["name"], limit=1)["articles"]
+                return article_parts(manager.detail(found[0]["entry_id"]), media=QQ_BOT.send_media)
+    newest = sorted(
+        (item for source in ("nogizaka:blog", "hinatazaka:blog") for item in manager.page(source, limit=1)["articles"]),
+        key=lambda item: item["published_at"],
+    )
+    if not newest:
+        return message_parts("电脑上还没有接收到博客。", None, "text")
+    if name:
+        return message_parts(f"最近没有“{name}”的博客。", None, "text")
+    return article_parts(manager.detail(newest[-1]["entry_id"]), media=QQ_BOT.send_media)
+
+
+def newest_news_for_qq(name: str) -> list[dict[str, str]]:
+    """The latest titles, or those about a member."""
+    manager = get_blog_manager()
+    found = sorted(
+        (item for service in SITE_SERVICES for item in manager.page(f"{service}:news", query=name, limit=8)["articles"]),
+        key=lambda item: item["published_at"], reverse=True,
+    )[:8]
+    if not found:
+        return message_parts(f"最近没有关于“{name}”的新闻。" if name else "电脑上还没有接收到新闻。", None, "text")
+    lines = [
+        f"{int(item['day'][5:7])}/{int(item['day'][8:])} {SITE_SERVICES[item['service']][:-2]} · {item['title_zh'] or item['title']}"
+        for item in found
+    ]
+    return message_parts("\n".join(["最近的官方新闻", *lines]), None, "text")
 
 
 def newest_for_qq(name: str) -> list[dict[str, str]]:
@@ -3492,9 +3796,12 @@ def qq_status_text() -> str:
     return "\n".join(lines)
 
 
+QQ_ARTICLE_LENGTH = 700
 QQ_HELP = (
     "/坂道 最新　　　　最新一条消息\n"
     "/坂道 最新 名字　　这位成员的最新消息\n"
+    "/坂道 博客 名字　　最新一篇博客，名字可以不写\n"
+    "/坂道 新闻 名字　　最近的官方新闻，名字可以不写\n"
     "/坂道 状态　　　　接收是否正常\n"
     "/坂道 订阅　　　　把新消息发到这里"
 )
@@ -3529,6 +3836,10 @@ def qq_command(body: dict[str, Any]) -> list[dict[str, str]]:
         return message_parts("这里的推送已在电脑上的程序里暂停。", None, "text")
     if command in {"最新", "最近"}:
         return newest_for_qq(argument)
+    if command in {"博客", "blog", "Blog"}:
+        return newest_blog_for_qq(argument)
+    if command == "新闻":
+        return newest_news_for_qq(argument)
     if command == "状态":
         return message_parts(qq_status_text(), None, "text")
     return message_parts(QQ_HELP, None, "text")
@@ -3728,7 +4039,9 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == "/api/library/on-this-day":
                 service_id, day, _ = query_day(parse_qs(parsed.query))
                 limit = int(parse_qs(parsed.query).get("limit", ["0"])[0])
-                self._json(HTTPStatus.OK, LIBRARY.on_this_day(service_id, day, limit))
+                found = LIBRARY.on_this_day(service_id, day, limit)
+                found["blogs"] = blogs_of_past_years(service_id, day)
+                self._json(HTTPStatus.OK, found)
             elif parsed.path == "/api/library/footprint":
                 params = parse_qs(parsed.query)
                 self._json(
@@ -3773,11 +4086,26 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, get_background_watcher().status())
             elif parsed.path == "/api/blog/status":
                 self._json(HTTPStatus.OK, blog_rss_status())
-            elif parsed.path == "/api/blog/entry":
-                entry_id = parse_qs(parsed.query).get("id", [""])[0]
-                record = get_blog_manager().store.get(entry_id)
-                detail = blog_entry_detail(record, DOWNLOAD_ROOT / "blog")
-                self._json(HTTPStatus.OK, detail | member_look(record["member_name"]))
+            elif parsed.path == "/api/site/articles":
+                self._json(HTTPStatus.OK, site_articles(parse_qs(parsed.query)))
+            elif parsed.path == "/api/site/article":
+                self._json(HTTPStatus.OK, site_article(parse_qs(parsed.query).get("id", [""])[0]))
+            elif parsed.path == "/api/site/overview":
+                self._json(HTTPStatus.OK, site_overview(parse_qs(parsed.query).get("service", [""])[0]))
+            elif parsed.path == "/api/site/schedule":
+                self._json(HTTPStatus.OK, site_schedule(parse_qs(parsed.query).get("service", [""])[0]))
+            elif parsed.path == "/api/site/picture":
+                params = parse_qs(parsed.query)
+                found = get_blog_manager().picture(
+                    params.get("id", [""])[0], int(params.get("n", ["1"])[0]) - 1, original="original" in params
+                )
+                if isinstance(found, Path):
+                    self._send_file(found, max_age=3600)
+                else:
+                    self._send_media(*found, "private, max-age=3600")
+            elif parsed.path == "/api/site/thumb":
+                thumb = get_blog_manager().thumb(parse_qs(parsed.query).get("id", [""])[0])
+                self._send_file(thumb, max_age=86400)
             elif parsed.path == "/api/blog/health":
                 credentials = blog_translation_config_status()
                 self._json(
@@ -3962,8 +4290,21 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     watcher.start()
                 self._json(HTTPStatus.OK, watcher.status())
-            elif parsed.path == "/api/blog/config":
-                self._json(HTTPStatus.OK, save_blog_rss_config(body))
+            elif parsed.path == "/api/site/settings":
+                self._json(HTTPStatus.OK, save_site_settings(body))
+            elif parsed.path == "/api/site/try-server":
+                self._json(HTTPStatus.OK, try_rss_server(body))
+            elif parsed.path == "/api/site/change":
+                self._json(HTTPStatus.OK, change_article(body))
+            elif parsed.path == "/api/site/translate":
+                entry_id = str(body.get("id") or "")
+                get_blog_manager().translate(entry_id)
+                self._json(HTTPStatus.OK, site_article(entry_id))
+            elif parsed.path == "/api/site/read-all":
+                get_blog_manager().store.mark_read(source=site_source(str(body.get("source") or "")))
+                self._json(HTTPStatus.OK, {"ok": True})
+            elif parsed.path == "/api/site/reminder":
+                self._json(HTTPStatus.OK, change_reminder(body))
             elif parsed.path == "/api/blog/start":
                 self._json(HTTPStatus.OK, set_blog_rss_enabled(True))
             elif parsed.path == "/api/blog/stop":
@@ -4005,7 +4346,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     self._json(
                         HTTPStatus.OK,
-                        fetch_blog_feed(str(body.get("url", "")), max(1, min(limit, 10))),
+                        fetch_blog_feed(str(body.get("url", "")), max(1, min(limit, 10)), own_server=True),
                     )
                 except BlogRssError as exc:
                     raise DownloadError(str(exc)) from exc
@@ -4561,6 +4902,8 @@ class LocalService:
         console.management_url = self.url
         console.start()
         get_token_maintenance().start()
+        REMINDERS.show = show_reminder
+        REMINDERS.start()
         ORGANIZER.release()  # what a crash may have left behind
         if watch:
             get_background_watcher().start()
@@ -4582,6 +4925,7 @@ class LocalService:
         get_telegram_console().stop()
         get_token_maintenance().stop()
         get_blog_manager().stop()
+        REMINDERS.stop()
         get_background_watcher().stop()
         ORGANIZER.stop()
 
