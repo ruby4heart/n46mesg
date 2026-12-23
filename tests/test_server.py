@@ -436,7 +436,7 @@ class TelegramTests(unittest.TestCase):
 
     def test_picture_is_uploaded_from_archive(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()  # Windows may name it by its short form
             media = root / "group-56" / "media"
             media.mkdir(parents=True)
             picture = media / "165128_file.jpg"
