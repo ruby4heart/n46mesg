@@ -193,7 +193,7 @@ class TokenMaintenanceTests(unittest.TestCase):
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
                 state = self.manager.status()["services"]["nogizaka"]["state"]
-                if state == expected:
+                if state == expected and self.manager.active is None:
                     break
                 time.sleep(0.02)
             self.assertEqual(state, expected)

@@ -1002,7 +1002,7 @@ function drawShelf(monitoring) {
       "aria-selected": String(entry.entry_id === app.article),
       onclick: () => void openArticle(entry.entry_id)
     },
-      h("span", {}, h("i", { lang: "ja", style: "font-style:normal" }, entry.member_name || "乃木坂46"), h("time", {}, shortTime(entry.published) || entry.published)),
+      h("div", {}, h("span", { lang: "ja" }, entry.member_name || "乃木坂46"), h("time", {}, shortTime(entry.published) || entry.published)),
       h("b", { lang: "ja" }, entry.title || "无题")))
     : [h("div", { class: "empty-note" },
       h("p", {}, monitoring ? "正在留意新博客，抓到后会放在这里。" : "打开博客抓取后，乃木坂46 成员的新博客会翻译好放在这里。"),

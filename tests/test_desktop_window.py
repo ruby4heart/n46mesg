@@ -17,7 +17,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 
-PLACE = (120, 90, 1180, 790)
+PLACE = (20, 15, 1000, 675)  # has to fit the small screen of a build server
 
 
 def can_show_window():
@@ -79,7 +79,7 @@ def check(app, part, home):
 
     left, top, right, bottom = PLACE
     user32.SetWindowPos(handle, None, left, top, right - left, bottom - top, 0x14)
-    wait(lambda: place() == PLACE, "the move")
+    wait(lambda: place() == PLACE, f"the move, still at {place()}")
 
 
 def main(part):

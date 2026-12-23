@@ -509,7 +509,7 @@ input[type="checkbox"]:checked::after {
 .post:hover { background: color-mix(in srgb, var(--tint-line) 45%, transparent); }
 .post[aria-selected="true"] { background: #fff; box-shadow: 0 1px 4px rgb(43 36 48 / .1); }
 .post b { display: -webkit-box; overflow: hidden; font-family: var(--font-ja); font-weight: 600; line-height: 1.5; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.post span { display: flex; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 12px; }
+.post div { display: flex; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 12px; }
 .side .empty-note { margin: 6px; padding: 22px 16px; }
 
 .reader { display: flex; flex: 1; flex-direction: column; min-width: 0; }
@@ -522,8 +522,7 @@ input[type="checkbox"]:checked::after {
 .article .title-zh { margin: 4px 0 0; color: var(--muted); font-size: 15px; }
 .article p { margin: 18px 0; font-size: 15px; line-height: 2; white-space: pre-line; overflow-wrap: anywhere; }
 .article p.ja { font-family: var(--font-ja); }
-.article button.picture { display: block; width: 100%; margin: 24px 0; }
-.article img:not(.avatar) { display: block; max-width: 100%; margin: 0 auto; border-radius: 10px; }
+.article img:not(.avatar) { display: block; max-width: 100%; margin: 24px auto; border-radius: 10px; }
 
 /* ---------- studio ---------- */
 
@@ -674,6 +673,7 @@ input[type="checkbox"]:checked::after {
   .side { width: 236px; }
   .page-settings .side { width: 206px; }
   .cover-words { min-width: 250px; }
+  .strip:nth-child(5) { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
