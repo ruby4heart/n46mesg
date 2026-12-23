@@ -251,6 +251,7 @@ class MessageLibrary:
             "file_url": self._media_url(archive, message, "file"),
             "thumbnail_url": self._media_url(archive, message, "thumbnail"),
             "file_archived": f"{message['id']}_file" in archive.media,
+            "silent": bool(message.get("is_silent")),
         }
 
     def _avatar_url(self, service_id: str, group_id: int, member_id: Any = None) -> str:

@@ -76,12 +76,13 @@ from blog_rss import (
     BlogTranslator,
     fetch_feed as fetch_blog_feed,
     fetch_remote_image as fetch_blog_remote_image,
+    member_look,
     public_providers as blog_public_providers,
 )
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 DOWNLOAD_ROOT = ROOT / "downloads"
 LOCAL_CONFIG_PATH = ROOT / "config.local.json"
 TOKEN_VAULT = TokenVault(ROOT / "state" / "message-tokens.dpapi.json")
@@ -3452,7 +3453,8 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == "/api/blog/entry":
                 entry_id = parse_qs(parsed.query).get("id", [""])[0]
                 record = get_blog_manager().store.get(entry_id)
-                self._json(HTTPStatus.OK, blog_entry_detail(record, DOWNLOAD_ROOT / "blog"))
+                detail = blog_entry_detail(record, DOWNLOAD_ROOT / "blog")
+                self._json(HTTPStatus.OK, detail | member_look(record["member_name"]))
             elif parsed.path == "/api/blog/health":
                 credentials = blog_translation_config_status()
                 self._json(

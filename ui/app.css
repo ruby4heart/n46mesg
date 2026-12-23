@@ -418,40 +418,37 @@ input[type="checkbox"]:checked::after {
 .find-bar { display: flex; gap: 8px; padding: 10px 16px 10px 26px; border-bottom: 1px solid var(--line); background: var(--side); }
 .find-bar .search { flex: 1; }
 
-.timeline { flex: 1; min-height: 0; padding: 8px 28px 28px; overflow-y: auto; outline: 0; }
+/* The messages themselves look as on the Message site: see .msg and .bubble,
+   which the exported pictures share.  A little larger here, for reading. */
+.timeline { --play: #8f2bac; flex: 1; min-height: 0; padding: 26px 24px 30px; overflow-y: auto; outline: 0; background: #fff; }
+[data-world="hinatazaka"] .timeline { --play: var(--accent); }
 #chatHead[hidden] ~ .timeline { display: none; }
-.day { display: flex; justify-content: center; margin: 22px 0 14px; }
-.day span { padding: 2px 14px; border-radius: 12px; background: var(--tint); color: var(--accent-dark); font-size: 12px; font-weight: 600; }
 .timeline-note { padding: 14px; color: var(--muted); font-size: 13px; text-align: center; }
 
-.letter { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 0 12px; max-width: 720px; margin: 16px 0; }
-.letter .who { display: flex; align-items: center; gap: 10px; margin-bottom: 5px; }
-.letter .who b { font-weight: 600; }
-.letter > .avatar { grid-row: span 2; }
-.letter-body { justify-self: start; max-width: min(520px, 100%); overflow: hidden; border: 1px solid var(--line); border-radius: 4px 18px 18px; background: #fff; }
-.letter.found .letter-body { border-color: var(--accent); box-shadow: 0 0 0 3px var(--tint-line); }
-.letter p { padding: 12px 18px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; }
-.letter p.ja { font-family: var(--font-ja); }
-.letter p + p { margin: 0 18px; padding: 10px 0 13px; border-top: 1px dashed var(--tint-line); }
-.letter p.zh:not(:first-of-type) { color: var(--accent-dark); }
-.letter-body:has(.media) { max-width: 340px; }
-.letter .media { position: relative; display: block; width: 100%; background: var(--tint); }
-.letter .media img { display: block; width: 100%; max-height: 440px; object-fit: cover; }
-.letter .media .mark { position: absolute; inset: 0; display: grid; place-items: center; }
-.letter .media .mark svg { box-sizing: border-box; width: 62px; height: 62px; padding: 15px; border-radius: 50%; background: rgb(30 20 35 / .55); color: #fff; }
-.letter .media:hover .mark svg { background: var(--accent); }
-.letter .media.blank { width: 260px; max-width: 100%; height: 180px; }
+.letter { position: relative; width: min(514px, 100%); margin-inline: auto; font-family: var(--official-preview-font-stack); zoom: 1.15; }
+.letter .msg-name { max-width: 280px; }
+.letter .dots { height: 22px; padding: 0 4px; border-radius: 6px; }
+.letter .dots:hover { background: var(--soft); color: #555; }
+.letter.found .bubble { box-shadow: 0 0 0 2px var(--accent); }
+.letter p + p { margin-top: 23px; }
+.letter .bubble.audio { width: auto; height: auto; }
+.letter .audio-player { height: 127px; }
+.letter .audio-player + .media-caption { margin: 0 24px 17px; }
+.letter .audio-play svg { display: none; }
+.letter .audio-play::before { border-left-color: var(--play); }
+.letter .audio-play.playing::before { border-color: var(--play); }
+.letter .seek { --seek: #999; --seek-rest: #dedede; position: absolute; top: 25px; left: 34px; width: calc(100% - 68px); height: 20px; }
+.letter .seek::-webkit-slider-runnable-track { height: 3px; }
+.letter .seek::-webkit-slider-thumb { width: 20px; height: 20px; margin-top: -8.5px; }
+.media-open { display: block; }
+.media-open.blank { width: 268px; height: 200px; border-radius: 4px; background: #e3e7eb; }
+.video-wrap .media-open { width: 100%; height: 100%; }
+.letter .play-mark, .letter .no-audio { pointer-events: none; }
 
-.letter-tools { display: flex; gap: 2px; margin: -5px 0; opacity: 0; }
-.letter:hover .letter-tools, .letter-tools:focus-within { opacity: 1; }
-.letter-tools .icon-button { width: 28px; height: 28px; border-radius: 8px; }
-.letter-tools svg { width: 17px; height: 17px; }
-
-.picking .letter { padding-left: 38px; }
-.picking .letter::before { content: ""; box-sizing: border-box; position: absolute; left: 0; top: 10px; width: 22px; height: 22px; border: 1.5px solid #b9afbf; border-radius: 50%; background: #fff; }
+.picking .letter { padding-left: 34px; }
+.picking .letter::before { content: ""; box-sizing: border-box; position: absolute; left: 0; top: 17px; width: 22px; height: 22px; border: 1.5px solid #b9afbf; border-radius: 50%; background: #fff; }
 .picking .letter.picked::before { border: 7px solid var(--accent); background: #fff; }
 .picking .letter > * { pointer-events: none; }
-.picking .letter-tools { display: none; }
 .select-bar { display: flex; align-items: center; gap: 10px; padding: 12px 24px; border-top: 1px solid var(--line); background: #fff; }
 .select-bar span { margin-right: auto; font-weight: 600; }
 .to-latest { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); padding: 7px 18px; border-radius: 18px; background: var(--accent); color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 6px 18px rgb(43 36 48 / .22); }
@@ -512,17 +509,28 @@ input[type="checkbox"]:checked::after {
 .post div { display: flex; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 12px; }
 .side .empty-note { margin: 6px; padding: 22px 16px; }
 
+/* An open post follows the blog of the official site, in the member's colours. */
 .reader { display: flex; flex: 1; flex-direction: column; min-width: 0; }
-.reader-head { display: flex; align-items: center; gap: 10px; min-height: 62px; padding: 14px calc(24px + var(--buttons)) 6px 40px; }
-.article { width: 100%; max-width: 760px; margin: 0 auto; padding: 10px 40px 60px; }
-.article header { display: flex; align-items: center; gap: 12px; margin: 14px 0 26px; padding-bottom: 22px; border-bottom: 1px solid var(--line); }
-.article header p { margin: 0; font-size: 14px; line-height: 1.5; }
-.article header time { color: var(--muted); font-size: 12px; }
-.article h1 { font-family: var(--font-ja); font-size: 26px; font-weight: 600; line-height: 1.5; text-wrap: balance; }
-.article .title-zh { margin: 4px 0 0; color: var(--muted); font-size: 15px; }
-.article p { margin: 18px 0; font-size: 15px; line-height: 2; white-space: pre-line; overflow-wrap: anywhere; }
-.article p.ja { font-family: var(--font-ja); }
-.article img:not(.avatar) { display: block; max-width: 100%; margin: 24px auto; border-radius: 10px; }
+.reader.open {
+  border-top: 5px solid var(--member-a);
+  background: linear-gradient(145deg, color-mix(in srgb, var(--member-a) 5.5%, #fff), #fff 34%, color-mix(in srgb, var(--member-b) 5.5%, #fff));
+}
+.reader-head { display: flex; align-items: center; gap: 10px; min-height: 57px; padding: 9px calc(24px + var(--buttons)) 6px 40px; }
+.official-blog { padding-bottom: 80px; font-family: var(--font-ui); }
+.blog-kicker { display: grid; justify-items: center; gap: 4px; padding: 22px 0 44px; color: var(--member-a); font: 700 20px/1.4 Georgia, "Times New Roman", var(--font-ja); letter-spacing: .16em; }
+.blog-roman { font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; opacity: .7; }
+.blog-title-row { display: flex; align-items: center; justify-content: space-between; gap: 32px; min-height: 190px; margin-bottom: 56px; padding: 40px max(40px, 50% - 326px); background: #f7f7f8; }
+.blog-title-meta { min-width: 0; }
+.blog-title { color: var(--member-a); font-family: Georgia, "Times New Roman", "Noto Serif SC", serif; font-size: 34px; font-weight: 500; line-height: 1.3; text-wrap: balance; }
+.blog-date { display: block; margin-top: 24px; color: #74707c; font-size: 13px; font-weight: 600; }
+.blog-share { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border: 1px solid #d9dce4; border-radius: 50%; background: rgb(255 255 255 / .72); color: #4c5260; }
+.blog-share:hover { border-color: var(--member-a); color: var(--member-a); }
+.blog-body { display: grid; gap: 34px; padding: 0 max(40px, 50% - 326px); color: #202638; font-size: 18px; font-weight: 500; line-height: 1.85; }
+.blog-body p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.blog-body p:lang(ja) { font-family: var(--font-ja); }
+.blog-photo { margin: 0; }
+.blog-photo img { display: block; max-width: 100%; margin: 0 auto; border-radius: 8px; }
+.official-blog .empty-note { margin: 0 40px; }
 
 /* ---------- studio ---------- */
 

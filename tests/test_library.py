@@ -11,6 +11,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import server
+from blog_rss import member_look
 from library import MessageLibrary, blog_entry_detail
 from nogizaka_downloader import Archive, DownloadError
 
@@ -152,6 +153,8 @@ class MessageLibraryTests(LibraryCase):
         detail = blog_entry_detail({"archive_directory": str(directory)}, blog)
         self.assertEqual(detail["body"], "a[IMAGE_1]b")
         self.assertEqual(detail["images"], {"1": "/blog-archive/2026-05-01/x/1/media/01.jpg"})
+        self.assertEqual(member_look("小川 彩"), {"roman": "Ogawa Aya", "colors": ["#b447c8", "#ffffff"]})
+        self.assertEqual(member_look("矢田 萌華")["colors"], ["#7f2aa5", "#7f2aa5"])
         outside = blog_entry_detail({"archive_directory": str(self.root)}, blog)
         self.assertEqual((outside["body"], outside["images"]), ("", {}))
 

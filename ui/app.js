@@ -608,56 +608,65 @@ function drawTimeline() {
   } else if (!chat.hasOlder) {
     nodes.push(h("p", { class: "timeline-note" }, chat.query ? "以上是全部结果" : "本机保存的最早一条"));
   }
-  let day = "";
-  for (const message of chat.messages) {
-    const current = tokyo(message.published_at)?.day || "";
-    if (current !== day) {
-      day = current;
-      nodes.push(h("div", { class: "day" }, h("span", {}, dayLabel(message.published_at))));
-    }
-    nodes.push(letterNode(message));
-  }
+  nodes.push(...chat.messages.map(letterNode));
   timeline.replaceChildren(...nodes);
   $("toLatest").hidden = !chat.hasNewer;
 }
 
+/* The Message site's own layout, the same one that the studio exports. */
 function letterNode(message) {
   const chat = app.chat;
   const sender = chat.senders[message.member_id] || {};
   const name = sender.name || chat.member.name;
-  const body = h("div", { class: "letter-body selectable" });
-  if (message.type === "photo" || message.type === "video") {
-    const preview = message.type === "photo" ? message.file_url : message.thumbnail_url;
-    body.append(h("button", {
-      type: "button", class: `media ${preview ? "" : "blank"}`,
-      "aria-label": message.type === "photo" ? "放大照片" : "播放视频",
-      onclick: () => openChatMedia(message)
-    },
-      preview ? h("img", { src: preview, alt: "", loading: "lazy" }) : null,
-      message.type === "video" ? h("span", { class: "mark" }, icon("play")) : null
-    ));
+  const kind = message.type === "text" ? "text" : message.type === "audio" ? "audio" : "media";
+  const bubble = h("div", { class: `bubble ${kind} selectable` });
+  if (message.type === "photo") {
+    bubble.append(mediaButton(message, "放大照片", message.file_url));
+  } else if (message.type === "video") {
+    bubble.append(h("div", { class: "video-wrap" },
+      mediaButton(message, "播放视频", message.thumbnail_url),
+      h("span", { class: "play-mark" }),
+      message.silent ? h("span", { class: "no-audio" }, "↘ 此视频无音频") : null));
   } else if (message.type === "audio") {
-    body.append(soundBar(message.file_url));
+    bubble.append(messageAudio(message.file_url));
   }
-  body.append(...textParagraphs(message));
-  const node = h("article", { "data-message": message.id, class: `letter ${chat.found === message.id ? "found" : ""} ${app.picked.has(message.id) ? "picked" : ""}` },
-    avatar(sender.avatar_url || chat.member.avatar_url, name),
-    h("div", { class: "who" }, h("b", { lang: "ja" }, name), h("time", {}, tokyo(message.published_at)?.time || ""),
-      h("div", { class: "letter-tools" },
-        message.text ? toolButton("copy", "复制文字", () => void copyMessage(message)) : null,
-        message.text && !message.translation_zh ? toolButton("translate", "翻译这条", (button) => void translateMessage(message, button)) : null,
-        toolButton("studio", "做成图片", () => sendToStudio([message])))),
-    body.childNodes.length ? body : null
-  );
+  const paragraphs = textParagraphs(message);
+  if (kind === "text") bubble.append(...paragraphs);
+  else if (paragraphs.length) bubble.append(h("div", { class: "media-caption" }, paragraphs));
+  const dots = h("button", {
+    type: "button", class: "dots", "aria-label": "更多操作", "aria-haspopup": "menu",
+    onclick: (event) => {
+      event.stopPropagation();
+      const place = dots.getBoundingClientRect();
+      openMenu(letterMenu(message), place.left, place.bottom + 4);
+    }
+  }, "...");
+  const picture = avatar(sender.avatar_url || chat.member.avatar_url, name);
+  picture.className = "msg-avatar";
+  const node = h("article", { "data-message": message.id, class: `msg letter ${chat.found === message.id ? "found" : ""} ${app.picked.has(message.id) ? "picked" : ""}` },
+    picture,
+    h("div", {},
+      h("div", { class: "msg-head" },
+        h("div", { class: "msg-meta" },
+          h("span", { class: "msg-name", lang: "ja" }, name),
+          h("time", { class: "msg-time" }, messageTime(message.published_at))),
+        dots),
+      bubble.childNodes.length ? bubble : null));
   node.addEventListener("click", () => { if (app.picking) pick(message, node); });
   return node;
 }
 
-function toolButton(name, label, action) {
-  return h("button", {
-    type: "button", class: "icon-button", title: label, "aria-label": label,
-    onclick: (event) => { event.stopPropagation(); action(event.currentTarget); }
-  }, icon(name));
+function mediaButton(message, label, preview) {
+  return h("button", { type: "button", class: `media-open ${preview ? "" : "blank"}`, "aria-label": label, onclick: () => openChatMedia(message) },
+    preview ? h("img", { class: "media-img", src: preview, alt: "" }) : null);
+}
+
+/* "5/26 18:03" as on the Message site; older years are named. */
+function messageTime(value) {
+  const then = tokyo(value);
+  if (!then) return "";
+  const [, month, day] = then.day.split("-").map(Number);
+  return `${then.year === tokyo(Date.now()).year ? "" : `${then.year}/`}${month}/${day} ${then.time}`;
 }
 
 function textParagraphs(message) {
@@ -674,10 +683,6 @@ function textParagraphs(message) {
 async function copyText(text) {
   await navigator.clipboard.writeText(text);
   toast("已复制");
-}
-
-function copyMessage(message) {
-  return copyText(textParagraphs(message).map((paragraph) => paragraph.textContent).join("\n\n"));
 }
 
 async function translateMessage(message, button = null) {
@@ -827,10 +832,12 @@ function transport(media) {
   media.addEventListener("play", () => {
     if (playing && playing !== media) playing.pause();
     playing = media;
+    button.classList.add("playing");
     button.replaceChildren(icon("pause"));
     button.setAttribute("aria-label", "暂停");
   });
   media.addEventListener("pause", () => {
+    button.classList.remove("playing");
     button.replaceChildren(icon("play"));
     button.setAttribute("aria-label", "播放");
   });
@@ -842,6 +849,15 @@ function soundBar(url) {
   const audio = h("audio", { src: url, preload: "metadata" });
   const { button, seek, time } = transport(audio);
   return h("div", { class: "sound-bar" }, button, seek, time);
+}
+
+/* The player of the Message site: a line to drag on, and a triangle below it. */
+function messageAudio(url) {
+  const audio = h("audio", { src: url, preload: "metadata" });
+  const { button, seek, time } = transport(audio);
+  button.className = "audio-play";
+  time.className = "audio-time";
+  return h("div", { class: "audio-player" }, seek, button, time);
 }
 
 function film(message) {
@@ -1009,11 +1025,6 @@ function drawShelf(monitoring) {
       monitoring ? null : h("button", { type: "button", class: "btn", onclick: () => goTo("settings", "blog") }, "去打开"))]));
 }
 
-function blogAuthor(entry) {
-  const plain = (name) => String(name || "").replace(/\s/g, "");
-  return app.members.find((member) => member.service_id === "nogizaka" && plain(member.name) === plain(entry.member_name));
-}
-
 async function openArticle(entryId) {
   app.article = entryId;
   $("blogShelf").querySelectorAll(".post").forEach((post) => {
@@ -1030,29 +1041,45 @@ async function openArticle(entryId) {
   const mode = h("div", { class: "segmented", role: "group", "aria-label": "显示的语言" },
     h("button", { type: "button", "data-mode": "translation" }, "译文"),
     h("button", { type: "button", "data-mode": "original" }, "原文"));
-  const content = h("div");
+  const content = h("div", { class: "blog-body" });
+  const title = h("h1", { class: "blog-title" });
   const show = (name) => {
     press(mode, "mode", name);
     const japanese = name === "original";
+    const language = japanese ? "ja" : "zh-CN";
+    title.textContent = (!japanese && entry.title_zh) || entry.title || "无题";
+    title.lang = !japanese && entry.title_zh ? language : "ja";
     const text = japanese ? entry.body : entry.translation;
-    content.replaceChildren(...text.split(/\[IMAGE_(\d+)\]/).map((part, index) => {
-      if (index % 2) return entry.images[part] ? h("img", { src: entry.images[part], alt: "", loading: "lazy" }) : null;
-      return part.trim() ? h("p", { class: japanese ? "ja" : "", lang: japanese ? "ja" : "zh-CN" }, part.trim()) : null;
-    }).filter(Boolean));
+    content.replaceChildren(...text.split(/\[IMAGE_(\d+)\]/).flatMap((part, index) => {
+      if (index % 2) return entry.images[part] ? [h("figure", { class: "blog-photo" }, h("img", { src: entry.images[part], alt: "" }))] : [];
+      return part.split(/\n{2,}/).map((text) => text.trim()).filter(Boolean).map((text) => h("p", { lang: language }, text));
+    }));
   };
   mode.addEventListener("click", (event) => { if (event.target.dataset.mode) show(event.target.dataset.mode); });
-  $("reader").replaceChildren(
+  const reader = $("reader");
+  reader.style.setProperty("--member-a", entry.colors[0]);
+  reader.style.setProperty("--member-b", entry.colors[1]);
+  reader.classList.add("open");
+  reader.replaceChildren(
     h("div", { class: "reader-head", "data-drag": true },
       entry.translation && entry.body ? mode : null,
       entry.link ? h("a", { class: "btn secondary icon", href: entry.link, target: "_blank", rel: "noopener" }, "在官网打开") : null),
     h("div", { class: "scroll" },
-      h("article", { class: "article selectable" },
-        h("h1", { lang: "ja" }, entry.title || "无题"),
-        entry.title_zh ? h("p", { class: "title-zh" }, entry.title_zh) : null,
-        h("header", {}, avatar(blogAuthor(entry)?.avatar_url, entry.member_name),
-          h("div", {}, h("p", { lang: "ja" }, entry.member_name), h("time", {}, dayLabel(entry.published) || entry.published))),
+      h("article", { class: "official-blog selectable" },
+        h("div", { class: "blog-kicker" }, h("span", { class: "blog-roman" }, entry.roman), h("span", { lang: "ja" }, entry.member_name)),
+        h("header", { class: "blog-title-row" },
+          h("div", { class: "blog-title-meta" }, title, h("time", { class: "blog-date" }, blogTime(entry.published))),
+          entry.link ? h("button", {
+            type: "button", class: "blog-share", title: "复制链接", "aria-label": "复制链接", onclick: () => void copyText(entry.link)
+          }, icon("share")) : null),
         entry.body || entry.translation ? content : h("div", { class: "empty-note" }, "这篇博客还没有抓取到本机，可以先看官网原文。"))));
   if (entry.body || entry.translation) show(entry.translation ? "translation" : "original");
+  else title.textContent = entry.title || "无题";
+}
+
+function blogTime(value) {
+  const then = tokyo(value);
+  return then ? `${then.day.replaceAll("-", ".")} ${then.time}` : value;
 }
 
 /* ---------- menus ---------- */

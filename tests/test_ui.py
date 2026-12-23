@@ -239,6 +239,19 @@ class BlogRssUiTests(unittest.TestCase):
         self.assertIn('localApi("/api/blog/status")', self.source)
         self.assertIn('localApi("/api/blog/config"', self.source)
 
+    def test_messages_and_posts_keep_their_original_layout(self):
+        browse = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+        studio = (ROOT / "ui" / "tools.js").read_text(encoding="utf-8")
+        # The messages share the classes of the Message template in the studio.
+        for name in ("msg-avatar", "msg-head", "msg-meta", "msg-time", "dots", "video-wrap",
+                     "play-mark", "no-audio", "media-caption", "audio-player", "audio-play"):
+            self.assertIn(name, studio)
+            self.assertIn(f'"{name}"', browse)
+        official = (BLOG_STUDIO / "styles.css").read_text(encoding="utf-8")
+        for name in ("blog-kicker", "blog-title-row", "blog-title", "blog-date", "blog-share", "blog-body"):
+            self.assertIn(f".{name}", official)
+            self.assertIn(f'"{name}"', browse)
+
     def test_integrated_blog_studio_keeps_current_and_batch_png_export(self):
         index = (BLOG_STUDIO / "index.html").read_text(encoding="utf-8")
         app = (BLOG_STUDIO / "app.js").read_text(encoding="utf-8")

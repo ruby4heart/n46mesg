@@ -630,6 +630,24 @@ def _member_profile(member: str) -> tuple[str, str, str]:
     return "Nogizaka46 Member", first, second
 
 
+def member_look(member: str) -> dict[str, Any]:
+    """Name in Latin letters and the colours a post is shown in."""
+
+    def luminance(color: str) -> float:
+        channels = (int(color[index:index + 2], 16) / 255 for index in (1, 3, 5))
+        linear = (
+            value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+            for value in channels
+        )
+        return sum(weight * value for weight, value in zip((0.2126, 0.7152, 0.0722), linear))
+
+    roman, first, second = _member_profile(member)
+    # A white penlight cannot colour a title, so the member's other one does.
+    readable = [color for color in (first, second) if luminance(color) < 0.78]
+    title = readable[0] if readable else FALLBACK_PALETTES[0][0]
+    return {"roman": roman, "colors": [title, second]}
+
+
 def _translated_blocks(entry: dict[str, Any], body: str) -> list[dict[str, Any]]:
     images = entry.get("images", []) if isinstance(entry.get("images"), list) else []
     marker_pattern = re.compile(r"(\[IMAGE_(\d+)\])")
