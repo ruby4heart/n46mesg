@@ -438,11 +438,12 @@ class MessageLibrary:
             for archive in self._archives():
                 info = archive.read_optional("group.json", {})
                 mark = str(marks.get(archive.key, fallback))
-                unread = 0
+                unread = first_unread = 0
                 for message in reversed(archive.messages):
                     if message_sort_key(message)[0] <= mark:
                         break
                     unread += 1
+                    first_unread = message["id"]
                 latest = archive.messages[-1] if archive.messages else None
                 members.append(
                     {
@@ -453,6 +454,7 @@ class MessageLibrary:
                         "count": len(archive.messages),
                         "counts": archive.counts,
                         "unread": unread,
+                        "first_unread": first_unread,
                         "latest": self._payload(archive, latest) if latest else None,
                     }
                 )
@@ -474,6 +476,7 @@ class MessageLibrary:
                             "count": 0,
                             "counts": dict.fromkeys(KINDS, 0),
                             "unread": 0,
+                            "first_unread": 0,
                             "latest": None,
                         }
                     )
@@ -500,12 +503,13 @@ class MessageLibrary:
         before: int = 0,
         after: int = 0,
         around: int = 0,
+        since: str = "",
         limit: int = 40,
     ) -> dict[str, Any]:
         """One page of messages in chronological order.
 
-        `before`, `after` and `around` are message IDs; without any of them the
-        newest page is returned.
+        `before`, `after` and `around` are message IDs, and `since` is a day in
+        Japan; without any of them the newest page is returned.
         """
         limit = max(1, min(int(limit), MAX_PAGE_SIZE))
         wanted = set(kinds)
@@ -545,6 +549,12 @@ class MessageLibrary:
                 else:
                     start = max(0, position - limit // 2)
                     end = min(len(items), start + limit)
+            elif since:
+                start = next(
+                    (index for index, item in enumerate(items) if japan_day(message_sort_key(item[1])[0]) >= since),
+                    start,
+                )
+                end = min(len(items), start + limit)
             result: dict[str, Any] = {
                 "messages": [self._payload(*item) for item in items[start:end]],
                 "has_older": start > 0,

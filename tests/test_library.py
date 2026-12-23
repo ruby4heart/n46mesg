@@ -191,8 +191,10 @@ class MessageLibraryTests(LibraryCase):
         self.save(archive, 3, moment(hours=1))
         member = self.library.overview({})["members"][0]
         self.assertEqual((member["count"], member["unread"], member["latest"]["id"]), (3, 2, 3))
+        self.assertEqual(member["first_unread"], 2)
         self.library.mark_read("nogizaka", 1)
-        self.assertEqual(self.library.overview({})["members"][0]["unread"], 0)
+        member = self.library.overview({})["members"][0]
+        self.assertEqual((member["unread"], member["first_unread"]), (0, 0))
         self.save(archive, 4, moment(minutes=1))
         os.utime(archive.metadata_dir, (2_000_000_000, 2_000_000_000))
         self.assertEqual(self.library.overview({})["members"][0]["unread"], 1)
@@ -399,21 +401,14 @@ class LibraryEndpointTests(LibraryCase):
         self.assertFalse(status["selected"])
         self.assertEqual(self.session.snapshot()[1], "nogizaka")
 
-    def test_history_continues_where_the_page_ended(self):
-        group = {"id": 1, "organization_id": 1, "name": "佐倉 ひより", "state": "open"}
-        self.session.connect("n", [group], "nogizaka")
-        result = {
-            "messages": [{"updated_at": "2026-05-02T00:00:00Z"}, {"updated_at": "2026-05-01T00:00:00Z"}],
-            "media_failures": [],
-            "truncated": True,
-        }
-        query = {"service_id": "nogizaka", "group_id": 1, "updated_from": "2026-04-01T00:00:00Z"}
-        with patch.object(server, "fetch_messages", return_value=result):
-            page = self.json("/api/library/history", query)
-            self.assertEqual(page["count"], 2)
-            self.assertEqual(page["next_from"], "2026-05-02T00:00:00.000001Z")
-            result["truncated"] = False
-            self.assertEqual(self.json("/api/library/history", query)["next_from"], "")
+    def test_the_past_is_fetched_in_the_background(self):
+        query = {"service_id": "nogizaka", "group_id": 1, "first": "2026-04-01", "photo": "small"}
+        with patch.object(server.ORGANIZER, "order_history", return_value={"job": None}) as order:
+            self.json("/api/library/history", query)
+        order.assert_called_once_with({
+            "service_id": "nogizaka", "group_id": 1, "first": "2026-04-01", "last": "9999",
+            "ids": [], "photo": "small", "audio": False, "video": False,
+        })
 
 
 class ReceivingSwitchTests(unittest.TestCase):

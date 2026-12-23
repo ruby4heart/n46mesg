@@ -62,7 +62,11 @@
     <symbol id="i-stage" viewBox="0 0 24 24"><path d="M4 4.500h16v15M4 4.500v15m16 0c-2.500 0-3.500-2.500-3.500-6M4 19.500c2.500 0 3.500-2.500 3.500-6m0-9c0 3.500-1 6-3.500 7.500m12.500-7.500c0 3.500 1 6 3.500 7.500M9.500 19.500h5"/></symbol>
     <symbol id="i-disc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><circle cx="12" cy="12" r="2.500"/><path d="M12 6.300A5.700 5.700 0 0 1 17.700 12"/></symbol>
     <symbol id="i-ticket" viewBox="0 0 24 24"><path d="M4 7h16v3.200a1.900 1.900 0 0 0 0 3.600V17H4v-3.200a1.900 1.900 0 0 0 0-3.600zm10.500 0v2m0 2v2m0 2v2"/></symbol>
+    <symbol id="i-out" viewBox="0 0 24 24"><path d="M13.500 4.500h6v6M19 5l-8 8M10 6.500H6.500a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V14"/></symbol>
     <symbol id="i-slope" viewBox="0 0 208 150" preserveAspectRatio="none"><path fill="var(--slope-far)" opacity=".45" d="M0 104 46 104 84 66 128 66 208 0V150H0z"/><path fill="var(--slope-near)" opacity=".4" d="M0 136 62 136 104 98 150 98 208 46V150H0z"/></symbol>
+    <!-- 两个团体的标志，图形取自各自官网，只用来表示正在看哪个团体 -->
+    <symbol id="mark-nogizaka" viewBox="-3 -1 62 62"><path fill="currentColor" d="M42,52.7v-6l-4.4,6H42z M48.8,48.6c-1.4,0-2.4,1.4-2.4,3.2v0.2c0.1,1.7,1.1,3.1,2.4,3.1s2.3-1.4,2.3-3.3C51.1,49.9,50.1,48.6,48.8,48.6z M0,57.4h54.5V1L0,57.4z M44.5,53h-1.3v2.1H42V53h-5.1l6.4-8.5v8.2h1.3V53z M48.8,55.3c-2,0-3.6-1.6-3.6-3.6c0,0,0-0.1,0-0.1c-0.1-2.8,0.2-4.2,0.7-5.3c0.5-1.1,1.6-1.9,2.9-1.9c1.6,0,3,1.1,3.3,2.7h-0.4c-0.2-1.2-1.1-2.2-2.3-2.4c-1.9-0.2-3.1,1.8-3,4.4c0.6-0.7,1.5-1,2.4-1.1c2,0,3.6,1.6,3.6,3.6l0,0c0.1,1.9-1.4,3.6-3.3,3.7C49,55.3,48.9,55.3,48.8,55.3z"/></symbol>
+    <symbol id="mark-hinatazaka" viewBox="-2 -4 88 88"><path fill="var(--mark-edge, currentColor)" d="M73.6,12.3L73.6,75.9L12.2,75.9L7.5,80.8L78.8,80.8L78.8,6.9z"/><path fill="currentColor" fill-rule="evenodd" d="M0,73.8h71.3V-0.1L0,73.8zM54.8,55l-9.2,12.4H53v3h1.8v-3h1.9v-0.5h-1.9V55z M53.1,66.9h-6.4l6.4-8.6V66.9zM63.1,60.4c-1.4,0-2.6,0.6-3.6,1.5l0,0c-0.2-3.7,1.5-6.7,4.4-6.4c1.7,0.3,3.1,1.7,3.4,3.4l0.5-0.1 c-0.4-2.3-2.4-4-4.8-3.9c-1.7,0-3.3,1.1-4.2,2.8c-0.8,1.6-1.2,3.7-1,7.7c0.2,3.5,2.5,5.4,5.2,5.4c2.8,0,5.1-2.3,5.1-5.2 C68.2,62.7,65.9,60.4,63.1,60.4z M62.9,70.2c-1.8,0-3.4-2-3.4-4.5c0-0.1,0-0.1,0-0.2l0,0c0-2.6,1.5-4.7,3.5-4.7 c1.9,0,3.5,2.1,3.5,4.7C66.4,68.1,64.8,70.2,62.9,70.2z"/></symbol>
     <symbol id="logo" viewBox="0 0 32 32"><path fill="currentColor" d="M7 4h18a4 4 0 0 1 4 4v13a4 4 0 0 1-4 4H15l-7 5v-5H7a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4z"/><circle fill="var(--glow)" cx="10" cy="10" r="2.8"/><path fill="var(--slope-far)" d="M3 21h8l4-5h4l10-9v14a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4z"/></symbol>
   </svg>
 
@@ -80,8 +84,8 @@
 
   <aside class="dock" data-drag>
     <div class="worlds" role="group" aria-label="选择团体">
-      <button type="button" data-world-choice="nogizaka" title="乃木坂46" aria-label="乃木坂46">乃</button>
-      <button type="button" data-world-choice="hinatazaka" title="日向坂46" aria-label="日向坂46">日</button>
+      <button type="button" data-world-choice="nogizaka" title="乃木坂46" aria-label="乃木坂46"><svg class="mark"><use href="#mark-nogizaka"/></svg></button>
+      <button type="button" data-world-choice="hinatazaka" title="日向坂46" aria-label="日向坂46"><svg class="mark"><use href="#mark-hinatazaka"/></svg></button>
     </div>
     <button type="button" class="find-all" id="openFinder" title="查找（Ctrl+K）" aria-label="查找"><svg><use href="#i-search"/></svg></button>
     <nav aria-label="页面">
@@ -108,7 +112,7 @@
     <!-- 消息 -->
     <section class="page split page-messages" data-page="messages" aria-label="消息" hidden>
       <div class="side">
-        <header class="side-head" data-drag><h1 id="worldName"></h1></header>
+        <header class="side-head" data-drag><h1 id="worldName"></h1><button type="button" class="icon-button" id="openMessageSite" title="打开官网 Message" aria-label="打开官网 Message"><svg><use href="#i-out"/></svg></button></header>
         <label class="search" id="memberSearchBox" hidden><svg><use href="#i-search"/></svg><input id="memberFilter" type="search" placeholder="找成员" aria-label="找成员"></label>
         <div class="side-list" id="memberList" role="listbox" aria-label="成员"></div>
       </div>
@@ -132,8 +136,13 @@
           <label class="search"><svg><use href="#i-search"/></svg><input id="chatSearch" type="search" placeholder="搜索这位成员的消息，原文和译文都可以" aria-label="搜索消息"></label>
           <button type="button" class="icon-button" id="findClose" title="关闭搜索" aria-label="关闭搜索"><svg><use href="#i-close"/></svg></button>
         </div>
-        <div class="timeline" id="timeline" tabindex="0" aria-label="消息时间线"></div>
-        <button type="button" class="to-latest" id="toLatest" hidden>回到最新消息</button>
+        <div class="fetch-strip" id="fetchStrip" role="status" hidden></div>
+        <div class="reading">
+          <div class="timeline" id="timeline" tabindex="0" aria-label="消息时间线"></div>
+          <div class="time-ruler" id="timeRuler" role="slider" tabindex="0" aria-label="跳到某个时间" aria-orientation="vertical" hidden></div>
+          <button type="button" class="to-unread" id="toUnread" hidden></button>
+          <button type="button" class="to-latest" id="toLatest" hidden>回到最新消息</button>
+        </div>
         <div class="select-bar" id="selectBar" hidden>
           <span id="selectCount">点选要做成图片的消息</span>
           <button type="button" class="btn secondary" id="selectCancel">取消</button>
@@ -488,8 +497,8 @@
           <h1>账号</h1>
           <p class="lead">每个站点只需登录一次，之后会自动保持登录。</p>
           <div class="accounts">
-            <div class="account" data-world="nogizaka" data-account="nogizaka"><strong>乃木坂46</strong><span data-account-state></span><button class="btn" type="button" data-login="nogizaka">登录</button></div>
-            <div class="account" data-world="hinatazaka" data-account="hinatazaka"><strong>日向坂46</strong><span data-account-state></span><button class="btn" type="button" data-login="hinatazaka">登录</button></div>
+            <div class="account" data-world="nogizaka" data-account="nogizaka"><strong><svg class="mark mark-nogizaka"><use href="#mark-nogizaka"/></svg>乃木坂46</strong><span data-account-state></span><button class="btn" type="button" data-login="nogizaka">登录</button></div>
+            <div class="account" data-world="hinatazaka" data-account="hinatazaka"><strong><svg class="mark mark-hinatazaka"><use href="#mark-hinatazaka"/></svg>日向坂46</strong><span data-account-state></span><button class="btn" type="button" data-login="hinatazaka">登录</button></div>
           </div>
           <details class="group">
             <summary>更多选项</summary>
@@ -843,6 +852,8 @@
   <script src="/ui/guide.js"></script>
   <script src="/ui/qq.js"></script>
   <script src="/ui/days.js"></script>
+  <script src="/ui/timeline.js"></script>
+  <script src="/ui/letter.js"></script>
   <script src="/ui/memories.js"></script>
   <script src="/ui/review.js"></script>
   <script src="/ui/pictures.js"></script>

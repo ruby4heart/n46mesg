@@ -202,9 +202,9 @@ class History:
             return True
         return day in state.get("days", [])
 
-    def add_day(self, day: str) -> None:
-        """Remember a day that was looked up on its own."""
+    def add_days(self, days: list[str]) -> None:
+        """Remember days that were looked up on their own."""
         with FILES:
-            days = set(self.state().get("days", []))
-            if day not in days:
-                self.save_state(days=sorted(days | {day}))
+            known = set(self.state().get("days", []))
+            if not known.issuperset(days):
+                self.save_state(days=sorted(known.union(days)))

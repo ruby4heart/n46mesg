@@ -51,6 +51,10 @@ class TokenMaintenanceError(RuntimeError):
 class TokenCapture(Protocol):
     def login(self, service_id: str, *, timeout: float) -> None: ...
 
+    def visit(self, service_id: str, *, meanwhile: Callable[[], None]) -> None: ...
+
+    def open_another(self, service_id: str) -> None: ...
+
     def capture(self, service_id: str, *, timeout: float) -> str: ...
 
 
@@ -214,11 +218,14 @@ class TokenMaintenanceStore:
 class TokenMaintenanceManager:
     """Runs sign-ins and token renewals one at a time on a worker thread.
 
-    The browser profile can only be used by one browser process, so a sign-in
-    window that is still open holds back renewals until it is closed.
+    The browser profile can only be used by one browser process, so a window
+    that is still open holds back renewals until it is closed.
     """
 
-    TRANSIENT_STATES = {"queued", "logging_in", "refreshing", "needs_login", "retrying"}
+    TRANSIENT_STATES = {
+        "queued", "logging_in", "visiting", "checking", "refreshing", "needs_login", "retrying",
+    }
+    WINDOWS = {"login", "visit"}  # reasons for which somebody has a window open
 
     def __init__(
         self,
@@ -229,6 +236,7 @@ class TokenMaintenanceManager:
         notification: Notification,
         capture_factory: Callable[[TokenMaintenanceSettings], TokenCapture] | None = None,
         reachable: Callable[[str], bool] = lambda service_id: True,
+        held_back: Notification = lambda message: None,
     ) -> None:
         self.root = root
         self.token_vault = token_vault
@@ -237,15 +245,18 @@ class TokenMaintenanceManager:
         self.notification = notification
         self.capture_factory = capture_factory or self._browser_capture
         self.reachable = reachable
+        # Told once when an open window keeps a sign-in from being renewed.
+        self.held_back = held_back
         self.store = TokenMaintenanceStore(root / "state" / "token-maintenance.sqlite3")
         self.stop_event = threading.Event()
         self.wake_event = threading.Event()
         self.lock = threading.RLock()
         self.thread: threading.Thread | None = None
         self.runtime: dict[str, dict[str, Any]] = {service_id: {} for service_id in SERVICE_IDS}
-        # service_id -> "login" | "manual" | "automatic"
+        # service_id -> "login" | "visit" | "visited" | "manual" | "automatic"
         self.pending: dict[str, str] = {}
         self.active: tuple[str, str] | None = None
+        self.visited: set[str] = set()
 
     def _browser_capture(self, settings: TokenMaintenanceSettings) -> TokenCapture:
         return BrowserTokenCapture(
@@ -361,12 +372,13 @@ class TokenMaintenanceManager:
 
     def _enqueue(self, service_id: str, reason: str) -> None:
         with self.lock:
-            if self.active and self.active[0] == service_id:
+            if self.active and self.active[0] == service_id and reason not in self.WINDOWS | {"visited"}:
                 return
-            if reason == "automatic" and service_id in self.pending:
+            if reason in {"automatic", "visited"} and service_id in self.pending:
                 return
             self.pending[service_id] = reason
-            self.runtime[service_id].update({"state": "queued", "last_error": ""})
+            state = {"visit": "visiting", "visited": "checking"}.get(reason, "queued")
+            self.runtime[service_id].update({"state": state, "last_error": ""})
 
     def request_refresh(self, service_id: str) -> dict[str, Any]:
         if not self.store.signed_in_at(service_id):
@@ -381,9 +393,54 @@ class TokenMaintenanceManager:
         with self.lock:
             if self.active and self.active[1] == "login":
                 raise TokenMaintenanceError("登录窗口已经打开，请先完成登录并关闭该窗口")
+            if self.active and self.active[1] == "visit":
+                return self.request_visit(service_id)
         self._enqueue(service_id, "login")
         self.trigger()
         return self.status()
+
+    def request_visit(self, service_id: str) -> dict[str, Any]:
+        """Show the site itself in a window, with the account of this program."""
+        browser = self.capture_factory(self._settings())  # an error reaches the user at once
+        with self.lock:
+            if self.active and self.active[1] in self.WINDOWS:
+                browser.open_another(service_id)
+                self.visited.add(service_id)
+                return self.status()
+        self._enqueue(service_id, "visit")
+        self.trigger()
+        return self.status()
+
+    def _visit(self, service_id: str, browser: TokenCapture) -> None:
+        told = False
+
+        def meanwhile() -> None:
+            nonlocal told
+            if not told and self._running_out():
+                told = True
+                self.held_back("官网窗口还开着，登录暂时不能续期。看完请关掉它，之后会继续接收新消息。")
+
+        with self.lock:
+            self.visited = {service_id}
+        try:
+            browser.visit(service_id, meanwhile=meanwhile)
+        finally:
+            with self.lock:
+                self.active = None
+                visited, self.visited = self.visited, set()
+                self.runtime[service_id]["state"] = ""
+        if not self.stop_event.is_set():
+            # The visitor may have signed in there, or stayed until the token expired.
+            for visited_service in sorted(visited):
+                self._enqueue(visited_service, "visited")
+
+    def _running_out(self) -> bool:
+        soon = datetime.now(tz=UTC) + timedelta(minutes=2)
+        for service_id in SERVICE_IDS:
+            _, expiry, _ = self._token_status(service_id)
+            if expiry and expiry <= soon and self.store.signed_in_at(service_id):
+                return True
+        return False
 
     def observe_external_token(self, service_id: str, token: str) -> None:
         """Record a token the user pasted by hand."""
@@ -438,9 +495,9 @@ class TokenMaintenanceManager:
 
     def _next_task(self) -> tuple[str, str] | None:
         with self.lock:
-            # A user is waiting for the sign-in window, so it goes first.
+            # A user is waiting for a window, so it goes first.
             for service_id in sorted(
-                self.pending, key=lambda key: self.pending[key] != "login"
+                self.pending, key=lambda key: self.pending[key] not in self.WINDOWS
             ):
                 self.active = (service_id, self.pending.pop(service_id))
                 return self.active
@@ -453,12 +510,17 @@ class TokenMaintenanceManager:
     def _run_task(self, service_id: str, reason: str) -> None:
         self._set_runtime(
             service_id,
-            state="logging_in" if reason == "login" else "refreshing",
+            state={"login": "logging_in", "visit": "visiting", "visited": "checking"}.get(
+                reason, "refreshing"
+            ),
             last_attempt_at=format_timestamp(datetime.now(tz=UTC)),
             last_error="",
         )
         try:
             capture = self.capture_factory(self._settings())
+            if reason == "visit":
+                self._visit(service_id, capture)
+                return
             if reason == "login":
                 capture.login(service_id, timeout=LOGIN_TIMEOUT_SECONDS)
                 self._set_runtime(service_id, state="refreshing")
@@ -476,7 +538,9 @@ class TokenMaintenanceManager:
                 next_retry_at=format_timestamp(retry_at),
             )
         except Exception as exc:
-            if not self.stop_event.is_set():
+            if reason == "visited" and not self.store.signed_in_at(service_id):
+                self._set_runtime(service_id, state="")  # somebody only had a look
+            elif not self.stop_event.is_set():
                 # No token at all means the saved session is gone; anything else
                 # may well succeed on the next attempt.
                 state = "needs_login" if isinstance(exc, BrowserCaptureTimeout) else "retrying"
@@ -507,7 +571,7 @@ class TokenMaintenanceManager:
             )
         self.store.record(service_id, reason, "failed", detail)
         # Whoever is signing in is already looking at the program.
-        if should_notify and reason != "login":
+        if should_notify and reason not in {"login", "visited"}:
             self._notify(
                 f"{get_service_profile(service_id).name} Message Token 自动维护失败。\n"
                 f"原因：{detail}\n"
@@ -519,7 +583,7 @@ class TokenMaintenanceManager:
         captured_expiry = token_expiry(token)
         if captured_expiry and captured_expiry <= now + timedelta(minutes=2):
             raise TokenMaintenanceError("官网返回的 Token 剩余时间不足，未替换当前 Token")
-        if reason == "automatic":
+        if reason in {"automatic", "visited"}:
             try:
                 previous_token = self.token_vault.load(service_id)
             except TokenStoreError:
@@ -528,6 +592,9 @@ class TokenMaintenanceManager:
             if token == previous_token or (
                 captured_expiry and previous_expiry and captured_expiry <= previous_expiry
             ):
+                if reason == "visited" and previous_expiry and previous_expiry > now:
+                    self._set_runtime(service_id, state="")  # nothing has changed
+                    return
                 raise TokenMaintenanceError("官网仍在使用旧 Token，稍后将自动重试")
         result = self.validator(service_id, token)
         expiry_text = str(result.get("token_expires_at", ""))
@@ -548,7 +615,7 @@ class TokenMaintenanceManager:
             next_retry_at="",
             token_expires_at=expiry_text,
         )
-        if reason != "login" and self._settings().notify_success:
+        if reason in {"automatic", "manual"} and self._settings().notify_success:
             self._notify(
                 f"{get_service_profile(service_id).name} Message Token 已自动更新。\n"
                 f"新到期时间：{expiry_text or '官网未提供'}\n"

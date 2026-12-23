@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -36,13 +37,19 @@ fetch("/session", {method: "POST"}).then((r) => r.json()).then(({token}) => {
 LOGIN_PAGE = """<!doctype html><title>Login</title><script>
 fetch("/login", {method: "POST"}).then(() => window.close());
 </script>"""
+# Renews the session like the site does, and stays until two windows have been open.
+VISIT_PAGE = """<!doctype html><title>Message</title><script>
+fetch("/session", {method: "POST"}).then(() => setInterval(async () => {
+  if (Number(await (await fetch("/sessions")).text()) > 2) window.close();
+}, 300));
+</script>"""
 
 
 class FakeSite:
     def __init__(self):
         self.sessions_issued = 0
         self.valid_session = ""
-        self.login_mode = False
+        self.login_mode = self.visit_mode = False
         self.make_token = lambda: f"token-{self.sessions_issued}"
         site = self
 
@@ -69,8 +76,10 @@ class FakeSite:
 
             def do_GET(self):
                 if self.path == "/":
-                    page = LOGIN_PAGE if site.login_mode else PAGE
+                    page = LOGIN_PAGE if site.login_mode else VISIT_PAGE if site.visit_mode else PAGE
                     self.reply(page.replace("API", site.api_origin), "text/html")
+                elif self.path == "/sessions":
+                    self.reply(str(site.sessions_issued))
                 else:
                     self.reply("[]")
 
@@ -160,6 +169,25 @@ class BrowserCaptureTests(unittest.TestCase):
         self.site.login_mode = False
         for expected in ("token-2", "token-3", "token-4"):
             self.assertEqual(self.capture.capture("nogizaka", timeout=30), expected)
+
+    @unittest.skipUnless(HAS_DISPLAY, "needs a desktop session")
+    def test_visits_share_one_browser_and_leave_the_session_usable(self):
+        self.site.login_mode = True
+        self.capture.login("nogizaka", timeout=60)
+        self.site.login_mode, self.site.visit_mode = False, True
+        second = BrowserTokenCapture(BROWSER, self.capture.profile_directory.parent, self.stop_event)
+        began = time.monotonic()
+        opened = []
+
+        def meanwhile():
+            if self.site.sessions_issued == 2 and not opened:
+                opened.append(second.open_another("nogizaka"))
+            self.assertLess(time.monotonic() - began, 40)
+
+        self.capture.visit("nogizaka", meanwhile=meanwhile)
+        self.site.visit_mode = False
+        self.assertEqual(self.site.sessions_issued, 3)
+        self.assertEqual(self.capture.capture("nogizaka", timeout=30), "token-4")
 
 
 if __name__ == "__main__":

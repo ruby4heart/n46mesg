@@ -337,9 +337,14 @@ function drawFootprint(data) {
   const tile = (label, value, unit, note = "", run = null) => h(run ? "button" : "div", { class: "stat", ...(run ? { type: "button", onclick: run } : {}) },
     h("small", {}, label), h("b", {}, value, h("i", {}, unit)), h("span", {}, note));
   const share = (count) => `占 ${Math.round((count / data.total) * 100)}%`;
-  const quote = (label, message) => h("button", { type: "button", class: "quote", "data-message": message.id, onclick: () => void openChat(member, message.id) },
-    h("small", {}, `${label} · ${niceDay(tokyo(message.published_at).day)}`),
-    h("span", { class: "words", lang: message.translation_zh && app.textMode !== "original" ? "zh-CN" : "ja" }, peekText(message)));
+  const quote = (label, message) => {
+    const words = h("p", { class: "words", lang: message.translation_zh && app.textMode !== "original" ? "zh-CN" : "ja" }, peekText(message));
+    const more = h("button", { type: "button", class: "link", hidden: true, onclick: () => { more.textContent = words.classList.toggle("whole") ? "收起" : "展开全文"; } }, "展开全文");
+    requestAnimationFrame(() => { more.hidden = words.scrollHeight <= words.clientHeight + 1; });
+    return h("div", { class: "quote", "data-message": message.id },
+      h("small", {}, `${label} · ${niceDay(tokyo(message.published_at).day)}`), words,
+      h("footer", {}, more, h("button", { type: "button", class: "link", onclick: () => void openChat(member, message.id) }, "在消息里看")));
+  };
   const quotes = [["第一条消息", data.first_message], ["最长的一条", data.longest_message]]
     .filter(([, message], index, all) => message && (index === 0 || message.id !== all[0][1]?.id));
   const portraits = h("section", { class: "foot-card", hidden: true });

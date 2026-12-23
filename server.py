@@ -35,6 +35,8 @@ import autostart
 import backup
 from app_paths import DATA_ROOT, RESOURCE_ROOT
 from birthdays import next_birthdays
+from browser_login import BrowserLoginError
+from connections import open_url
 from history import JAPAN, japan_day
 from library import MessageLibrary, fill_nickname, message_kind
 from nogizaka_downloader import (
@@ -110,7 +112,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.10.0"
+APP_VERSION = "1.11.0"
 DOWNLOAD_ROOT = ROOT / "downloads"
 LOCAL_CONFIG_PATH = ROOT / "config.local.json"
 TOKEN_VAULT = TokenVault(ROOT / "state" / "message-tokens.dpapi.json")
@@ -118,7 +120,6 @@ DEFAULT_PORT = 5173
 MAX_BODY_SIZE = 1024 * 1024
 MAX_IMPORT_MESSAGES = 2000
 MAX_MEDIA_BUNDLE_MESSAGES = 2000
-HISTORY_PAGE_SIZE = 200
 LIBRARY_MEDIA = re.compile(
     r"/api/library/media/(?P<service>[a-z]+)/(?P<group>\d+)/(?P<id>\d+)_(?P<key>file|thumbnail)\.\w+"
 )
@@ -2894,8 +2895,20 @@ def get_token_maintenance() -> TokenMaintenanceManager:
                 validator=validate_automatic_message_token,
                 notification=watcher_token_expiry_warning_notification,
                 reachable=service_reachable,
+                held_back=lambda text: DESKTOP_NOTICE(text, "官网窗口还开着") if DESKTOP_NOTICE else None,
             )
         return TOKEN_MAINTENANCE
+
+
+def open_message_site(service_id: str) -> dict[str, Any]:
+    """The site itself in a window of its own, with the account that is signed in here."""
+    service = get_service_profile(service_id)
+    try:
+        return get_token_maintenance().request_visit(service.service_id)
+    except BrowserLoginError as exc:
+        print(f"无法用程序自己的账号打开官网：{exc}")
+        webbrowser.open(service.origin)
+        return token_maintenance_status()
 
 
 def token_maintenance_status() -> dict[str, Any]:
@@ -3294,7 +3307,7 @@ def make_config(
         timeout=45.0,
         request_delay=0.35,
         retries=3,
-        media_workers=2,
+        media_workers=6,
         download_media=True,
         clear_unread=False,
         save_raw=False,
@@ -3512,7 +3525,7 @@ def fetch_message_media(url: str) -> tuple[bytes, str]:
         raise DownloadError("不允许代理这个媒体地址")
     request = Request(url, headers={"User-Agent": "Mozilla/5.0", "Referer": referer})
     try:
-        with urlopen(request, timeout=45) as response:
+        with open_url(request, timeout=45) as response:
             return response.read(), response.headers.get(
                 "Content-Type", "application/octet-stream"
             )
@@ -4259,6 +4272,7 @@ def library_messages(params: dict[str, list[str]]) -> dict[str, Any]:
         before=int(value("before", "0")),
         after=int(value("after", "0")),
         around=int(value("around", "0")),
+        since=value("since"),
         limit=int(value("limit", "40")),
     )
 
@@ -4268,6 +4282,15 @@ def message_translator() -> TranslationClient:
     if not settings.api_key:
         raise DownloadError("还没有保存翻译 API Key，请先到“设置 → 翻译”填写")
     return TranslationClient(replace(settings, enabled=True))
+
+
+def translate_letter(body: dict[str, Any]) -> dict[str, str]:
+    text = str(body.get("text") or "").strip()
+    if not text:
+        raise DownloadError("请先写几句想说的话")
+    if len(text) > 2000:
+        raise DownloadError("一次最多翻译 2000 个字")
+    return message_translator().compose_letter(text, str(body.get("name") or "")[:40])
 
 
 def translate_library_message(service_id: str, group_id: int, message_id: int) -> str:
@@ -4304,33 +4327,6 @@ def change_speech_kit(action: str) -> dict[str, Any]:
         raise DownloadError("请求无效")
     actions[action]()
     return SPEECH.status()
-
-
-def fetch_library_history(service_id: str, group_id: int, updated_from: str) -> dict[str, Any]:
-    """Archive one page of older messages; the reader asks again until done."""
-    service_id = get_service_profile(service_id).service_id
-    token, groups = SESSION.account(service_id)
-    if not token:
-        raise DownloadError(f"请先登录{get_service_profile(service_id).name}")
-    group = next((item for item in visible_groups(groups) if item["id"] == group_id), None)
-    group = group or LIBRARY.group_info(service_id, group_id)
-    if group is None:
-        raise DownloadError("找不到这位成员")
-    result = fetch_messages(
-        token=token,
-        group=group,
-        updated_from=updated_from,
-        until=None,
-        max_messages=HISTORY_PAGE_SIZE,
-        archive_media=True,
-        service_id=service_id,
-    )
-    updated = [str(item["updated_at"]) for item in result["messages"] if item.get("updated_at")]
-    return {
-        "count": len(result["messages"]),
-        "media_failures": len(result["media_failures"]),
-        "next_from": next_timestamp(max(updated)) if result["truncated"] and updated else "",
-    }
 
 
 def safe_archive_path(raw_path: str) -> Path:
@@ -4670,6 +4666,8 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == "/api/library/read":
                 LIBRARY.mark_read(str(body.get("service_id", "")), int(body.get("group_id", 0)))
                 self._json(HTTPStatus.OK, {"ok": True})
+            elif parsed.path == "/api/letter/translate":
+                self._json(HTTPStatus.OK, translate_letter(body))
             elif parsed.path == "/api/library/translate":
                 translation = translate_library_message(
                     str(body.get("service_id", "")),
@@ -4710,14 +4708,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 self._json(HTTPStatus.OK, {"freed": freed})
             elif parsed.path == "/api/library/history":
-                self._json(
-                    HTTPStatus.OK,
-                    fetch_library_history(
-                        str(body.get("service_id", "")),
-                        int(body.get("group_id", 0)),
-                        str(body.get("updated_from", "")),
-                    ),
-                )
+                self._json(HTTPStatus.ACCEPTED, ORGANIZER.order_history(media_order(body)))
             elif parsed.path == "/api/library/notifications":
                 if isinstance(body.get("enabled"), bool):
                     LIBRARY.reader.set_notifications(body["enabled"])
@@ -4870,6 +4861,8 @@ class Handler(BaseHTTPRequestHandler):
                         str(body.get("service_id", "")), visible_login=True
                     ),
                 )
+            elif parsed.path == "/api/message-site":
+                self._json(HTTPStatus.ACCEPTED, open_message_site(str(body.get("service_id", ""))))
             elif parsed.path == "/api/telegram/routing":
                 result = save_telegram_routing(
                     content_targets=body.get("content_targets", []),

@@ -37,6 +37,39 @@ def function_body(source, name):
     return match.group("body")
 
 
+class TimelineTests(unittest.TestCase):
+    timeline = (ROOT / "ui" / "timeline.js").read_text(encoding="utf-8")
+    letter = (ROOT / "ui" / "letter.js").read_text(encoding="utf-8")
+    review = (ROOT / "ui" / "review.js").read_text(encoding="utf-8")
+
+    def test_every_element_and_address_the_scripts_use_exists(self):
+        for name in re.findall(r'\$\("(\w+)"\)', self.timeline + self.letter):
+            self.assertIn(f'id="{name}"', PAGE)
+        server = (ROOT / "server.py").read_text(encoding="utf-8")
+        for path in re.findall(r'["`](/api/[\w/.-]+)', self.timeline + self.letter):
+            self.assertIn(f'"{path}"', server)
+
+    def test_what_lies_over_the_messages_is_not_part_of_them(self):
+        reading = re.search(r'<div class="reading">.*?</div>\s*<button.*?</div>', PAGE, re.DOTALL)[0]
+        self.assertRegex(reading, r'id="timeline"[^>]*></div>')
+        for name in ("timeRuler", "toUnread", "toLatest"):
+            self.assertIn(f'id="{name}"', reading)
+        for name in ("time-ruler", "to-unread", "to-latest"):
+            self.assertRegex(STYLE, rf"\.{name} {{ position: absolute")
+
+    def test_the_groups_are_shown_by_their_marks(self):
+        for world in ("nogizaka", "hinatazaka"):
+            self.assertIn(f'id="mark-{world}"', PAGE)
+            button = re.search(rf'<button[^>]*data-world-choice="{world}".*?</button>', PAGE, re.DOTALL)[0]
+            self.assertIn(f'href="#mark-{world}"', button)
+            self.assertIn("aria-label=", button)
+
+    def test_long_messages_are_never_cut_in_the_year_in_review(self):
+        self.assertIn("Infinity", function_body(self.review, "wordRows"))
+        self.assertNotIn("…", function_body(self.review, "wordPages") + function_body(self.review, "drawWords"))
+        self.assertIn("draw.seconds", self.review)
+
+
 class QqPageTests(unittest.TestCase):
     def test_every_element_the_script_uses_is_on_the_page(self):
         script = (ROOT / "ui" / "qq.js").read_text(encoding="utf-8")

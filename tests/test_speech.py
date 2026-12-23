@@ -168,6 +168,17 @@ class TranslatingLinesTests(unittest.TestCase):
             with patch.object(client, "_deepseek", return_value=wrong), self.assertRaisesRegex(DownloadError, "行数"):
                 client.translate_lines(["いち", "に"])
 
+    def test_a_letter_comes_back_with_what_it_says(self):
+        client = TranslationClient(TranslationSettings(True, "deepseek", "key", "model", True))
+        answer = {"letter_ja": " 応援しています！ ", "meaning_zh": "一直支持你！"}
+        with patch.object(client, "_deepseek", return_value=answer) as ask:
+            self.assertEqual(client.compose_letter("加油！", "佐倉 ひより"),
+                             {"letter_ja": "応援しています！", "meaning_zh": "一直支持你！"})
+        self.assertIn("佐倉 ひより", ask.call_args[0][0])
+        self.assertTrue(ask.call_args[0][0].endswith("加油！"))
+        with patch.object(client, "_deepseek", return_value={}), self.assertRaisesRegex(DownloadError, "日语"):
+            client.compose_letter("加油！", "佐倉 ひより")
+
 
 if __name__ == "__main__":
     unittest.main()

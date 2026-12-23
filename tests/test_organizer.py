@@ -161,7 +161,7 @@ class CollectingTests(OrganizerCase):
         asked = len(self.site.asked)
         self.site.add(1, 9, "2024-07-02T00:00:00Z")
         self.assertEqual(self.organize()["saved"], 1)
-        self.assertEqual(self.site.asked[asked:], [(1, "2024-07-01T00:00:00Z"), (2, "2024-07-01T00:00:00Z")])
+        self.assertEqual(sorted(self.site.asked[asked:]), [(1, "2024-07-01T00:00:00Z"), (2, "2024-07-01T00:00:00Z")])
 
     def test_goes_on_where_it_was_interrupted(self):
         self.fill()
@@ -182,7 +182,7 @@ class CollectingTests(OrganizerCase):
         self.site.asked.clear()
         self.create()  # the program was started again
         self.assertEqual(self.organize()["state"], "done")
-        self.assertTrue(self.site.asked[0][1].startswith("2024-05-06"))
+        self.assertTrue(dict(self.site.asked[:2])[1].startswith("2024-05-06"))
         self.assertEqual(len(self.library.calendar("nogizaka", 1)), 8)
 
     def test_a_restart_does_not_ask_for_everything_right_away(self):
@@ -225,23 +225,65 @@ class CollectingTests(OrganizerCase):
         self.site.gate.set()
         self.wait(lambda: self.organizer.last)
         self.assertEqual(self.organizer.last["messages"]["state"], "cancelled")
-        self.assertEqual(len(self.site.asked), 1)
+        self.assertLessEqual(len(self.site.asked), 2)  # the first page of each member
 
     def test_photos_somebody_asked_for_do_not_wait_for_the_whole_history(self):
         self.fill()
         self.organizer.look_up("nogizaka", "2024-06-01")
         self.site.asked.clear()
-        self.site.gate = threading.Event()
+        self.site.gate = threading.Event()  # the site takes its time with every page
         self.organizer.set_enabled(True)
         self.wait(lambda: self.site.asked)
+        self.assertEqual(self.organizer.status()["job"]["kind"], "messages")
         self.organizer.order_media(self.order(photo="small"))
-        self.assertEqual(self.organizer.status()["waiting"], 1)
+        self.wait(lambda: self.organizer.last.get("media"))
+        self.assertEqual(self.organizer.last["media"]["state"], "done")
+        self.assertNotIn("messages", self.organizer.last)
         self.site.gate.set()
         self.wait(lambda: self.organizer.last.get("messages"))
-        self.assertLess(
-            self.organizer.last["media"]["finished_at"], self.organizer.last["messages"]["finished_at"]
-        )
         self.assertEqual(self.organizer.last["messages"]["saved"], 8)
+
+    def catch_up(self, **values):
+        before = self.organizer.last.get("history")
+        self.organizer.order_history(self.order(group_id=1, **values))
+        self.wait(lambda: self.organizer.last.get("history") is not before and not self.organizer.job)
+        return self.organizer.last["history"]
+
+    def test_the_past_of_one_member_comes_with_the_words_first(self):
+        self.fill()
+        self.site.add(1, 20, "2024-05-07T03:00:00Z", "picture")
+        stages = []
+        self.organizer.fetch = lambda url: (stages.append(dict(self.organizer.job)), self.site.fetch(url))[1]
+        job = self.catch_up(first="2024-05-06", photo="small")
+        self.assertEqual((job["state"], job["found"], job["done"], job["total"]), ("done", 4, 1, 1))
+        self.assertGreater(job["saved"], 1000)
+        self.assertEqual((stages[0]["stage"], stages[0]["found"], stages[0]["member"]), ("media", 4, "成员1"))
+        self.assertEqual(sorted(self.library.calendar("nogizaka", 1)), ["2024-05-06", "2024-05-07", "2024-05-08"])
+        self.assertTrue(self.organizer.day_is_complete("nogizaka", "2024-05-20", 1))
+        self.assertFalse(self.organizer.day_is_complete("nogizaka", "2024-05-05", 1))
+        self.assertEqual({group for group, _ in self.site.asked}, {1})
+        self.assertEqual(self.catch_up(first="2024-05-06", photo="small")["total"], 0)
+
+    def test_everything_of_one_member_goes_on_where_it_stopped(self):
+        self.fill()
+        self.assertEqual(self.catch_up()["found"], 8)
+        self.site.asked.clear()
+        self.assertEqual(self.catch_up()["found"], 0)
+        self.assertEqual(self.site.asked, [(1, "2024-07-01T00:00:00Z")])
+
+    def test_stopping_to_fetch_the_past_keeps_what_has_come(self):
+        self.fill()
+        self.site.failure = lambda group, cursor: self.organizer.cancel()
+        job = self.catch_up()
+        self.assertEqual((job["state"], job["saved"]), ("cancelled", 3))
+        self.assertEqual(len(self.library.calendar("nogizaka", 1)), 3)
+
+    def test_the_past_needs_a_subscription(self):
+        with self.assertRaisesRegex(DownloadError, "没有订阅"):
+            self.organizer.order_history(self.order(group_id=9))
+        self.tokens.clear()
+        with self.assertRaisesRegex(DownloadError, "请先登录"):
+            self.organizer.order_history(self.order(group_id=1))
 
 
 class DayTests(OrganizerCase):
@@ -411,7 +453,7 @@ class MediaTests(PhotoCase):
         go.set()
         self.wait(lambda: self.organizer.last.get("media"))
         self.assertEqual(self.organizer.last["media"]["state"], "cancelled")
-        self.assertLessEqual(len(self.files()), 3)  # those that were on their way
+        self.assertLessEqual(len(self.files()), organizer.FILES_AT_ONCE)  # those that were on their way
         self.assertEqual(self.organize()["state"], "done")  # only the photos were cancelled
 
     def test_signed_out(self):

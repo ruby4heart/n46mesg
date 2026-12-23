@@ -47,7 +47,7 @@ async function finishGuide(button) {
 function guideWorlds() {
   return h("div", { class: "guide-worlds" }, Object.entries(WORLDS).map(([world, { name }]) =>
     h("button", { type: "button", "data-world": world, "aria-pressed": String(app.world === world), onclick: () => { setWorld(world); stepTo(2); } },
-      slopeArt(), h("b", {}, name))));
+      slopeArt(), h("span", { class: "tile-mark" }, worldMark(world)), h("b", {}, name))));
 }
 
 function guideAccounts() {

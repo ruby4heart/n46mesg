@@ -834,6 +834,19 @@ class TranslationClient:
             raise DownloadError("翻译 API 没有返回中文译文")
         return translation
 
+    def compose_letter(self, text: str, name: str) -> dict[str, str]:
+        """A letter in Japanese, and what it says for somebody who cannot read it."""
+        answer = self._ask(
+            f"下面是粉丝写给日本偶像{name}的中文信。翻译成自然的日语：用亲切而有礼貌的です・ます体，"
+            "保留称呼、表情符号和换行，不要添加原文没有的内容。"
+            "再把日语译文逐句译回中文，让不懂日语的人可以核对意思。"
+            '只返回 JSON：{"letter_ja":"日语信","meaning_zh":"译回中文"}\n\n' + text
+        )
+        letter = {key: str(answer.get(key) or "").strip() for key in ("letter_ja", "meaning_zh")}
+        if not letter["letter_ja"]:
+            raise DownloadError("翻译 API 没有返回日语译文")
+        return letter
+
     def translate_lines(self, lines: list[str], what: str = "") -> list[str]:
         """Subtitles or a conversation, so that every line keeps its own translation."""
         what = what or "一段日文偶像语音的听写，按顺序分成了几行。听写可能有同音错字，请按上下文理解。"

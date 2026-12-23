@@ -56,6 +56,8 @@ function accountState(world) {
   const found = app.watch?.services?.[world]?.subscriptions_found;
   if (SIGNING_IN.includes(item.state)) return { text: "请在弹出的窗口里登录，完成后关闭那个窗口", waiting: true };
   if (item.state === "refreshing") return { text: "正在续期…", on: true };
+  if (item.state === "visiting") return { text: "官网窗口开着，关掉后继续自动续期", on: item.signed_in };
+  if (item.state === "checking") return { text: "正在确认登录状态…", on: item.signed_in };
   if (item.state === "needs_login" || (item.state === "expired" && item.last_error)) return { text: "登录已失效，请重新登录", bad: true };
   if (item.state === "retrying") return { text: "刚才没能续期，稍后会自动再试", bad: true, on: true };
   if (item.signed_in || app.connected.includes(world)) {
@@ -98,7 +100,7 @@ async function followSignIn() {
       await new Promise((done) => window.setTimeout(done, 1500));
       await refreshAccounts();
       drawGuide();
-    } while (Object.values(set.accounts.services).some((item) => [...SIGNING_IN, "refreshing"].includes(item.state)));
+    } while (Object.values(set.accounts.services).some((item) => [...SIGNING_IN, "visiting", "checking", "refreshing"].includes(item.state)));
     app.watch = await localApi("/api/watch/status");
     await refreshLibrary();
   } catch (error) {
@@ -116,6 +118,18 @@ async function signIn(world) {
     set.accounts = await post("/api/token-maintenance/login", { service_id: world });
     drawAccounts();
     drawGuide();
+    void followSignIn();
+  } catch (error) {
+    toast(error.message, "error");
+  }
+}
+
+/* The site itself, for whatever this program does not do: subscribing, sending letters, … */
+async function openMessageSite(world = app.world) {
+  try {
+    set.accounts = await post("/api/message-site", { service_id: world });
+    toast(`正在打开${WORLDS[world].name} Message 官网…`);
+    drawAccounts();
     void followSignIn();
   } catch (error) {
     toast(error.message, "error");

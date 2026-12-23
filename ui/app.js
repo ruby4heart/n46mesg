@@ -133,6 +133,7 @@ function askDialog({ title, body, ok = "确定", cancel = true }) {
   $("dialogBody").replaceChildren(...[body].flat());
   $("dialogOk").textContent = ok;
   $("dialogCancel").hidden = !cancel;
+  $("dialogCancel").textContent = cancel === true ? "取消" : cancel;
   return new Promise((resolve) => {
     dialog.returnValue = "cancel";
     dialog.addEventListener("close", () => resolve(dialog.returnValue === "ok"), { once: true });
@@ -528,7 +529,7 @@ function closeChat() {
   $("chatHead").hidden = true;
   $("selectBar").hidden = true;
   $("findBar").hidden = true;
-  $("toLatest").hidden = true;
+  $("toLatest").hidden = $("toUnread").hidden = $("timeRuler").hidden = $("fetchStrip").hidden = true;
   $("chatBlank").hidden = false;
   $("timeline").replaceChildren();
 }
@@ -540,7 +541,7 @@ async function openChat(member, messageId = 0) {
   localStorage.setItem(`${LAST_MEMBER_STORAGE}-${member.service_id}`, String(member.group_id));
   app.chat = {
     member, query: "", messages: [], senders: {}, hasOlder: false, hasNewer: false,
-    loading: false, found: messageId, unreadFrom: member.unread
+    loading: false, found: messageId, unread: member.unread, firstUnread: member.first_unread
   };
   $("chatSearch").value = "";
   $("findBar").hidden = true;
@@ -554,7 +555,10 @@ async function openChat(member, messageId = 0) {
   $("chatAvatar").onerror = () => { $("chatAvatar").onerror = null; $("chatAvatar").src = monogram(member.name); };
   renderChatCount();
   renderMembers();
+  drawFetching();
+  void drawRuler();
   await loadTimeline(messageId ? { around: messageId } : {});
+  offerUnread();
 }
 
 function findInChat(open) {
@@ -593,9 +597,11 @@ async function loadTimeline(options = {}) {
   const chat = app.chat;
   if (!chat) return;
   if (!chat.member.count) {
-    $("timeline").replaceChildren(h("div", { class: "empty-note" },
-      h("p", {}, "这位成员的消息还没有保存到本机。"),
-      h("button", { type: "button", class: "btn", onclick: () => void fetchHistory() }, "补抓以前的消息")));
+    $("toLatest").hidden = true;
+    $("timeline").replaceChildren(h("div", { class: "empty-note" }, isFetching(chat.member)
+      ? h("p", {}, "正在补抓，文字收好以后就会出现在这里。")
+      : h("p", {}, "这位成员的消息还没有保存到本机。"),
+    isFetching(chat.member) ? null : h("button", { type: "button", class: "btn", onclick: () => void fetchHistory(chat.member) }, "补抓以前的消息")));
     return;
   }
   chat.loading = true;
@@ -854,54 +860,6 @@ async function translateMessage(message, button = null) {
   } catch (error) {
     toast(error.message, "error");
     if (button) button.disabled = false;
-  }
-}
-
-/* ---------- fetching older messages ---------- */
-
-async function fetchHistory() {
-  const chat = app.chat;
-  if (!chat) return;
-  const range = h("select", { "aria-label": "补抓范围" },
-    h("option", { value: "7" }, "最近 7 天"),
-    h("option", { value: "30", selected: true }, "最近 30 天"),
-    h("option", { value: "90" }, "最近 90 天"),
-    h("option", { value: "365" }, "最近一年"),
-    h("option", { value: "3650" }, "全部"));
-  const confirmed = await askDialog({
-    title: "补抓以前的消息",
-    body: [h("span", {}, `从${WORLDS[chat.member.service_id].name} Message 重新获取${chat.member.name}的消息、照片和视频，保存到这台电脑。范围越大，需要的时间越长。`), range],
-    ok: "开始补抓"
-  });
-  if (!confirmed) return;
-  chat.fetching = true;
-  let from = new Date(Date.now() - Number(range.value) * 86400000).toISOString();
-  let total = 0;
-  let failures = 0;
-  try {
-    toast(`正在补抓${chat.member.name}的消息…`);
-    while (from) {
-      const data = await post("/api/library/history", {
-        service_id: chat.member.service_id, group_id: chat.member.group_id, updated_from: from
-      });
-      total += data.count;
-      failures += data.media_failures;
-      from = data.next_from;
-      if (from) toast(`已保存 ${total} 条，继续补抓…`);
-      await refreshLibrary();
-    }
-    toast(`补抓完成，共 ${total} 条${failures ? `，${failures} 个媒体文件没有下载成功` : ""}`);
-    if (chat === app.chat) {
-      chat.member = app.members.find(
-        (member) => member.service_id === chat.member.service_id && member.group_id === chat.member.group_id
-      ) || chat.member;
-      renderChatCount();
-      await loadTimeline();
-    }
-  } catch (error) {
-    toast(`补抓中断：${error.message}`, "error");
-  } finally {
-    chat.fetching = false;
   }
 }
 
@@ -1327,7 +1285,7 @@ function memberMenu(member) {
     { label: "看博客", run: () => openBlogOf(member.name, member.service_id) },
     { label: "看足迹", disabled: !member.count, run: () => openFootprint(member) },
     { label: "只看照片和视频", disabled: !member.count, run: () => { memories.group = String(member.group_id); goTo("album"); } },
-    { label: "补抓以前的消息…", disabled: app.chat?.fetching, run: () => void openChat(member).then(fetchHistory) }
+    { label: "补抓以前的消息…", disabled: isFetching(member), run: () => void fetchHistory(member) }
   ];
 }
 
@@ -1336,6 +1294,7 @@ function chatMenu() {
   return [
     { label: "按日期查找", run: () => openDaysOf(member, tokyo(messages.at(-1)?.published_at || Date.now()).day) },
     { label: "挑几条做成图片", checked: app.picking, run: () => (app.picking ? stopPicking() : startPicking()) },
+    { label: "写信草稿…", run: () => void writeLetter(member) },
     "-",
     ...memberMenu(member).slice(3)
   ];
@@ -1356,6 +1315,8 @@ function describeTarget(target) {
       "-", { label: "关闭", key: "Esc", run: leaveViewer }
     ];
   }
+  const world = target.closest("[data-world-choice]")?.dataset.worldChoice;
+  if (world) return [{ label: `打开${WORLDS[world].name}的官网 Message`, run: () => void openMessageSite(world) }];
   const written = target.closest(".talk-line");
   if (written) return lineMenu(meets.open, meets.open.lines[Number(written.dataset.line)]);
   const member = target.closest("[data-member]");
@@ -1523,7 +1484,10 @@ function connectEvents() {
     const timeline = $("timeline");
     if (timeline.scrollTop < 400) void loadOlder();
     if (app.chat?.hasNewer && timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 400) void loadNewer();
+    followReading();
   }, { passive: true });
+  connectTimeline();
+  $("openMessageSite").addEventListener("click", () => void openMessageSite());
   $("toLatest").addEventListener("click", () => { app.chat.found = 0; void loadTimeline(); });
   $("chatMore").addEventListener("click", (event) => menuBelow(event.currentTarget, chatMenu()));
   $("selectCancel").addEventListener("click", stopPicking);
@@ -1602,6 +1566,7 @@ async function start() {
     await refreshSite(true);
     await refreshLibrary();
     await refreshSettings();
+    void followHistory(await localApi("/api/organizer")); /* it may have gone on without a window */
   } catch (error) {
     toast(error.message, "error");
   }

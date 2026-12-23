@@ -16,6 +16,7 @@ const KIND_NAMES = { blog: "博客", news: "新闻" };
 const daysUrl = (path, values = {}) =>
   `${path}?${new URLSearchParams({ service: app.world, ...(days.group ? { group: days.group } : {}), ...values })}`;
 const today = () => tokyo(Date.now()).day;
+const plainMonth = (month) => `${month.replace("-", "年").replace("年0", "年")}月`;
 const niceDay = (day) => dayLabel(`${day}T12:00:00+09:00`);
 
 function fileSize(bytes) {
@@ -220,7 +221,7 @@ async function chooseMedia() {
   const words = h("p", { class: "hint" });
   const range = h("select", { "aria-label": "日期范围" },
     h("option", { value: "day" }, `${niceDay(days.day)}`),
-    h("option", { value: "month" }, `${days.month.replace("-", "年").replace("年0", "年")}月整个月`),
+    h("option", { value: "month" }, `${plainMonth(days.month)}整个月`),
     h("option", { value: "all" }, "全部日期"));
   const photo = h("select", { "aria-label": "照片" },
     h("option", { value: "small" }, "小图，每张约 0.1–0.2 MB"),
@@ -335,9 +336,10 @@ async function changeOrganizer(values) {
 function organizerWords({ enabled, job, last, waiting, finished_at: finished }) {
   if (waiting && job?.kind !== "media") return ["正在缓存", "马上开始"];
   if (job?.kind === "media") return ["正在缓存", `${job.done} / ${job.total} 个文件 · ${fileSize(job.saved)}`];
+  if (job?.kind === "history") return [`正在补抓${job.member || ""}`, historyWords(job)];
   if (job) {
-    const month = job.month ? ` ${job.month.replace("-", "年").replace("年0", "年")}月` : "";
-    return ["正在整理全部消息", `${job.member ? `${job.member}${month}` : "正在读取成员"}\n${job.total ? `第 ${Math.min(job.done + 1, job.total)} / ${job.total} 位 · ` : ""}新收 ${job.saved} 条`];
+    const now = Object.entries(job.now || {}).map(([name, month]) => `${name}${month && ` ${plainMonth(month)}`}`);
+    return ["正在整理全部消息", `${now.join("\n") || "正在读取成员"}\n${job.total ? `已完成 ${job.done} / ${job.total} 位 · ` : ""}新收 ${number(job.saved)} 条`];
   }
   if (!enabled) return ["把以前的消息都整理进来", "所有成员的文字会压缩保存到这台电脑，1 万条约 2 MB。照片由你选择要不要缓存。"];
   if (!app.connected.includes(app.world)) return [`还没有登录${WORLDS[app.world].name}`, "登录后会一起整理"];
@@ -350,7 +352,7 @@ function drawOrganizer() {
   const organizer = days.organizer;
   if (!organizer) return;
   const { enabled, job, waiting } = organizer;
-  const keeping = waiting || job?.kind === "media";
+  const keeping = waiting || ["media", "history"].includes(job?.kind);
   const [title, words] = organizerWords(organizer);
   const storage = days.storage;
   const sizes = storage && [

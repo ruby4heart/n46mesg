@@ -22,6 +22,14 @@ function icon(name) {
   return svg;
 }
 
+/* The mark of one of the two groups. */
+function worldMark(world) {
+  const svg = icon("");
+  svg.setAttribute("class", `mark mark-${world}`);
+  svg.firstChild.setAttribute("href", `#mark-${world}`);
+  return svg;
+}
+
 /* ---------- menus ---------- */
 
 let menu = null;

@@ -6,7 +6,7 @@ import unittest
 import zipfile
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -899,6 +899,32 @@ class HttpEndpointTests(unittest.TestCase):
         self.assertEqual(response.status, 200)
         self.assertEqual(payload, expected)
         self.assertNotIn("bot_token", payload)
+
+    def test_the_site_opens_with_the_account_of_the_program(self):
+        manager = Mock(**{"request_visit.return_value": {"services": {}}, "status.return_value": {}})
+        with patch.object(server, "get_token_maintenance", return_value=manager):
+            response, payload = self.request_json(
+                "/api/message-site", method="POST", data={"service_id": "hinatazaka"})
+            self.assertEqual((response.status, payload), (202, {"services": {}}))
+            manager.request_visit.assert_called_once_with("hinatazaka")
+            # Without Edge or Chrome the usual browser has to do.
+            manager.request_visit.side_effect = server.BrowserLoginError("没有找到浏览器")
+            with patch.object(server.webbrowser, "open") as opened, patch("builtins.print"):
+                self.request_json("/api/message-site", method="POST", data={"service_id": "nogizaka"})
+            opened.assert_called_once_with("https://message.nogizaka46.com")
+
+    def test_a_letter_is_only_translated_when_there_is_one(self):
+        translator = Mock(**{"compose_letter.return_value": {"letter_ja": "はい", "meaning_zh": "好"}})
+        with patch.object(server, "message_translator", return_value=translator):
+            response, payload = self.request_json(
+                "/api/letter/translate", method="POST", data={"text": " 好 ", "name": "佐倉 ひより"})
+            self.assertEqual((response.status, payload["letter_ja"]), (200, "はい"))
+            translator.compose_letter.assert_called_once_with("好", "佐倉 ひより")
+            for text in ("  ", "长" * 2001):
+                with self.assertRaises(HTTPError) as raised:
+                    self.request_json("/api/letter/translate", method="POST", data={"text": text})
+                self.assertEqual(raised.exception.code, 400)
+                raised.exception.close()
 
     def test_token_maintenance_status_and_actions_use_safe_endpoints(self):
         safe_status = {

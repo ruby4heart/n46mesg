@@ -86,7 +86,7 @@ class HistoryTests(unittest.TestCase):
 
     def test_days_that_are_completely_here(self):
         self.assertFalse(self.history.covers("2024-05-01"))
-        self.history.add_day("2024-05-01")
+        self.history.add_days(["2024-05-01"])
         self.assertTrue(self.history.covers("2024-05-01"))
         self.assertFalse(self.history.covers("2024-05-02"))
         self.history.save_state(cursor="2024-05-03T14:59:59Z")

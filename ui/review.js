@@ -68,9 +68,9 @@ async function newSheet(light = false, height = SHEET.height, banner = 0) {
     do font(size, weight, japanese); while (context.measureText(text).width > room && (size -= 2) > 28);
   };
   /* Lines of a longer text; no line begins with a comma or a full stop. */
-  const lines = (text, room, most) => {
+  const lines = (text, room, most, language = "ja") => {
     const words = [];
-    for (const { segment } of new Intl.Segmenter("ja", { granularity: "word" }).segment(text)) {
+    for (const { segment } of new Intl.Segmenter(language, { granularity: "word" }).segment(text)) {
       if (words.length && /^[、。，．！？!?」』）)〜～ー…]+$/.test(segment) && words.at(-1) !== "\n") words[words.length - 1] += segment;
       else words.push(...(context.measureText(segment).width > room ? segment : [segment]));
     }
@@ -256,38 +256,77 @@ async function storyHours(data) {
   return sheet;
 }
 
-const storyWords = (title, message, light) => async () => {
+/* A message is always there as a whole: smaller letters first, then more pages. */
+const WORD_SIZES = [58, 50, 44, 38, 34];
+const WORDS_ROOM = 1030;
+const WORDS_TOP = 300;
+
+/* One text as rows of a size; an empty line in it stays as a little room. */
+function wordRows({ font, lines, width, margin }, text, size, japanese) {
+  font(size, japanese ? 600 : 400, japanese);
+  const high = size * (japanese ? 1.6 : 1.65);
+  return text.split(/\n\s*\n/).flatMap((part, index) =>
+    lines(part, width - margin * 2, Infinity, japanese ? "ja" : "zh").map((line, row) => ({ line, size, japanese, high, above: index && !row ? high * 0.5 : 0 })));
+}
+
+const rowsHeight = (rows) => rows.reduce((sum, { high, above }) => sum + high + above, 0);
+
+function wordPages(sheet, original, translation) {
+  for (const size of WORD_SIZES) {
+    const rows = wordRows(sheet, original, size, true);
+    const meant = translation ? wordRows(sheet, translation, Math.max(27, Math.round(size * 0.72)), false) : [];
+    if (meant.length) meant[0].above = 34;
+    if (rowsHeight([...rows, ...meant]) <= WORDS_ROOM && (size < WORD_SIZES[0] || original.length < 60)) return [[...rows, ...meant]];
+  }
+  /* The words as they were written first, then what they mean. */
+  return [[original, true], [translation, false]].filter(([text]) => text).flatMap(([text, japanese]) => {
+    const sizes = japanese ? [44, 40, 36] : [40, 36, 32];
+    const rows = sizes.map((size) => wordRows(sheet, text, size, japanese)).find((found) => rowsHeight(found) <= WORDS_ROOM)
+      || wordRows(sheet, text, sizes[1], japanese);
+    const share = rowsHeight(rows) / Math.ceil(rowsHeight(rows) / WORDS_ROOM);
+    const pages = [[]];
+    for (const row of rows) {
+      const full = rowsHeight([...pages.at(-1), row]);
+      if (pages.at(-1).length && (full > WORDS_ROOM || full > share + row.high)) pages.push([]);
+      pages.at(-1).push(pages.at(-1).length ? row : { ...row, above: 0 });
+    }
+    return pages;
+  });
+}
+
+async function storyWords(title, message, light) {
+  const original = personalText(message.text).trim();
+  const translation = app.textMode === "original" ? "" : personalText(message.translation_zh).trim();
+  const pages = wordPages(await newSheet(light), original, translation);
+  return pages.map((rows, index) => {
+    const draw = () => drawWords(`${title}${pages.length > 1 ? `　${index + 1} / ${pages.length}` : ""}`, message, light, rows);
+    const letters = (japanese) => rows.reduce((sum, row) => sum + (row.japanese === japanese ? row.line.length : 0), 0);
+    draw.seconds = Math.max(STORY_SECONDS, Math.round(3 + Math.max(letters(true), letters(false)) / 9));
+    return draw;
+  });
+}
+
+async function drawWords(title, message, light, rows) {
   const sheet = await newSheet(light);
-  const { context, colours, font, write, lines, width, margin } = sheet;
+  const { context, colours, font, write, width, margin } = sheet;
   const when = tokyo(message.published_at);
-  const room = width - margin * 2;
   font(36, 600);
   write(title, margin, 150);
   font(28);
   write(`${when.label} ${when.time}`, width - margin, 148, 0.7, "right");
-  const original = personalText(message.text).trim();
-  const translation = app.textMode === "original" ? "" : personalText(message.translation_zh).trim();
-  const size = original.length < 60 ? 58 : 42;
-  const small = Math.round(size * 0.72);
-  font(size, 600, true);
-  const said = lines(original, room, translation ? 11 : 16);
-  font(small);
-  const meant = translation ? lines(translation, room, Math.floor((900 - said.length * size * 1.6) / (small * 1.65))) : [];
   /* In the middle of the page, a little higher. */
-  const height = said.length * size * 1.6 + (meant.length ? 30 + meant.length * small * 1.65 : 0);
-  let y = Math.max(400, 700 - height / 2) + size * 0.6;
+  let y = Math.max(WORDS_TOP, 700 - rowsHeight(rows) / 2);
   context.fillStyle = light ? colours.accent : colours.glow;
   font(280, 700, true);
-  write("“", margin - 16, y + 60, light ? 0.22 : 0.4);
+  write("“", margin - 16, y + 90, light ? 0.16 : 0.3);
   context.fillStyle = light ? colours.ink : "#fff";
-  y += 30;
-  font(size, 600, true);
-  for (const line of said) { write(line, margin, y); y += size * 1.6; }
-  y += 30;
-  font(small);
-  for (const line of meant) { write(line, margin, y, 0.78); y += small * 1.65; }
+  for (const { line, size, japanese, high, above } of rows) {
+    font(size, japanese ? 600 : 400, japanese);
+    y += above + high;
+    write(line, margin, y, japanese || !rows[0].japanese ? 1 : 0.78);
+  }
   return sheet;
-};
+}
 
 async function storyMoods(data) {
   const sheet = await newSheet(true);
@@ -339,7 +378,7 @@ const storyPhotos = (messages, columns) => async () => {
   return sheet;
 };
 
-function storyPages(data) {
+async function storyPages(data) {
   const { first_message: first, longest_message: longest, photos } = data;
   const said = (message) => message && message.text.trim().length > 3;
   const seen = photos.filter(previewOf);
@@ -348,10 +387,10 @@ function storyPages(data) {
     (member) => storyNumbers(data, member),
     () => storyDays(data),
     () => storyHours(data),
-    ...(said(first) ? [storyWords("这一年的第一条", first, false)] : []),
+    ...(said(first) ? await storyWords("这一年的第一条", first, false) : []),
     ...(data.emoji.length > 2 ? [() => storyMoods(data)] : []),
     ...(seen.length >= 4 ? [storyPhotos(seen.length >= 9 ? seen : seen.slice(0, 4), seen.length >= 9 ? 3 : 2)] : []),
-    ...(said(longest) && longest.id !== first?.id ? [storyWords("最长的一条", longest, true)] : []),
+    ...(said(longest) && longest.id !== first?.id ? await storyWords("最长的一条", longest, true) : []),
     (member) => footprintSheet(data, member, data.year)
   ];
 }
@@ -376,7 +415,8 @@ async function openStory(member, year = yearToReview()) {
       return;
     }
     stopMedia();
-    const draw = storyPages(data);
+    const draw = await storyPages(data);
+    if (asked !== story.asked) return;
     Object.assign(story, { open: true, member, year, index: 0, paused: calm(), pages: draw.map((page) => ({ draw: page, sheet: null })), focus: document.activeElement });
     $("storyBars").replaceChildren(...draw.map((_, index) =>
       h("button", { type: "button", "aria-label": `第 ${index + 1} 页`, onclick: () => showStoryPage(index) }, h("i"))));
@@ -410,13 +450,16 @@ async function showStoryPage(index) {
   timeStory();
 }
 
+/* Long words stay for as long as it takes to read them. */
+const storySeconds = () => story.pages[story.index].draw.seconds || STORY_SECONDS;
+
 function drawStoryBars() {
   $("story").classList.toggle("paused", story.paused);
   $("storyPause").replaceChildren(icon(story.paused ? "play" : "pause"));
   $("storyPause").setAttribute("aria-label", story.paused ? "继续" : "暂停");
   [...$("storyBars").children].forEach((bar, index) => {
     bar.className = index < story.index ? "done" : index === story.index ? "now" : "";
-    if (index === story.index) bar.replaceChildren(h("i", { style: `animation-duration:${STORY_SECONDS}s` }));
+    if (index === story.index) bar.replaceChildren(h("i", { style: `animation-duration:${storySeconds()}s` }));
   });
   $("storyPrev").hidden = !story.index;
   $("storyNext").hidden = story.index === story.pages.length - 1;
@@ -425,7 +468,7 @@ function drawStoryBars() {
 function timeStory() {
   window.clearTimeout(story.timer);
   if (!story.paused && story.pages[story.index + 1]) {
-    story.timer = window.setTimeout(() => void showStoryPage(story.index + 1), STORY_SECONDS * 1000);
+    story.timer = window.setTimeout(() => void showStoryPage(story.index + 1), storySeconds() * 1000);
   }
 }
 

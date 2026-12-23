@@ -915,6 +915,8 @@ class TelegramBotConsole:
             "queued": "🟡 已排队",
             "logging_in": "🟡 等待在电脑上完成登录",
             "refreshing": "🟡 后台刷新中",
+            "visiting": "🟢 电脑上开着官网窗口",
+            "checking": "🟡 正在确认登录",
             "ready": "🟢 就绪",
             "expired": "🔴 Token 已过期",
             "needs_login": "🔴 需要重新登录",

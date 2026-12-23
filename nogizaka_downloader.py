@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import base64
 import csv
+import gzip
 import json
 import mimetypes
 import os
@@ -20,7 +21,9 @@ from pathlib import Path
 from typing import Any, Iterable
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+from connections import open_url
 
 
 USER_AGENT = (
@@ -276,8 +279,10 @@ class ApiClient:
         return [item for item in decoded if isinstance(item, dict)]
 
     def _get_json(self, url: str, label: str) -> Any:
-        request = Request(url, headers=self._api_headers())
+        request = Request(url, headers=self._api_headers() | {"Accept-Encoding": "gzip"})
         data, _ = self._open(request, label)
+        if data.startswith(b"\x1f\x8b"):
+            data = gzip.decompress(data)
         try:
             return json.loads(data)
         except json.JSONDecodeError as exc:
@@ -302,7 +307,7 @@ class ApiClient:
         for attempt in range(self.config.retries + 1):
             temporary: Path | None = None
             try:
-                with urlopen(request, timeout=self.config.timeout) as response:
+                with open_url(request, timeout=self.config.timeout) as response:
                     content_type = response.headers.get("Content-Type")
                     destination = destination_stem.with_suffix(
                         safe_extension(url, content_type)
@@ -340,7 +345,7 @@ class ApiClient:
     def _open(self, request: Request, label: str) -> tuple[bytes, str | None]:
         for attempt in range(self.config.retries + 1):
             try:
-                with urlopen(request, timeout=self.config.timeout) as response:
+                with open_url(request, timeout=self.config.timeout) as response:
                     return response.read(), response.headers.get("Content-Type")
             except HTTPError as exc:
                 if exc.code == 401:

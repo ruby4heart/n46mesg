@@ -1,0 +1,253 @@
+/* What the messages of one member need besides being read: fetching the older
+   ones, going back to the first unread one, and getting to any time at once.
+   Uses the helpers of app.js and days.js. */
+
+const pause = (time) => new Promise((done) => window.setTimeout(done, time));
+const sameMember = (one, other) => one && other && one.service_id === other.service_id && one.group_id === other.group_id;
+const past = { job: null, following: false };
+
+/* ---------- fetching older messages ---------- */
+
+const KEEP_CHOICES = {
+  small: ["照片存成小图", "文字最先收好，马上就能看。照片随后存成小图，每张约 0.1–0.2 MB。"],
+  all: ["照片原图、语音和视频都存", "文字最先收好，马上就能看。原图和视频很大，会在后台花比较久。"],
+  none: ["只收文字", "最快。照片、语音和视频点开时再从官网读取。"]
+};
+
+const isFetching = (member) => sameMember(past.job, member);
+
+async function fetchHistory(member) {
+  const range = h("select", { "aria-label": "时间范围" },
+    [["7", "最近 7 天"], ["30", "最近 30 天"], ["90", "最近 90 天"], ["365", "最近一年"], ["", "全部"]]
+      .map(([value, label]) => h("option", { value, selected: value === "30" }, label)));
+  const words = h("p", { class: "hint" }, KEEP_CHOICES.small[1]);
+  const keep = h("select", { "aria-label": "照片和语音", onchange: () => { words.textContent = KEEP_CHOICES[keep.value][1]; } },
+    Object.entries(KEEP_CHOICES).map(([value, [label]]) => h("option", { value }, label)));
+  const confirmed = await askDialog({
+    title: `补抓${member.name}以前的消息`, body: [h("div", { class: "choices" }, range, keep), words], ok: "开始补抓"
+  });
+  if (!confirmed) return;
+  const first = range.value && tokyo(Date.now() - Number(range.value) * 86400000).day;
+  try {
+    const status = await post("/api/library/history", {
+      service_id: member.service_id, group_id: member.group_id, first,
+      photo: { small: "small", all: "original" }[keep.value] || "", audio: keep.value === "all", video: keep.value === "all"
+    });
+    if (!sameMember(app.chat?.member, member)) await openChat(member);
+    void followHistory(status);
+  } catch (error) {
+    toast(error.message, "error");
+  }
+}
+
+/* It goes on in the background, whatever page is open. */
+async function followHistory(status) {
+  if (past.following) return;
+  past.following = true;
+  let finished = status.last.history?.finished_at;
+  let shown = "";
+  try {
+    while (status.waiting || status.job?.kind === "history") {
+      const began = !past.job;
+      past.job = status.job?.kind === "history" ? status.job : null;
+      drawFetching();
+      if (began && isFetching(app.chat?.member) && !app.chat.member.count) void loadTimeline();
+      if (past.job?.stage === "media" && shown !== past.job.member) {
+        shown = past.job.member;
+        await showArrived(past.job);
+      }
+      await pause(past.job ? 700 : 200);
+      status = await localApi("/api/organizer");
+      const last = status.last.history;
+      if (last && last.finished_at !== finished) {
+        finished = last.finished_at;
+        past.job = null;
+        if (shown !== last.member) await showArrived(last);
+        shown = "";
+        tellFetched(last);
+      }
+    }
+  } catch (error) {
+    toast(error.message, "error");
+  } finally {
+    Object.assign(past, { job: null, following: false });
+    drawFetching();
+  }
+}
+
+/* The words are here; whoever is reading stays where they are. */
+async function showArrived(job) {
+  await refreshLibrary();
+  const chat = app.chat;
+  if (!sameMember(chat?.member, job)) return;
+  chat.member = app.members.find((member) => sameMember(member, job)) || chat.member;
+  renderChatCount();
+  void drawRuler();
+  if (chat.query || !chat.member.count) return;
+  const box = $("timeline");
+  const reading = chat.messages.length && box.scrollHeight - box.scrollTop - box.clientHeight > 80 ? readingNow() : null;
+  if (!reading) return loadTimeline();
+  const { message } = reading.dataset;
+  const { top } = reading.getBoundingClientRect();
+  await loadTimeline({ around: message });
+  box.scrollTop += (letterOf(message)?.getBoundingClientRect().top ?? top) - top;
+}
+
+function tellFetched(job) {
+  const files = job.stage === "media" ? job.done : 0;
+  if (job.state === "failed") toast(`补抓中断：${job.problems[0]}`, "error");
+  else if (job.state === "cancelled") toast("已停止，收到的都留着");
+  else if (job.problems.length) toast(job.problems[0], "error");
+  else if (!job.found && !files) toast("都已经收好了，没有新的");
+  else toast(`补抓完成，新收 ${number(job.found)} 条${files ? `，存好 ${number(files)} 个文件（${fileSize(job.saved)}）` : ""}`);
+}
+
+function timeLeft(seconds) {
+  if (seconds === undefined) return "";
+  return seconds < 60 ? " · 不到 1 分钟" : ` · 大约还要 ${Math.round(seconds / 60)} 分钟`;
+}
+
+function historyWords(job) {
+  if (job.stage === "media") {
+    return job.total ? `文字已收好，正在存照片 ${number(job.done)} / ${number(job.total)} · ${fileSize(job.saved)}${timeLeft(job.done > 5 ? job.seconds_left : undefined)}` : "文字已收好";
+  }
+  const month = Object.values(job.now)[0];
+  return `正在收文字${month ? `，到 ${plainMonth(month)}` : ""} · 新收 ${number(job.saved)} 条`;
+}
+
+function drawFetching() {
+  const strip = $("fetchStrip");
+  const { job } = past;
+  strip.hidden = !job || !isFetching(app.chat?.member);
+  if (strip.hidden) return;
+  if (!strip.firstChild) {
+    strip.append(h("span"), h("button", { type: "button", class: "link", onclick: () => void changeOrganizer({ cancel: true }) }, "停止"),
+      h("div", { class: "meter" }, h("i")));
+  }
+  strip.querySelector("span").textContent = historyWords(job);
+  strip.classList.toggle("counting", job.stage === "media" && job.total > 0);
+  strip.querySelector("i").style.width = job.stage === "media" ? `${Math.max(2, (job.done / (job.total || 1)) * 100)}%` : "";
+}
+
+/* ---------- the first unread message ---------- */
+
+const letterOf = (id) => $("timeline").querySelector(`.letter[data-message="${id}"]`);
+
+/* The first letter that is at least partly in view. */
+function readingNow() {
+  const top = $("timeline").getBoundingClientRect().top + 26;
+  return [...$("timeline").querySelectorAll(".letter")].find((node) => node.getBoundingClientRect().bottom > top) || null;
+}
+
+function offerUnread() {
+  const { chat } = app;
+  const first = chat && letterOf(chat.firstUnread);
+  const above = first ? first.getBoundingClientRect().top < $("timeline").getBoundingClientRect().top : Boolean(chat?.firstUnread);
+  $("toUnread").hidden = !chat || chat.found || !above;
+  if (!$("toUnread").hidden) $("toUnread").replaceChildren(icon("up"), `${number(chat.unread)} 条新消息，从第一条看起`);
+}
+
+async function readUnread() {
+  const { chat } = app;
+  $("toUnread").hidden = true;
+  if (!letterOf(chat.firstUnread)) await loadTimeline({ around: chat.firstUnread });
+  letterOf(chat.firstUnread)?.scrollIntoView({ block: "start", behavior: calm() ? "auto" : "smooth" });
+}
+
+/* ---------- the ruler of all months ---------- */
+
+/* Every message takes the same room on it, so a busy month is longer. */
+async function drawRuler() {
+  const { chat } = app;
+  const ruler = $("timeRuler");
+  if (!chat?.member.count) { ruler.hidden = true; return; }
+  const { service_id: service, group_id: group } = chat.member;
+  const { days: counts } = await localApi(`/api/library/calendar?${new URLSearchParams({ service, group })}`).catch(() => ({ days: {} }));
+  if (chat !== app.chat) return;
+  let total = 0;
+  chat.calendar = Object.keys(counts).sort().map((day) => {
+    const from = total;
+    total += counts[day];
+    return { day, from };
+  });
+  chat.calendar.forEach((entry) => { entry.from /= total; });
+  const months = new Set(chat.calendar.map(({ day }) => day.slice(0, 7)));
+  ruler.hidden = months.size < 3;
+  if (ruler.hidden) return;
+  const years = [];
+  for (const { day, from } of chat.calendar) {
+    const year = day.slice(0, 4);
+    if (years.at(-1)?.year === year) continue;
+    /* A year with only a few messages would cover its neighbour. */
+    if (years.length && from - years.at(-1).from < 0.05) years.pop();
+    years.push({ year, from });
+  }
+  ruler.replaceChildren(
+    ...years.map(({ year, from }) => h("span", { style: `top:${from * 100}%` }, year)),
+    h("i", { class: "here" }), h("b", {}));
+  followReading();
+}
+
+const dayAt = (share) => app.chat.calendar.findLast(({ from }) => from <= share) || app.chat.calendar[0];
+
+let rulerRest = 0;
+function followReading() {
+  const { chat } = app;
+  if (!$("toUnread").hidden) offerUnread();
+  const ruler = $("timeRuler");
+  if (ruler.hidden || !chat?.calendar) return;
+  const message = chat.messages.find((item) => String(item.id) === readingNow()?.dataset.message);
+  const day = tokyo(message?.published_at)?.day;
+  const place = chat.calendar.find((entry) => entry.day >= day) || chat.calendar.at(-1);
+  if (!ruler.classList.contains("dragging")) pointRuler(place);
+  ruler.classList.add("awake");
+  window.clearTimeout(rulerRest);
+  rulerRest = window.setTimeout(() => ruler.classList.remove("awake"), 1400);
+}
+
+function pointRuler({ day, from }) {
+  const ruler = $("timeRuler");
+  ruler.style.setProperty("--at", `${from * 100}%`);
+  ruler.querySelector("b").textContent = plainMonth(day.slice(0, 7));
+  ruler.setAttribute("aria-valuetext", plainMonth(day.slice(0, 7)));
+}
+
+async function goToDay(day) {
+  const { chat } = app;
+  chat.found = 0;
+  $("toUnread").hidden = true;
+  await loadTimeline({ since: day });
+  if (chat === app.chat) $("timeline").scrollTop = 1;
+}
+
+function connectTimeline() {
+  const ruler = $("timeRuler");
+  const under = (event) => {
+    const { top, height } = ruler.getBoundingClientRect();
+    return dayAt(Math.min(1, Math.max(0, (event.clientY - top) / height)));
+  };
+  ruler.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    ruler.setPointerCapture(event.pointerId);
+    ruler.classList.add("dragging");
+    pointRuler(under(event));
+  });
+  ruler.addEventListener("pointermove", (event) => { if (ruler.classList.contains("dragging")) pointRuler(under(event)); });
+  ruler.addEventListener("pointerup", (event) => {
+    if (!ruler.classList.contains("dragging")) return;
+    ruler.classList.remove("dragging");
+    void goToDay(under(event).day);
+  });
+  ruler.addEventListener("wheel", (event) => { $("timeline").scrollTop += event.deltaY; }, { passive: true });
+  ruler.addEventListener("pointercancel", () => ruler.classList.remove("dragging"));
+  ruler.addEventListener("keydown", (event) => {
+    const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const months = [...new Set(app.chat.calendar.map(({ day }) => day.slice(0, 7)))];
+    const now = ruler.getAttribute("aria-valuetext");
+    const next = months[months.findIndex((month) => plainMonth(month) === now) + step];
+    if (next) void goToDay(`${next}-01`);
+  });
+  $("toUnread").addEventListener("click", () => void readUnread());
+}

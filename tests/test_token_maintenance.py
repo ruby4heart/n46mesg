@@ -5,6 +5,7 @@ import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from browser_login import BrowserCaptureTimeout
 from nogizaka_downloader import format_timestamp, token_expiry
@@ -46,6 +47,18 @@ class FakeBrowser:
     def login(self, service_id, *, timeout):
         self.calls.append(("login", service_id))
 
+    def visit(self, service_id, *, meanwhile):
+        self.calls.append(("visit", service_id))
+        self.during_visit()
+        meanwhile()
+        meanwhile()
+
+    def during_visit(self):
+        pass
+
+    def open_another(self, service_id):
+        self.calls.append(("another", service_id))
+
     def capture(self, service_id, *, timeout):
         self.calls.append(("capture", service_id))
         result = self.results.pop(0)
@@ -62,6 +75,7 @@ class TokenMaintenanceTests(unittest.TestCase):
         self.vault = FakeVault()
         self.browser = FakeBrowser()
         self.notifications = []
+        self.held_back = []
         self.validated = []
         self.manager = TokenMaintenanceManager(
             root=self.root,
@@ -70,6 +84,7 @@ class TokenMaintenanceTests(unittest.TestCase):
             validator=self.validate,
             notification=self.notifications.append,
             capture_factory=lambda settings: self.browser,
+            held_back=self.held_back.append,
         )
         self.addCleanup(self.manager.stop)
 
@@ -138,6 +153,54 @@ class TokenMaintenanceTests(unittest.TestCase):
         self.assertFalse(services["hinatazaka"]["signed_in"])
         self.assertEqual(self.notifications, [], "a login must not message Telegram")
         self.assertNotIn(token, json.dumps(self.manager.status()))
+
+    def visit(self, service_id="nogizaka"):
+        with patch.object(self.manager, "trigger"):
+            self.manager.request_visit(service_id)
+        return self.run_queue()
+
+    def test_a_visit_keeps_the_sign_in_and_stays_quiet(self):
+        self.manager.store.mark_signed_in("nogizaka")
+        self.vault.tokens["nogizaka"] = jwt_with_expiry(50)
+        self.browser.results = [self.vault.tokens["nogizaka"]]
+        self.browser.during_visit = lambda: self.assertEqual(
+            self.manager.status()["services"]["nogizaka"]["state"], "visiting")
+        self.assertEqual(self.visit()["nogizaka"]["state"], "ready")
+        self.assertEqual(self.browser.calls, [("visit", "nogizaka"), ("capture", "nogizaka")])
+        self.assertEqual((self.validated, self.held_back, self.notifications), ([], [], []))
+
+    def test_signing_in_during_a_visit_counts(self):
+        self.browser.results = [jwt_with_expiry(60)]
+        self.assertTrue(self.visit()["nogizaka"]["signed_in"])
+        self.assertEqual(len(self.validated), 1)
+        self.assertEqual(self.notifications, [])
+
+    def test_only_having_a_look_is_no_failure(self):
+        self.browser.results = [BrowserCaptureTimeout("没有 Token")]
+        self.assertEqual(self.visit()["nogizaka"]["state"], "setup_required")
+        self.assertEqual(self.manager.store.list(), [])
+
+    def test_a_long_visit_that_holds_back_a_renewal_is_told_once(self):
+        self.manager.store.mark_signed_in("hinatazaka")
+        self.vault.tokens["hinatazaka"] = jwt_with_expiry(1)
+        with patch.object(self.manager, "_queue_due"):
+            self.browser.results = [BrowserCaptureTimeout("没有 Token")]
+            self.visit()
+        self.assertEqual(len(self.held_back), 1)
+        self.assertIn("官网窗口还开着", self.held_back[0])
+
+    def test_a_second_window_joins_the_first(self):
+        def meanwhile():
+            self.manager.request_visit("hinatazaka")
+            self.manager.request_login("nogizaka")
+
+        self.browser.during_visit = meanwhile
+        self.browser.results = [BrowserCaptureTimeout("a"), BrowserCaptureTimeout("b")]
+        self.visit()
+        self.assertEqual(self.browser.calls, [
+            ("visit", "nogizaka"), ("another", "hinatazaka"), ("another", "nogizaka"),
+            ("capture", "hinatazaka"), ("capture", "nogizaka"),
+        ])
 
     def test_expiring_token_is_renewed_without_a_window(self):
         self.manager.store.mark_signed_in("nogizaka")

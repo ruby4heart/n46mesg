@@ -1,6 +1,6 @@
-"""Message sign-in through a browser profile owned by this program.
+"""The Message sites in a browser profile owned by this program.
 
-Sign-in runs in a normal window of the Edge or Chrome already installed on the
+Signing in and visiting a site run in a normal window of the Edge or Chrome already installed on the
 computer, but with a private profile directory, so neither a browser extension
 nor the user's everyday browser profile is involved.  The saved session is
 later reused headlessly to read a fresh bearer token from the Message page.
@@ -20,7 +20,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlparse
 from urllib.request import ProxyHandler, Request, build_opener
 
@@ -267,6 +267,24 @@ class BrowserTokenCapture:
             )
         except OSError as exc:
             raise BrowserUnavailableError(f"无法启动登录浏览器：{exc}") from exc
+
+    def visit(self, service_id: str, *, meanwhile: Callable[[], None]) -> None:
+        """Show the site, signed in, and return once the user has closed it."""
+        self._start_process(self.login_arguments(service_id), visible=True)
+        try:
+            while self.process and self.process.poll() is None:
+                if self.stop_event.wait(0.25):
+                    return
+                meanwhile()
+        finally:
+            # A window that is still being read outlives the program.
+            self.process = None
+
+    def open_another(self, service_id: str) -> None:
+        """One more window of the browser that is open already, which takes this over."""
+        self._start_process(self.login_arguments(service_id), visible=True)
+        threading.Thread(target=self.process.wait, daemon=True).start()
+        self.process = None
 
     def login(self, service_id: str, *, timeout: float) -> None:
         """Open the sign-in window and return once the user has closed it."""

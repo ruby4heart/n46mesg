@@ -1,5 +1,5 @@
 ; Installer for the current Windows user, no administrator rights needed.
-; makensis -INPUTCHARSET UTF8 -DVERSION=1.10.0 -DSOURCE=<dist\sakamichimsg> -DOUTPUT=<setup.exe> installer.nsi
+; makensis -INPUTCHARSET UTF8 -DVERSION=<x.y.z> -DSOURCE=<dist\sakamichimsg> -DOUTPUT=<setup.exe> installer.nsi
 
 Unicode true
 ManifestDPIAware true

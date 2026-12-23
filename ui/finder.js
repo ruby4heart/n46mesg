@@ -51,6 +51,7 @@ function finderPlaces() {
     place("新闻", "news", "xinwen news", () => { site.view = "list"; goTo("news"); }),
     place("日程", "bell", "richeng jiezhi", () => openPlan()),
     place("制图", "studio", "zhitu", () => goTo("studio")),
+    place("打开官网 Message", "out", "guanwang yuanwangye message dakai", () => void openMessageSite()),
     place(`切换到${WORLDS[WORLDS[app.world].other].name}`, "split", "qiehuan rixiangban naimuban", () => setWorld(WORLDS[app.world].other)),
     place(receiving ? "停止自动接收" : "开始自动接收", "inbox", "jieshou", () => void setReceiving(!receiving)),
     place("通知与勿扰时段", "quiet", "tongzhi wurao", () => goTo("settings", "receive")),

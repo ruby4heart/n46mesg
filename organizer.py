@@ -13,8 +13,9 @@ import shutil
 import threading
 import time
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
+from datetime import date, datetime, timedelta, timezone
+from itertools import islice
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -42,7 +43,9 @@ from nogizaka_downloader import (
 BEGINNING = "2016-01-01T00:00:00Z"  # before either site had messages
 REPEAT_SECONDS = 6 * 3600
 RETRY_SECONDS = 10 * 60
-PAGE_PAUSE_SECONDS = 0.35
+PAGE_PAUSE_SECONDS = 0.15
+MEMBERS_AT_ONCE = 3
+FILES_AT_ONCE = 6  # as many as a browser asks one server for
 ADDRESS_SECONDS = 10 * 60  # how long an address of the site is trusted
 ADDRESS_LIMIT = 4000
 SEEN_BYTES = 32 * 1024 * 1024
@@ -108,12 +111,14 @@ class Organizer:
         self.fetch = fetch
         self.lock = threading.RLock()
         self.wake = threading.Event()
+        self.ordered = threading.Event()
         self.stopping = threading.Event()
         self.cancelled = threading.Event()
-        self.thread: threading.Thread | None = None
+        self.threads: list[threading.Thread] = []
         self.next_run = 0.0
         self.orders: list[dict[str, Any]] = []
-        self.job: dict[str, Any] | None = None
+        self.run: dict[str, Any] | None = None  # through everything, by itself
+        self.errand: dict[str, Any] | None = None  # what somebody is waiting for
         self.last: dict[str, dict[str, Any]] = {}  # by kind of job
         self.unfinished = False
         self.addresses: OrderedDict[tuple[str, int, int], tuple[float, dict[str, str]]] = (
@@ -142,20 +147,30 @@ class Organizer:
     def set_enabled(self, enabled: bool) -> None:
         self._save_settings(enabled=enabled)  # a run that is going on looks at this
         if enabled:
-            self._run_now()
+            self.start(run_now=True)
 
     # -- the worker --------------------------------------------------------
 
-    def start(self) -> None:
+    @property
+    def job(self) -> dict[str, Any] | None:
+        return self.errand or self.run
+
+    def start(self, *, run_now: bool = False) -> None:
         with self.lock:
-            if self.thread and self.thread.is_alive():
+            if any(thread.is_alive() for thread in self.threads):
+                if run_now:
+                    self.next_run = 0.0
+                    self.wake.set()
                 return
             self.stopping.clear()
-            self.next_run = time.monotonic() + self._rest()
-            self.thread = threading.Thread(
-                target=self._loop, name="sakamichimsg-organizer", daemon=True
-            )
-            self.thread.start()
+            self.next_run = time.monotonic() + (0.0 if run_now else self._rest())
+            # What somebody asked for does not wait for the run through everything.
+            self.threads = [
+                threading.Thread(target=target, name=f"sakamichimsg-{name}", daemon=True)
+                for name, target in (("organizer", self._loop), ("errands", self._serve_orders))
+            ]
+            for thread in self.threads:
+                thread.start()
 
     def _rest(self) -> float:
         """Seconds until the next run, counted from the last complete one."""
@@ -166,20 +181,16 @@ class Organizer:
         age = (datetime.now(tz=timezone.utc) - finished).total_seconds()
         return max(0.0, REPEAT_SECONDS - max(0.0, age))
 
-    def _run_now(self) -> None:
-        self.start()
-        self.next_run = 0.0
-        self.wake.set()
-
     def stop(self) -> None:
         self.stopping.set()
         self.wake.set()
-        if self.thread:
-            self.thread.join(10)
+        self.ordered.set()
+        for thread in self.threads:
+            thread.join(10)
         self.release()
 
     def cancel(self) -> None:
-        """Keep no more media.  What is there already stays."""
+        """Stop fetching what was asked for.  What is there already stays."""
         with self.lock:
             self.orders.clear()
             self.cancelled.set()
@@ -187,11 +198,10 @@ class Organizer:
     def signed_in(self) -> None:
         """Go on with what could not be read without a valid sign-in."""
         if self.enabled and self.unfinished:
-            self._run_now()
+            self.start(run_now=True)
 
     def _loop(self) -> None:
         while not self.stopping.is_set():
-            self._serve_orders()
             if self.enabled and time.monotonic() >= self.next_run:
                 self.next_run = time.monotonic() + REPEAT_SECONDS
                 self.unfinished = False
@@ -202,20 +212,29 @@ class Organizer:
                 self.wake.clear()
 
     def _serve_orders(self) -> None:
-        """Somebody is waiting for these, so they also go in between two pages."""
-        interrupted = self.job
-        while True:
+        while not self.stopping.is_set():
             with self.lock:
-                if not self.orders:
-                    return
-                order = self.orders.pop(0)
-                self.cancelled.clear()
-            self._work(self._cache_media, order)
-            self.job = interrupted
+                self.ordered.clear()
+                order = self.orders.pop(0) if self.orders else None
+                if order:
+                    self.cancelled.clear()
+                    self.errand = order
+            if order:
+                self._work(self._catch_up if order["kind"] == "history" else self._cache_media, order)
+            else:
+                self.ordered.wait()
+
+    def _order(self, order: dict[str, Any]) -> dict[str, Any]:
+        with self.lock:
+            self.orders.append(order)
+            self.ordered.set()
+        self.start()
+        return self.status()
 
     def _work(self, run: Callable[[dict[str, Any]], None], job: dict[str, Any]) -> None:
-        self.job = job
+        place = "run" if job["kind"] == "messages" else "errand"
         job.update(done=0, total=0, saved=0, problems=[])
+        setattr(self, place, job)
         try:
             run(job)
             job["state"] = "partly" if job["problems"] else "done"
@@ -230,18 +249,24 @@ class Organizer:
         finally:
             job["finished_at"] = format_timestamp(datetime.now(tz=timezone.utc))
             with self.lock:
-                self.last[job["kind"]], self.job = job, None
+                self.last[job["kind"]] = job
+                setattr(self, place, None)
 
     def _retry_soon(self, reason: Exception) -> None:
         if "HTTP 403" not in str(reason):  # that will not change by itself
             self.unfinished = True
             self.next_run = min(self.next_run, time.monotonic() + RETRY_SECONDS)
 
-    def _pause(self) -> None:
+    def _pause(self, job: dict[str, Any]) -> None:
+        """Between two pages, so that the site is never asked without a rest."""
         self.stopping.wait(PAGE_PAUSE_SECONDS)
-        self._serve_orders()
-        if self.stopping.is_set() or not self.enabled:
+        wanted = self.enabled if job["kind"] == "messages" else not self.cancelled.is_set()
+        if self.stopping.is_set() or not wanted:
             raise Cancelled
+
+    def _count(self, job: dict[str, Any], name: str, amount: int = 1) -> None:
+        with self.lock:
+            job[name] += amount
 
     # -- every message -----------------------------------------------------
 
@@ -267,30 +292,44 @@ class Organizer:
                 self._retry_soon(exc)
         if not work and not job["problems"]:
             raise DownloadError("请先登录乃木坂46或日向坂46的 Message 账号")
-        job["total"] = len(work)
-        for service_id, group in work:
-            self._pause()
-            job.update(member=group["name"], month="")
+        job.update(total=len(work), now={})
+
+        def one(item: tuple[str, dict[str, Any]]) -> None:
+            service_id, group = item
+            self._pause(job)
             try:
                 self._organize(job, service_id, group)
             except DownloadError as exc:
                 job["problems"].append(f"{group['name']}：{exc}")
                 self._retry_soon(exc)  # and go on where it stopped
-            job["done"] += 1
+            with self.lock:
+                job["now"] = {name: month for name, month in job["now"].items() if name != group["name"]}
+            self._count(job, "done")
+
+        # Several at once: each answer takes its time to come from Japan.
+        with ThreadPoolExecutor(max_workers=MEMBERS_AT_ONCE) as workers:
+            for _ in workers.map(one, work):
+                pass
         if not self.unfinished:
             self._save_settings(finished_at=format_timestamp(datetime.now(tz=timezone.utc)))
 
+    def _progress(self, job: dict[str, Any], group: dict[str, Any], month: str) -> None:
+        with self.lock:
+            job["now"] = job["now"] | {group["name"]: month}
+
     def _organize(self, job: dict[str, Any], service_id: str, group: dict[str, Any]) -> None:
+        """Go on reading where it stopped the last time."""
         group_id = int(group["id"])
         history = History(self._root(service_id, group_id))
         self._introduce(service_id, group, history.root)
         cursor = str(history.state().get("cursor") or BEGINNING)
+        self._progress(job, group, "")
         while True:
             # The token is renewed about once an hour, which may be in between.
             client = self.client(self.token(service_id), service_id, group_id)
             data = client.timeline(cursor)
             page = self._page(data)
-            job["saved"] += self._keep(service_id, history, page)
+            self._count(job, "saved", self._keep(service_id, history, page))
             updated = [str(item["updated_at"]) for item in page if item.get("updated_at")]
             if len(page) < client.config.count or not updated:
                 queried = data.get("queried_at")
@@ -304,8 +343,8 @@ class Organizer:
                 return
             cursor = following
             history.save_state(cursor=cursor)
-            job["month"] = japan_day(message_sort_key(page[-1])[0])[:7]
-            self._pause()
+            self._progress(job, group, japan_day(message_sort_key(page[-1])[0])[:7])
+            self._pause(job)
 
     def _introduce(self, service_id: str, group: dict[str, Any], root: Path) -> None:
         """Name and picture, without which the member would only be a number."""
@@ -329,6 +368,68 @@ class Organizer:
         return history.add(
             item for item in page if not (directory / f"{item['id']}.json").is_file()
         )
+
+    # -- the past of one member ---------------------------------------------
+
+    def order_history(self, order: dict[str, Any]) -> dict[str, Any]:
+        """Fetch what a member has sent since a day, or ever, and then the chosen files.
+
+        The words come first: there are few requests to make for them, while the
+        files are many and large.
+        """
+        service = get_service_profile(order["service_id"])
+        token = self.token(service.service_id)
+        if not token:
+            raise DownloadError(f"请先登录{service.name}")
+        group_id = int(order["group_id"])
+        if self.subscribed(service.service_id) and group_id not in self.subscribed(service.service_id):
+            raise DownloadError("没有订阅这位成员，官网不会给出以前的消息")
+        return self._order({
+            "kind": "history", "photo": "", "audio": False, "video": False, "last": "9999", "stage": "messages",
+            "found": 0, "now": {}, **order,
+        })
+
+    def _catch_up(self, job: dict[str, Any]) -> None:
+        service_id, group_id = job["service_id"], int(job["group_id"])
+        token = self.token(service_id)
+        group = next((item for item in self._groups(service_id, token) if item["id"] == group_id), None)
+        if group is None:
+            raise DownloadError("没有订阅这位成员，官网不会给出以前的消息")
+        job["member"] = group["name"]
+        self._pause(job)
+        if job["first"]:
+            self._read_since(job, service_id, group, job["first"])
+        else:
+            self._organize(job, service_id, group)
+        job.update(found=job["saved"], saved=0, stage="media")
+        if job["photo"] or job["audio"] or job["video"]:
+            self._cache_media(job)
+
+    def _read_since(self, job: dict[str, Any], service_id: str, group: dict[str, Any], first: str) -> None:
+        group_id = int(group["id"])
+        history = History(self._root(service_id, group_id))
+        self._introduce(service_id, group, history.root)
+        cursor = format_timestamp(day_start(first))
+        while True:
+            client = self.client(self.token(service_id), service_id, group_id)
+            page = self._page(client.timeline(cursor))
+            self._count(job, "saved", self._keep(service_id, history, page))
+            updated = [str(item["updated_at"]) for item in page if item.get("updated_at")]
+            if len(page) < client.config.count or not updated:
+                break
+            following = next_timestamp(max(updated, key=parse_timestamp))
+            if parse_timestamp(following) <= parse_timestamp(cursor):
+                break
+            cursor = following
+            self._progress(job, group, japan_day(message_sort_key(page[-1])[0])[:7])
+            self._pause(job)
+        # Every message changes no earlier than it is sent, so these days are complete.
+        today = japan_day(format_timestamp(datetime.now(tz=timezone.utc)))
+        day, days = first, []
+        while day < today:
+            days.append(day)
+            day = str(date.fromisoformat(day) + timedelta(days=1))
+        history.add_days(days)
 
     # -- one day -----------------------------------------------------------
 
@@ -404,7 +505,7 @@ class Organizer:
             if parse_timestamp(cursor) >= end:
                 break
         if end <= datetime.now(tz=timezone.utc) and history.root.is_dir():
-            history.add_day(f"{start:%Y-%m-%d}")
+            history.add_days([f"{start:%Y-%m-%d}"])
         return found
 
     # -- media that is not on this computer --------------------------------
@@ -542,27 +643,31 @@ class Organizer:
     def order_media(self, order: dict[str, Any]) -> dict[str, Any]:
         if not self._missing(order):
             raise DownloadError("选中的内容都已经缓存好了")
-        with self.lock:
-            self.orders.append({"kind": "media", **order})
-        self.start()
-        self.wake.set()
-        return self.status()
+        return self._order({"kind": "media", **order})
 
     def _cache_media(self, job: dict[str, Any]) -> None:
         items = self._missing(job)
         job["total"] = len(items)
         failures = 0
-        # Neighbours share an answer of the site, so one member comes after the other.
-        with ThreadPoolExecutor(max_workers=3) as workers:
-            for start in range(0, len(items), 12):
-                part = items[start : start + 12]
-                for item, result in zip(part, workers.map(lambda i: self._cache(i, job), part)):
-                    job["done"] += 1
+        started = time.monotonic()
+        # Neighbours share an answer of the site, so one member comes after the
+        # other, and never far ahead: the addresses only last some minutes.
+        waiting = iter(items)
+        with ThreadPoolExecutor(max_workers=FILES_AT_ONCE) as workers:
+            active = {workers.submit(self._cache, item, job) for item in islice(waiting, FILES_AT_ONCE)}
+            while active:
+                finished, active = wait(active, return_when=FIRST_COMPLETED)
+                for future in finished:
+                    result = future.result()
                     if isinstance(result, int):
                         job["saved"] += result
                     else:
                         failures += 1
                         reason = result
+                    job["done"] += 1
+                    passed = time.monotonic() - started
+                    job["seconds_left"] = round(passed / job["done"] * (job["total"] - job["done"]))
+                    active |= {workers.submit(self._cache, item, job) for item in islice(waiting, 1)}
         if failures:
             job["problems"].append(f"{failures} 个文件没有缓存成功：{reason}")
 
@@ -619,11 +724,11 @@ class Organizer:
 
     def status(self) -> dict[str, Any]:
         with self.lock:
-            settings = self._settings()
+            settings, job = self._settings(), self.job
             return {
                 "enabled": settings.get("enabled") is True,
                 "finished_at": str(settings.get("finished_at") or ""),
-                "job": dict(self.job) if self.job else None,
+                "job": dict(job) if job else None,
                 "waiting": len(self.orders),
                 "last": {kind: dict(job) for kind, job in self.last.items()},
             }
