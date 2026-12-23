@@ -314,7 +314,7 @@ class PhotoCase(OrganizerCase):
 class MediaTests(PhotoCase):
     def files(self):
         return sorted(
-            str(path.relative_to(self.root())) for directory in ("small", "media")
+            path.relative_to(self.root()).as_posix() for directory in ("small", "media")
             for path in (self.root() / directory).glob("*")
         )
 
