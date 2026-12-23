@@ -27,6 +27,7 @@
     <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M9 20H4v-5m11 5h5v-5"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m-4.5-4 4.5 4.5 4.5-4.5M5 20h14"/></symbol>
     <symbol id="i-translate" viewBox="0 0 24 24"><path d="M4 6h9M8.5 4v2c0 4-2 7-4.5 8.5M6 9.5c1.5 2.5 3.5 4 6 5M12.5 20l4-9.5 4 9.5m-6.5-3h5"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M4 10h16M8.5 3.5v4m7-4v4"/><path class="solid" d="M8 13h2v2H8zm6 0h2v2h-2z"/></symbol>
     <symbol id="i-history" viewBox="0 0 24 24"><path d="M4 5v4.5h4.5M4.5 9.5A8 8 0 1 1 4 13m8-5v4.5l3 2"/></symbol>
     <symbol id="i-min" viewBox="0 0 24 24"><path d="M6 12h12"/></symbol>
     <symbol id="i-max" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1.5"/></symbol>
@@ -64,6 +65,7 @@
       <button type="button" data-goto="home"><svg><use href="#i-home"/></svg>首页</button>
       <button type="button" data-goto="messages"><svg><use href="#i-chat"/></svg>消息<b class="badge" id="unreadBadge" hidden></b></button>
       <button type="button" data-goto="album"><svg><use href="#i-photo"/></svg>相册</button>
+      <button type="button" data-goto="days"><svg><use href="#i-calendar"/></svg>整理</button>
       <button type="button" data-goto="blog"><svg><use href="#i-blog"/></svg>博客</button>
       <button type="button" data-goto="studio"><svg><use href="#i-studio"/></svg>制图</button>
       <button type="button" class="last" data-goto="settings"><svg><use href="#i-settings"/></svg>设置</button>
@@ -101,6 +103,7 @@
             <button type="button" data-mode="original">原文</button>
           </div>
           <button type="button" class="icon-button" id="chatFind" title="搜索消息（Ctrl+F）" aria-label="搜索消息" aria-pressed="false"><svg><use href="#i-search"/></svg></button>
+          <button type="button" class="icon-button" id="chatDays" title="按日期查找" aria-label="按日期查找"><svg><use href="#i-calendar"/></svg></button>
           <button type="button" class="icon-button" id="chatHistory" title="补抓以前的消息" aria-label="补抓以前的消息"><svg><use href="#i-history"/></svg></button>
           <button type="button" class="icon-button" id="chatSelect" title="挑几条做成图片" aria-label="挑几条做成图片" aria-pressed="false"><svg><use href="#i-studio"/></svg></button>
         </header>
@@ -131,6 +134,36 @@
         <select id="albumMember" aria-label="成员"></select>
       </header>
       <div class="scroll" id="albumScroll"><div class="album" id="album"></div></div>
+    </section>
+
+    <!-- 整理 -->
+    <section class="page split page-days" data-page="days" aria-label="整理" hidden>
+      <div class="side">
+        <header class="side-head" data-drag><h1>整理</h1></header>
+        <label class="search"><svg><use href="#i-search"/></svg><input id="daysSearch" type="search" placeholder="搜索所有成员的消息" aria-label="搜索所有成员的消息"></label>
+        <div class="days-scroll">
+          <select id="daysMember" aria-label="成员"></select>
+          <div class="month-head">
+            <button type="button" class="icon-button" id="daysPrevious" title="上个月" aria-label="上个月"><svg><use href="#i-back"/></svg></button>
+            <select id="daysYear" aria-label="年份"></select>
+            <select id="daysMonth" aria-label="月份"></select>
+            <button type="button" class="icon-button" id="daysNext" title="下个月" aria-label="下个月"><svg><use href="#i-next"/></svg></button>
+          </div>
+          <div class="month-grid" id="monthGrid"></div>
+          <p class="month-total" id="monthTotal"></p>
+          <div class="organizer" id="organizer" aria-live="polite"></div>
+        </div>
+      </div>
+      <div class="chat">
+        <header class="chat-head" data-drag>
+          <div class="chat-title"><h1 id="dayTitle"></h1><p id="dayCount" aria-live="polite"></p></div>
+          <button type="button" class="icon-button" id="dayPrevious" title="前一个有消息的日子" aria-label="前一个有消息的日子"><svg><use href="#i-back"/></svg></button>
+          <button type="button" class="icon-button" id="dayNext" title="后一个有消息的日子" aria-label="后一个有消息的日子"><svg><use href="#i-next"/></svg></button>
+          <button type="button" class="btn secondary" id="dayLookUp">去官网查这天</button>
+          <button type="button" class="btn secondary" id="dayKeep">缓存照片</button>
+        </header>
+        <div class="timeline" id="dayLetters" tabindex="0" aria-label="这一天的消息"></div>
+      </div>
     </section>
 
     <!-- 博客 -->
@@ -789,6 +822,7 @@
   <script src="/ui/widgets.js"></script>
   <script src="/ui/tools.js"></script>
   <script src="/ui/qq.js"></script>
+  <script src="/ui/days.js"></script>
   <script src="/ui/app.js"></script>
 </body>
 </html>

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.parse import quote, urlparse
 
+from history import History, japan_day
 from nogizaka_downloader import (
     SERVICE_PROFILES,
     DownloadError,
@@ -65,10 +66,13 @@ class GroupArchive:
     group_id: int
     root: Path
     messages: list[dict[str, Any]] = field(default_factory=list)
+    kinds: dict[int, str] = field(default_factory=dict)
+    counts: dict[str, int] = field(default_factory=lambda: dict.fromkeys(KINDS, 0))
     media: dict[str, str] = field(default_factory=dict)
+    small: dict[str, str] = field(default_factory=dict)
     _files: dict[str, tuple[int, dict[str, Any]]] = field(default_factory=dict)
-    _metadata_stamp: int = 0
-    _media_stamp: int = 0
+    _months: dict[str, tuple[int, list[dict[str, Any]]]] = field(default_factory=dict)
+    _stamps: dict[str, int] = field(default_factory=dict)
 
     @property
     def key(self) -> str:
@@ -83,16 +87,55 @@ class GroupArchive:
         return modified if time.time_ns() - modified > SETTLE_NS else -1
 
     def refresh(self) -> None:
-        stamp = self._stamp(self.root / "metadata")
-        if stamp <= 0 or stamp != self._metadata_stamp:
-            self._read_messages()
-            self._metadata_stamp = stamp
-        stamp = self._stamp(self.root / "media")
-        if stamp <= 0 or stamp != self._media_stamp:
-            self._read_media()
-            self._media_stamp = stamp
+        changed = False
+        for name, read in (
+            ("metadata", self._read_messages),
+            ("history", self._read_history),
+            ("media", self._read_media),
+            ("small", self._read_small),
+        ):
+            stamp = self._stamp(self.root / name)
+            if stamp <= 0 or stamp != self._stamps.get(name):
+                changed = read() or changed
+                self._stamps[name] = stamp
+        if changed:
+            self._merge()
 
-    def _read_messages(self) -> None:
+    def _merge(self) -> None:
+        """Bring the messages of the archive and of the compressed months together."""
+        found = {message["id"]: message for _, month in self._months.values() for message in month}
+        for _, message in self._files.values():
+            old = found.get(message["id"], {})
+            if old.get("translation_zh") and not message.get("translation_zh"):
+                if old.get("text") == message.get("text"):
+                    message = message | {"translation_zh": old["translation_zh"]}
+            found[message["id"]] = message
+        self.messages = sorted(found.values(), key=message_sort_key)
+        self.kinds = {}
+        self.counts = dict.fromkeys(KINDS, 0)
+        for message in self.messages:
+            name = self.media.get(f"{message['id']}_file") or urlparse(
+                str(message.get("file") or "")
+            ).path
+            kind = message_kind(message, name)
+            self.kinds[message["id"]] = kind
+            self.counts[kind] += 1
+
+    def _read_history(self) -> bool:
+        history = History(self.root)
+        stamps = history.stamps()
+        changed = {
+            month for month, stamp in stamps.items() if self._months.get(month, (0,))[0] != stamp
+        }
+        if not changed and len(stamps) == len(self._months):
+            return False
+        self._months = {
+            month: (stamp, history.read(month)) if month in changed else self._months[month]
+            for month, stamp in stamps.items()
+        }
+        return True
+
+    def _read_messages(self) -> bool:
         files: dict[str, tuple[int, dict[str, Any]]] = {}
         try:
             entries = list(os.scandir(self.root / "metadata"))
@@ -112,22 +155,30 @@ class GroupArchive:
                 continue
             if isinstance(message, dict) and isinstance(message.get("id"), int):
                 files[entry.name] = (modified, message)
+        changed = files != self._files
         self._files = files
-        self.messages = sorted(
-            (message for _, message in files.values()), key=message_sort_key
-        )
+        return changed
 
-    def _read_media(self) -> None:
-        media: dict[str, str] = {}
+    def _names(self, directory: str) -> dict[str, str]:
+        """File name of each finished download, by name without its extension."""
+        names: dict[str, str] = {}
         try:
-            entries = sorted(os.scandir(self.root / "media"), key=lambda entry: entry.name)
+            entries = sorted(entry.name for entry in os.scandir(self.root / directory))
         except OSError:
-            entries = []
-        for entry in entries:
-            stem, _, extension = entry.name.partition(".")
+            return names
+        for name in entries:
+            stem, _, extension = name.partition(".")
             if extension and not extension.endswith("part"):
-                media.setdefault(stem, entry.name)
-        self.media = media
+                names.setdefault(stem, name)
+        return names
+
+    def _read_media(self) -> bool:
+        before, self.media = self.media, self._names("media")
+        return before != self.media
+
+    def _read_small(self) -> bool:
+        self.small = self._names("small")
+        return False
 
     def read_optional(self, name: str, default: Any) -> Any:
         try:
@@ -241,37 +292,65 @@ class MessageLibrary:
                 return archive
         raise DownloadError("这位成员还没有本地消息")
 
+    def roots(self, service_id: str, group_id: int = 0) -> list[Path]:
+        with self.lock:
+            return [
+                archive.root
+                for archive in self._archives(get_service_profile(service_id).service_id)
+                if not group_id or archive.group_id == group_id
+            ]
+
     # -- payloads ----------------------------------------------------------
+
+    def _file_url(self, path: Path) -> str:
+        relative = path.relative_to(self.download_root)
+        return "/archive/" + "/".join(quote(part) for part in relative.parts)
 
     def _media_url(self, archive: GroupArchive, message: dict[str, Any], key: str) -> str:
         name = archive.media.get(f"{message['id']}_{key}")
         if name:
-            relative = (archive.root / "media" / name).relative_to(self.download_root)
-            return "/archive/" + "/".join(quote(part) for part in relative.parts)
+            return self._file_url(archive.root / "media" / name)
         remote = message.get(key)
-        if isinstance(remote, str) and remote:
+        if not isinstance(remote, str) or not remote:
+            return ""
+        small = archive.small.get(str(message["id"]))
+        if small and key == "file":
+            return self._file_url(archive.root / "small" / small)
+        if remote.startswith("http"):
             return f"/api/media?url={quote(remote, safe='')}"
-        return ""
+        if key == "thumbnail" and archive.kinds[message["id"]] == "photo" and (
+            small or f"{message['id']}_file" in archive.media
+        ):
+            return ""  # the picture itself is here, no need to ask the site
+        return self._site_url(archive, message, key)
 
-    def _kind(self, archive: GroupArchive, message: dict[str, Any]) -> str:
-        name = archive.media.get(f"{message['id']}_file") or urlparse(
-            str(message.get("file") or "")
-        ).path
-        return message_kind(message, name)
+    @staticmethod
+    def _site_url(archive: GroupArchive, message: dict[str, Any], key: str) -> str:
+        """Answered by the program itself, which asks the site for the file."""
+        remote = str(message.get(key) or "")
+        extension = safe_extension(remote) if "/" in remote else remote
+        return (
+            f"/api/library/media/{archive.service_id}/{archive.group_id}"
+            f"/{message['id']}_{key}{extension}"
+        )
 
     def _payload(self, archive: GroupArchive, message: dict[str, Any]) -> dict[str, Any]:
+        original = f"{message['id']}_file" in archive.media
+        small = not original and str(message["id"]) in archive.small
         return {
             "id": message["id"],
             "service_id": archive.service_id,
             "group_id": archive.group_id,
             "member_id": message.get("member_id"),
-            "type": self._kind(archive, message),
+            "type": archive.kinds[message["id"]],
             "text": str(message.get("text") or ""),
             "translation_zh": str(message.get("translation_zh") or ""),
             "published_at": message_sort_key(message)[0],
             "file_url": self._media_url(archive, message, "file"),
             "thumbnail_url": self._media_url(archive, message, "thumbnail"),
-            "file_archived": f"{message['id']}_file" in archive.media,
+            "file_archived": original,
+            "cached": "original" if original else "small" if small else "",
+            "original_url": small and self._site_url(archive, message, "file"),
             "silent": bool(message.get("is_silent")),
         }
 
@@ -287,13 +366,12 @@ class MessageLibrary:
             members: list[dict[str, Any]] = []
             for archive in self._archives():
                 info = archive.read_optional("group.json", {})
-                counts = dict.fromkeys(KINDS, 0)
-                for message in archive.messages:
-                    counts[self._kind(archive, message)] += 1
                 mark = str(marks.get(archive.key, fallback))
-                unread = sum(
-                    1 for message in archive.messages if message_sort_key(message)[0] > mark
-                )
+                unread = 0
+                for message in reversed(archive.messages):
+                    if message_sort_key(message)[0] <= mark:
+                        break
+                    unread += 1
                 latest = archive.messages[-1] if archive.messages else None
                 members.append(
                     {
@@ -302,7 +380,7 @@ class MessageLibrary:
                         "name": str(info.get("name") or f"成员 {archive.group_id}"),
                         "avatar_url": self._avatar_url(archive.service_id, archive.group_id),
                         "count": len(archive.messages),
-                        "counts": counts,
+                        "counts": archive.counts,
                         "unread": unread,
                         "latest": self._payload(archive, latest) if latest else None,
                     }
@@ -370,7 +448,7 @@ class MessageLibrary:
                 return [
                     (archive, message)
                     for message in archive.messages
-                    if (not wanted or self._kind(archive, message) in wanted)
+                    if (not wanted or archive.kinds[message["id"]] in wanted)
                     and (
                         not needle
                         or needle in str(message.get("text") or "").casefold()
@@ -403,17 +481,85 @@ class MessageLibrary:
                 "total": len(items),
             }
             if group_id:
-                result["members"] = {
-                    str(member["id"]): {
-                        "name": str(member.get("name") or ""),
-                        "avatar_url": self._avatar_url(
-                            archives[0].service_id, group_id, member["id"]
-                        ),
-                    }
-                    for member in archives[0].read_optional("members.json", [])
-                    if isinstance(member, dict) and isinstance(member.get("id"), int)
-                }
+                result["members"] = self._senders(archives[0])
             return result
+
+    def _senders(self, archive: GroupArchive) -> dict[str, dict[str, str]]:
+        return {
+            str(member["id"]): {
+                "name": str(member.get("name") or ""),
+                "avatar_url": self._avatar_url(
+                    archive.service_id, archive.group_id, member["id"]
+                ),
+            }
+            for member in archive.read_optional("members.json", [])
+            if isinstance(member, dict) and isinstance(member.get("id"), int)
+        }
+
+    # -- by date -----------------------------------------------------------
+
+    def _between(
+        self, service_id: str, group_id: int, first: str, last: str
+    ) -> Iterable[tuple[GroupArchive, dict[str, Any], str]]:
+        """Messages published on these days in Japan, one member after the other."""
+        service = get_service_profile(service_id).service_id
+        for archive in self._archives(service):
+            if group_id and archive.group_id != group_id:
+                continue
+            for message in archive.messages:
+                day = japan_day(message_sort_key(message)[0])
+                if day and first <= day <= last:
+                    yield archive, message, day
+
+    def calendar(self, service_id: str, group_id: int = 0) -> dict[str, int]:
+        """How many messages there are on each day."""
+        days: dict[str, int] = {}
+        with self.lock:
+            for _, _, day in self._between(service_id, group_id, "", "9999"):
+                days[day] = days.get(day, 0) + 1
+        return days
+
+    def day(self, service_id: str, day: str, group_id: int = 0) -> dict[str, Any]:
+        """Everything of one day, from all members in the order it arrived."""
+        with self.lock:
+            found = list(self._between(service_id, group_id, day, day))
+            found.sort(key=lambda item: message_sort_key(item[1]))
+            archives = {archive.group_id: archive for archive, _, _ in found}
+            return {
+                "messages": [self._payload(archive, message) for archive, message, _ in found],
+                "senders": {
+                    str(group): self._senders(archive) for group, archive in archives.items()
+                },
+            }
+
+    def media_between(
+        self, service_id: str, group_id: int, first: str, last: str
+    ) -> list[dict[str, Any]]:
+        """Every message of these days with a photo, video or voice, and what is here of it."""
+        with self.lock:
+            return [
+                {
+                    "root": archive.root,
+                    "service_id": archive.service_id,
+                    "group_id": archive.group_id,
+                    "message": message,
+                    "kind": archive.kinds[message["id"]],
+                    "original": f"{message['id']}_file" in archive.media,
+                    "small": str(message["id"]) in archive.small,
+                }
+                for archive, message, _ in self._between(service_id, group_id, first, last)
+                if message.get("file")
+            ]
+
+    def find(
+        self, service_id: str, group_id: int, message_id: int
+    ) -> tuple[GroupArchive, dict[str, Any]]:
+        with self.lock:
+            archive = self._archive(service_id, group_id)
+            for message in archive.messages:
+                if message["id"] == message_id:
+                    return archive, message
+        raise DownloadError("找不到这条消息")
 
     # -- changes -----------------------------------------------------------
 
@@ -437,17 +583,16 @@ class MessageLibrary:
         message_id: int,
         translator: Callable[[str], str],
     ) -> str:
-        with self.lock:
-            archive = self._archive(service_id, group_id)
-            message = next((m for m in archive.messages if m["id"] == message_id), None)
-        if message is None:
-            raise DownloadError("找不到这条消息")
+        archive, message = self.find(service_id, group_id, message_id)
         original = str(message.get("text") or "").strip()
         if not original:
             raise DownloadError("这条消息没有文字")
         translation = translator(original)
         path = archive.root / "metadata" / f"{message_id}.json"
-        atomic_write_json(path, load_json(path) | {"translation_zh": translation})
+        if path.is_file():
+            atomic_write_json(path, load_json(path) | {"translation_zh": translation})
+        else:
+            History(archive.root).add([message | {"translation_zh": translation}])
         return translation
 
     # -- avatars -----------------------------------------------------------

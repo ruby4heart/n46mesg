@@ -1,0 +1,626 @@
+"""Collects the whole history of every subscription and looks things up by date.
+
+Uses the account that is signed in to the program.  Texts always go into the
+small store of history.py.  Pictures, videos and voices stay on the site until
+they are looked at, and are only kept where the user asks for it.
+"""
+
+from __future__ import annotations
+
+import io
+import os
+import shutil
+import threading
+import time
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Iterable
+
+from history import History, day_end, day_start, japan_day
+from library import MessageLibrary
+from nogizaka_downloader import (
+    MEDIA_KEYS,
+    SERVICE_PROFILES,
+    ApiClient,
+    Archive,
+    DownloadError,
+    atomic_write_json,
+    format_timestamp,
+    get_service_profile,
+    load_json,
+    media_candidates,
+    message_sort_key,
+    next_timestamp,
+    parse_timestamp,
+    visible_groups,
+)
+
+
+BEGINNING = "2016-01-01T00:00:00Z"  # before either site had messages
+REPEAT_SECONDS = 6 * 3600
+RETRY_SECONDS = 10 * 60
+PAGE_PAUSE_SECONDS = 0.35
+ADDRESS_SECONDS = 10 * 60  # how long an address of the site is trusted
+ADDRESS_LIMIT = 4000
+SEEN_BYTES = 32 * 1024 * 1024
+PREVIEW_FILES = 6
+SMALL_EDGE = 1280
+SMALL_QUALITY = 80
+KIND_NAMES = {"photo": "照片", "audio": "语音", "video": "视频"}
+
+
+def shrink(data: bytes) -> bytes:
+    """A copy of a photo that fills a screen but not the disk."""
+    from PIL import Image, ImageOps
+
+    with Image.open(io.BytesIO(data)) as picture:
+        colours = picture.info.get("icc_profile")
+        picture.draft("RGB", (SMALL_EDGE, SMALL_EDGE))
+        picture = ImageOps.exif_transpose(picture)
+        picture.thumbnail((SMALL_EDGE, SMALL_EDGE))
+        if picture.mode != "RGB":
+            layer = picture.convert("RGBA")
+            picture = Image.new("RGB", layer.size, "white")
+            picture.paste(layer, mask=layer.getchannel("A"))
+        buffer = io.BytesIO()
+        picture.save(
+            buffer, "JPEG", quality=SMALL_QUALITY, optimize=True, progressive=True,
+            icc_profile=colours,
+        )
+    small = buffer.getvalue()
+    return data if data.startswith(b"\xff\xd8") and len(data) <= len(small) else small
+
+
+def directory_size(directory: Path) -> int:
+    try:
+        return sum(entry.stat().st_size for entry in os.scandir(directory) if entry.is_file())
+    except OSError:
+        return 0
+
+
+class Cancelled(Exception):
+    pass
+
+
+class Organizer:
+    def __init__(
+        self,
+        *,
+        library: MessageLibrary,
+        state_path: Path,
+        preview_root: Path,
+        token: Callable[[str], str],
+        client: Callable[[str, str, int], ApiClient],
+        roots: Callable[[str, int], list[Path]],
+        subscribed: Callable[[str], set[int]],
+        fetch: Callable[[str], tuple[bytes, str]],
+    ) -> None:
+        self.library = library
+        self.state_path = state_path
+        self.preview_root = preview_root
+        self.token = token
+        self.client = client
+        self.roots = roots
+        self.subscribed = subscribed
+        self.fetch = fetch
+        self.lock = threading.RLock()
+        self.wake = threading.Event()
+        self.stopping = threading.Event()
+        self.cancelled = threading.Event()
+        self.thread: threading.Thread | None = None
+        self.next_run = 0.0
+        self.orders: list[dict[str, Any]] = []
+        self.job: dict[str, Any] | None = None
+        self.last: dict[str, dict[str, Any]] = {}  # by kind of job
+        self.unfinished = False
+        self.addresses: OrderedDict[tuple[str, int, int], tuple[float, dict[str, str]]] = (
+            OrderedDict()
+        )
+        self.address_locks: dict[tuple[str, int], threading.Lock] = {}
+        self.seen: OrderedDict[str, tuple[bytes, str]] = OrderedDict()
+
+    # -- settings ----------------------------------------------------------
+
+    def _settings(self) -> dict[str, Any]:
+        try:
+            data = load_json(self.state_path)
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _save_settings(self, **values: Any) -> None:
+        with self.lock:
+            atomic_write_json(self.state_path, self._settings() | values)
+
+    @property
+    def enabled(self) -> bool:
+        return self._settings().get("enabled") is True
+
+    def set_enabled(self, enabled: bool) -> None:
+        self._save_settings(enabled=enabled)  # a run that is going on looks at this
+        if enabled:
+            self._run_now()
+
+    # -- the worker --------------------------------------------------------
+
+    def start(self) -> None:
+        with self.lock:
+            if self.thread and self.thread.is_alive():
+                return
+            self.stopping.clear()
+            self.next_run = time.monotonic() + self._rest()
+            self.thread = threading.Thread(
+                target=self._loop, name="sakamichimsg-organizer", daemon=True
+            )
+            self.thread.start()
+
+    def _rest(self) -> float:
+        """Seconds until the next run, counted from the last complete one."""
+        try:
+            finished = parse_timestamp(str(self._settings()["finished_at"]))
+        except (KeyError, ValueError):
+            return 0.0
+        age = (datetime.now(tz=timezone.utc) - finished).total_seconds()
+        return max(0.0, REPEAT_SECONDS - max(0.0, age))
+
+    def _run_now(self) -> None:
+        self.start()
+        self.next_run = 0.0
+        self.wake.set()
+
+    def stop(self) -> None:
+        self.stopping.set()
+        self.wake.set()
+        if self.thread:
+            self.thread.join(10)
+        self.release()
+
+    def cancel(self) -> None:
+        """Keep no more media.  What is there already stays."""
+        with self.lock:
+            self.orders.clear()
+            self.cancelled.set()
+
+    def signed_in(self) -> None:
+        """Go on with what could not be read without a valid sign-in."""
+        if self.enabled and self.unfinished:
+            self._run_now()
+
+    def _loop(self) -> None:
+        while not self.stopping.is_set():
+            self._serve_orders()
+            if self.enabled and time.monotonic() >= self.next_run:
+                self.next_run = time.monotonic() + REPEAT_SECONDS
+                self.unfinished = False
+                self._work(self._organize_all, {"kind": "messages"})
+            else:
+                due = self.next_run - time.monotonic() if self.enabled else REPEAT_SECONDS
+                self.wake.wait(max(1.0, due))
+                self.wake.clear()
+
+    def _serve_orders(self) -> None:
+        """Somebody is waiting for these, so they also go in between two pages."""
+        interrupted = self.job
+        while True:
+            with self.lock:
+                if not self.orders:
+                    return
+                order = self.orders.pop(0)
+                self.cancelled.clear()
+            self._work(self._cache_media, order)
+            self.job = interrupted
+
+    def _work(self, run: Callable[[dict[str, Any]], None], job: dict[str, Any]) -> None:
+        self.job = job
+        job.update(done=0, total=0, saved=0, problems=[])
+        try:
+            run(job)
+            job["state"] = "partly" if job["problems"] else "done"
+        except Cancelled:
+            job["state"] = "cancelled"
+        except Exception as exc:  # the worker has to survive whatever a site answers
+            if job["kind"] == "messages":
+                self._retry_soon(exc)
+            job["state"] = "failed"
+            job["problems"].append(str(exc))
+            print(f"整理消息时出错：{exc}")
+        finally:
+            job["finished_at"] = format_timestamp(datetime.now(tz=timezone.utc))
+            with self.lock:
+                self.last[job["kind"]], self.job = job, None
+
+    def _retry_soon(self, reason: Exception) -> None:
+        if "HTTP 403" not in str(reason):  # that will not change by itself
+            self.unfinished = True
+            self.next_run = min(self.next_run, time.monotonic() + RETRY_SECONDS)
+
+    def _pause(self) -> None:
+        self.stopping.wait(PAGE_PAUSE_SECONDS)
+        self._serve_orders()
+        if self.stopping.is_set() or not self.enabled:
+            raise Cancelled
+
+    # -- every message -----------------------------------------------------
+
+    def _root(self, service_id: str, group_id: int) -> Path:
+        roots = self.roots(service_id, group_id)
+        return next((root for root in roots if root.is_dir()), roots[0])
+
+    def _groups(self, service_id: str, token: str) -> list[dict[str, Any]]:
+        """Members whose messages this account may read."""
+        groups = visible_groups(self.client(token, service_id, 0).groups())
+        return [group for group in groups if isinstance(group.get("subscription"), dict)]
+
+    def _organize_all(self, job: dict[str, Any]) -> None:
+        work = []
+        for service_id, profile in SERVICE_PROFILES.items():
+            token = self.token(service_id)
+            if not token:
+                continue
+            try:
+                work += [(service_id, group) for group in self._groups(service_id, token)]
+            except DownloadError as exc:
+                job["problems"].append(f"{profile.name}：{exc}")
+                self._retry_soon(exc)
+        if not work and not job["problems"]:
+            raise DownloadError("请先登录乃木坂46或日向坂46的 Message 账号")
+        job["total"] = len(work)
+        for service_id, group in work:
+            self._pause()
+            job.update(member=group["name"], month="")
+            try:
+                self._organize(job, service_id, group)
+            except DownloadError as exc:
+                job["problems"].append(f"{group['name']}：{exc}")
+                self._retry_soon(exc)  # and go on where it stopped
+            job["done"] += 1
+        if not self.unfinished:
+            self._save_settings(finished_at=format_timestamp(datetime.now(tz=timezone.utc)))
+
+    def _organize(self, job: dict[str, Any], service_id: str, group: dict[str, Any]) -> None:
+        group_id = int(group["id"])
+        history = History(self._root(service_id, group_id))
+        self._introduce(service_id, group, history.root)
+        cursor = str(history.state().get("cursor") or BEGINNING)
+        while True:
+            # The token is renewed about once an hour, which may be in between.
+            client = self.client(self.token(service_id), service_id, group_id)
+            data = client.timeline(cursor)
+            page = self._page(data)
+            job["saved"] += self._keep(service_id, history, page)
+            updated = [str(item["updated_at"]) for item in page if item.get("updated_at")]
+            if len(page) < client.config.count or not updated:
+                queried = data.get("queried_at")
+                if isinstance(queried, str) and queried:
+                    history.save_state(cursor=max(cursor, queried, key=parse_timestamp))
+                elif updated:
+                    history.save_state(cursor=next_timestamp(max(updated)))
+                return
+            following = next_timestamp(max(updated, key=parse_timestamp))
+            if parse_timestamp(following) <= parse_timestamp(cursor):
+                return
+            cursor = following
+            history.save_state(cursor=cursor)
+            job["month"] = japan_day(message_sort_key(page[-1])[0])[:7]
+            self._pause()
+
+    def _introduce(self, service_id: str, group: dict[str, Any], root: Path) -> None:
+        """Name and picture, without which the member would only be a number."""
+        if not (root / "group.json").is_file():
+            group_id = int(group["id"])
+            members = self.client(self.token(service_id), service_id, group_id).members()
+            Archive(root, group_id).save_group_info(group, members)
+
+    @staticmethod
+    def _page(data: dict[str, Any]) -> list[dict[str, Any]]:
+        messages = data.get("messages", [])
+        if not isinstance(messages, list):
+            raise DownloadError("官网返回的消息格式异常")
+        return [
+            item for item in messages if isinstance(item, dict) and isinstance(item.get("id"), int)
+        ]
+
+    def _keep(self, service_id: str, history: History, page: list[dict[str, Any]]) -> int:
+        self._remember(service_id, history.root, page)
+        directory = history.root / "metadata"
+        return history.add(
+            item for item in page if not (directory / f"{item['id']}.json").is_file()
+        )
+
+    # -- one day -----------------------------------------------------------
+
+    def day_is_complete(self, service_id: str, day: str, group_id: int = 0) -> bool:
+        """Whether everything that was sent on this day is on this computer.
+
+        Members without a subscription cannot be asked for and do not count.
+        """
+        members = self.subscribed(service_id)
+        histories = [
+            History(root)
+            for root in self.library.roots(service_id, group_id)
+            if not members or int(root.name.rpartition("-")[2]) in members
+        ]
+        return bool(histories) and all(history.covers(day) for history in histories)
+
+    def look_up(self, service_id: str, day: str, group_id: int = 0) -> dict[str, Any]:
+        """Ask the site for everything that was sent on one day.
+
+        It can only be asked for changes since a moment.  A message that was
+        changed on a later day is therefore left to the run through everything.
+        """
+        service = get_service_profile(service_id)
+        start, end = day_start(day), day_end(day)
+        if start > datetime.now(tz=timezone.utc):
+            raise DownloadError("这一天还没有到")
+        token = self.token(service.service_id)
+        if not token:
+            raise DownloadError(f"请先登录{service.name}")
+        groups = [
+            group
+            for group in self._groups(service.service_id, token)
+            if not group_id or group["id"] == group_id
+        ]
+        if not groups:
+            raise DownloadError("没有订阅，只能看已经保存在这台电脑上的消息")
+        found, problems = 0, []
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            jobs = {
+                workers.submit(self._look_up, token, service.service_id, group, start, end): group
+                for group in groups
+            }
+            for job in as_completed(jobs):
+                try:
+                    found += job.result()
+                except DownloadError as exc:
+                    problems.append(f"{jobs[job]['name']}：{exc}")
+        return {"members": len(groups), "found": found, "problems": problems}
+
+    def _look_up(
+        self, token: str, service_id: str, group: dict[str, Any], start: datetime, end: datetime
+    ) -> int:
+        group_id = int(group["id"])
+        history = History(self._root(service_id, group_id))
+        client = self.client(token, service_id, group_id)
+        cursor = format_timestamp(start)
+        found = 0
+        while True:
+            page = self._page(client.timeline(cursor))
+            wanted = [
+                item
+                for item in page
+                if start <= parse_timestamp(message_sort_key(item)[0]) < end
+            ]
+            if wanted:
+                self._introduce(service_id, group, history.root)
+                self._keep(service_id, history, wanted)
+                found += len(wanted)
+            updated = [str(item["updated_at"]) for item in page if item.get("updated_at")]
+            if len(page) < client.config.count or not updated:
+                break
+            cursor = next_timestamp(max(updated, key=parse_timestamp))
+            if parse_timestamp(cursor) >= end:
+                break
+        if end <= datetime.now(tz=timezone.utc) and history.root.is_dir():
+            history.add_day(f"{start:%Y-%m-%d}")
+        return found
+
+    # -- media that is not on this computer --------------------------------
+
+    def _remember(self, service_id: str, root: Path, page: Iterable[dict[str, Any]]) -> None:
+        """Addresses of media are signed and expire; they are never saved."""
+        group_id = int(root.name.rpartition("-")[2])
+        with self.lock:
+            for message in page:
+                urls = dict(media_candidates(message))
+                if urls:
+                    key = (service_id, group_id, message["id"])
+                    self.addresses[key] = (time.monotonic(), urls)
+                    self.addresses.move_to_end(key)
+            while len(self.addresses) > ADDRESS_LIMIT:
+                self.addresses.popitem(last=False)
+
+    def _address(
+        self, service_id: str, root: Path, group_id: int, message: dict[str, Any], key: str
+    ) -> str:
+        """A fresh address, which is valid for every message around it as well."""
+        wanted = (service_id, group_id, message["id"])
+
+        def known() -> str:
+            with self.lock:
+                stored, urls = self.addresses.get(wanted, (0.0, {}))
+            return urls.get(key, "") if time.monotonic() - stored < ADDRESS_SECONDS else ""
+
+        with self.lock:
+            asking = self.address_locks.setdefault((service_id, group_id), threading.Lock())
+        with asking:
+            if not known():
+                token = self.token(service_id)
+                if not token:
+                    raise DownloadError(
+                        f"没有缓存这个文件，登录{get_service_profile(service_id).name}后才能查看"
+                    )
+                moment = str(message.get("updated_at") or message.get("published_at") or "")
+                client = self.client(token, service_id, group_id)
+                self._remember(service_id, root, self._page(client.timeline(moment)))
+            if not known():
+                raise DownloadError("官网上已经找不到这个文件")
+            return known()
+
+    def media(
+        self, service_id: str, group_id: int, message_id: int, key: str, *, original: bool = False
+    ) -> Path | tuple[bytes, str]:
+        """A file to show: from this computer if possible, otherwise from the site."""
+        if key not in MEDIA_KEYS:
+            raise DownloadError("文件类型无效")
+        service_id = get_service_profile(service_id).service_id
+        archive, message = self.library.find(service_id, group_id, message_id)
+        if name := archive.media.get(f"{message_id}_{key}"):
+            return archive.root / "media" / name
+        small = archive.small.get(str(message_id)) if key == "file" else ""
+        if small and not original:
+            return archive.root / "small" / small
+        if not message.get(key):
+            raise DownloadError("这条消息没有文件")
+        try:
+            address = self._address(service_id, archive.root, group_id, message, key)
+            if key == "file" and archive.kinds[message_id] != "photo":
+                return self._preview(service_id, group_id, message_id, address)
+            return self._see(f"{service_id}/{group_id}/{message_id}_{key}", address)
+        except DownloadError:
+            if small:
+                return archive.root / "small" / small
+            raise
+
+    def _see(self, name: str, address: str) -> tuple[bytes, str]:
+        """Pictures just looked at stay in memory for as long as the window is open."""
+        with self.lock:
+            if name in self.seen:
+                self.seen.move_to_end(name)
+                return self.seen[name]
+        found = self.fetch(address)
+        with self.lock:
+            self.seen[name] = found
+            while sum(len(data) for data, _ in self.seen.values()) > SEEN_BYTES:
+                self.seen.popitem(last=False)
+        return found
+
+    def _preview(self, service_id: str, group_id: int, message_id: int, address: str) -> Path:
+        """A player jumps around in a recording, which needs a file; only a few are kept."""
+        stem = self.preview_root / f"{service_id}-{group_id}-{message_id}"
+        with self.lock:
+            asking = self.address_locks.setdefault((str(stem), 0), threading.Lock())
+        with asking:
+            for path in self.preview_root.glob(f"{stem.name}.*"):
+                if path.suffix != ".part":
+                    return path
+            old = sorted(self.preview_root.glob("*"), key=lambda path: path.stat().st_mtime)
+            for path in old[: max(0, len(old) - PREVIEW_FILES + 1)]:
+                try:
+                    path.unlink()
+                except OSError:
+                    pass  # still being played
+            return self.client("", service_id, group_id).download(address, stem)
+
+    def release(self) -> None:
+        """Forget what was only kept for a window that has been closed."""
+        with self.lock:
+            self.seen.clear()
+            self.addresses.clear()
+        shutil.rmtree(self.preview_root, ignore_errors=True)
+
+    # -- media to keep -----------------------------------------------------
+
+    def _missing(self, order: dict[str, Any]) -> list[dict[str, Any]]:
+        photo = order.get("photo", "")
+        if photo not in {"", "small", "original"}:
+            raise DownloadError("照片大小无效")
+        wanted = []
+        ids = set(order.get("ids") or ())
+        for item in self.library.media_between(
+            order["service_id"], order["group_id"], order["first"], order["last"]
+        ):
+            if item["original"] or (ids and item["message"]["id"] not in ids):
+                continue
+            if item["kind"] == "photo":
+                if photo == "original" or (photo == "small" and not item["small"]):
+                    wanted.append(item)
+            elif order.get(item["kind"]):
+                wanted.append(item)
+        return wanted
+
+    def media_plan(self, order: dict[str, Any]) -> dict[str, Any]:
+        """What the user could choose to keep for these days."""
+        everything = order | {"photo": "original", "audio": True, "video": True}
+        items = self._missing(everything)
+        counts = {kind: sum(item["kind"] == kind for item in items) for kind in KIND_NAMES}
+        small = sum(item["kind"] == "photo" and item["small"] for item in items)
+        return {"missing": counts, "small_missing": counts["photo"] - small}
+
+    def order_media(self, order: dict[str, Any]) -> dict[str, Any]:
+        if not self._missing(order):
+            raise DownloadError("选中的内容都已经缓存好了")
+        with self.lock:
+            self.orders.append({"kind": "media", **order})
+        self.start()
+        self.wake.set()
+        return self.status()
+
+    def _cache_media(self, job: dict[str, Any]) -> None:
+        items = self._missing(job)
+        job["total"] = len(items)
+        failures = 0
+        # Neighbours share an answer of the site, so one member comes after the other.
+        with ThreadPoolExecutor(max_workers=3) as workers:
+            for start in range(0, len(items), 12):
+                part = items[start : start + 12]
+                for item, result in zip(part, workers.map(lambda i: self._cache(i, job), part)):
+                    job["done"] += 1
+                    if isinstance(result, int):
+                        job["saved"] += result
+                    else:
+                        failures += 1
+                        reason = result
+        if failures:
+            job["problems"].append(f"{failures} 个文件没有缓存成功：{reason}")
+
+    def _cache(self, item: dict[str, Any], job: dict[str, Any]) -> int | str:
+        """Returns the size of the new file, or why there is none."""
+        if self.cancelled.is_set() or self.stopping.is_set():
+            raise Cancelled
+        root, message = item["root"], item["message"]
+        service_id, group_id = item["service_id"], item["group_id"]
+        small = item["kind"] == "photo" and job["photo"] == "small"
+        try:
+            address = self._address(service_id, root, group_id, message, "file")
+            if small:
+                data = shrink(self.fetch(address)[0])
+                path = root / "small" / f"{message['id']}.jpg"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                temporary = path.with_suffix(".jpg.part")
+                temporary.write_bytes(data)
+                temporary.replace(path)
+                return len(data)
+            client = self.client("", service_id, group_id)
+            path = client.download(address, root / "media" / f"{message['id']}_file")
+            if item["kind"] == "video" and message.get("thumbnail"):
+                still = self._address(service_id, root, group_id, message, "thumbnail")
+                client.download(still, root / "media" / f"{message['id']}_thumbnail")
+            for old in (root / "small").glob(f"{message['id']}.*"):
+                old.unlink(missing_ok=True)
+            return path.stat().st_size
+        except (DownloadError, OSError, ValueError) as exc:
+            return str(exc)
+
+    def clear_small(self, service_id: str, group_id: int = 0) -> int:
+        """Delete reduced photos.  Originals are never touched."""
+        freed = 0
+        for root in self.library.roots(service_id, group_id):
+            for path in (root / "small").glob("*.*"):
+                size = path.stat().st_size
+                path.unlink(missing_ok=True)
+                freed += size
+        return freed
+
+    # -- report ------------------------------------------------------------
+
+    def status(self) -> dict[str, Any]:
+        with self.lock:
+            settings = self._settings()
+            return {
+                "enabled": settings.get("enabled") is True,
+                "finished_at": str(settings.get("finished_at") or ""),
+                "job": dict(self.job) if self.job else None,
+                "waiting": len(self.orders),
+                "last": {kind: dict(job) for kind, job in self.last.items()},
+            }
+
+    def storage(self, service_id: str) -> dict[str, int]:
+        roots = self.library.roots(service_id)
+        return {
+            "text": sum(directory_size(root / "history") for root in roots),
+            "archive": sum(directory_size(root / "metadata") for root in roots),
+            "small": sum(directory_size(root / "small") for root in roots),
+            "original": sum(directory_size(root / "media") for root in roots),
+        }

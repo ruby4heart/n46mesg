@@ -445,6 +445,8 @@ input[type="checkbox"]:checked::after {
 .video-wrap .media-open { width: 100%; height: 100%; }
 .letter .play-mark, .letter .no-audio { pointer-events: none; }
 
+.letter .media-open.blank { display: grid; place-items: center; padding: 20px; color: #7d8790; font-size: 12px; }
+
 .picking .letter { padding-left: 34px; }
 .picking .letter::before { content: ""; box-sizing: border-box; position: absolute; left: 0; top: 17px; width: 22px; height: 22px; border: 1.5px solid #b9afbf; border-radius: 50%; background: #fff; }
 .picking .letter.picked::before { border: 7px solid var(--accent); background: #fff; }
@@ -461,6 +463,41 @@ input[type="checkbox"]:checked::after {
 .seek:focus-visible { outline: 2px solid var(--accent); }
 .seek::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--seek, var(--accent)) var(--played, 0%), var(--seek-rest, var(--tint-line)) 0); }
 .seek::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; background: var(--seek, var(--accent)); }
+
+/* ---------- by date ---------- */
+
+.days-scroll { flex: 1; min-height: 0; padding: 0 14px 16px; overflow-y: auto; }
+.month-head { display: flex; align-items: center; gap: 4px; margin: 10px 0 6px; }
+.month-head select { flex: 1 1 78px; width: 0; min-width: 0; padding-left: 9px; padding-right: 20px; background-position: right 4px center; white-space: nowrap; }
+.month-head #daysMonth { flex-basis: 60px; }
+.month-head .icon-button { flex: none; width: 26px; }
+.month-head .icon-button:disabled, .chat-head .icon-button:disabled { opacity: .35; }
+.month-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+.month-grid i { color: var(--muted); font-size: 12px; font-style: normal; line-height: 24px; text-align: center; }
+.month-grid button { height: 32px; border-radius: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.month-grid button:disabled { color: #c3bcc8; }
+.month-grid .has { font-weight: 600; color: var(--accent-dark); }
+.month-grid .h1 { background: color-mix(in srgb, var(--accent) 10%, #fff); }
+.month-grid .h2 { background: color-mix(in srgb, var(--accent) 20%, #fff); }
+.month-grid .h3 { background: color-mix(in srgb, var(--accent) 32%, #fff); }
+.month-grid .h4 { background: color-mix(in srgb, var(--accent) 46%, #fff); }
+.month-grid .today { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.month-grid button:hover:enabled { background: var(--tint-line); }
+.month-grid button[aria-pressed="true"] { background: var(--accent) !important; color: #fff; }
+.month-total { margin: 8px 2px 14px; color: var(--muted); font-size: 12px; }
+.organizer { padding: 14px; border-radius: 12px; background: #fff; }
+.organizer:empty { display: none; }
+.organizer p { margin-top: 4px; color: var(--muted); font-size: 12px; white-space: pre-line; overflow-wrap: anywhere; }
+.organizer .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.organizer .btn { min-height: 32px; padding: 0 12px; font-size: 13px; }
+.meter { height: 4px; margin-top: 10px; overflow: hidden; border-radius: 2px; background: var(--tint-line); }
+.meter i { display: block; height: 100%; border-radius: 2px; background: var(--accent); transition: width .3s; }
+.day-line { display: block; margin: 6px auto 20px; padding: 3px 14px; border-radius: 13px; background: var(--tint); color: var(--accent-dark); font-size: 12px; }
+.day-line:hover { background: var(--tint-line); }
+#dayLetters .empty-note { max-width: 420px; margin: 60px auto 0; }
+.chat-head .btn { min-height: 34px; padding: 0 14px; font-size: 13px; }
+.choices { display: grid; gap: 10px; margin: 12px 0; }
+.choice { display: flex; align-items: center; gap: 10px; }
 
 /* ---------- album ---------- */
 

@@ -13,7 +13,7 @@ const NICKNAME_STORAGE = "sakamichimsg-nickname";
 const TIMELINE_PAGE = 40;
 const ALBUM_PAGE = 90;
 const COVER_PICTURES = 5;
-const PAGE_KEYS = ["home", "messages", "album", "blog", "studio", "settings"];
+const PAGE_KEYS = ["home", "messages", "album", "blog", "studio", "settings", "days"];
 const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 
 const $ = (id) => document.getElementById(id);
@@ -177,6 +177,7 @@ function goTo(page, tab = "") {
   shadeButtons();
   if (page === "home") void renderHome();
   if (page === "album") void openAlbum();
+  if (page === "days") void openDays();
   if (page === "blog") void refreshBlogShelf();
   if (page === "messages" && app.chat) markChatRead();
 }
@@ -193,6 +194,7 @@ function setWorld(world) {
   $("worldName").textContent = WORLDS[world].name;
   if (!changed) return;
   closeChat();
+  resetDays();
   app.album = null;
   if (els.messageService.value !== world) {
     els.messageService.value = world;
@@ -201,6 +203,7 @@ function setWorld(world) {
   renderMembers();
   if (app.page === "home") void renderHome();
   if (app.page === "album") void openAlbum();
+  if (app.page === "days") void openDays();
 }
 
 /* The window buttons float on whatever is below them. */
@@ -534,7 +537,7 @@ async function loadTimeline(options = {}) {
     const data = await localApi(timelineQuery(chat, options));
     if (chat !== app.chat) return;
     chat.messages = data.messages;
-    chat.senders = data.members || {};
+    chat.senders = { [chat.member.group_id]: data.members || {} };
     chat.hasOlder = data.has_older;
     chat.hasNewer = data.has_newer;
     drawTimeline();
@@ -623,27 +626,66 @@ function drawTimeline() {
   } else if (!chat.hasOlder) {
     nodes.push(h("p", { class: "timeline-note" }, chat.query ? "以上是全部结果" : "本机保存的最早一条"));
   }
-  nodes.push(...chat.messages.map(letterNode));
+  nodes.push(...chat.messages.map((message) => letterNode(message, chat)));
   timeline.replaceChildren(...nodes);
   $("toLatest").hidden = !chat.hasNewer;
 }
 
-/* The Message site's own layout, the same one that the studio exports. */
-function letterNode(message) {
-  const chat = app.chat;
-  const sender = chat.senders[message.member_id] || {};
-  const name = sender.name || chat.member.name;
+/* Who sent it: in a group chat that is one of several people. */
+function senderOf(message, view) {
+  const member = view.member || memberName(message) || {};
+  const sender = view.senders[message.group_id]?.[message.member_id] || {};
+  return { name: sender.name || member.name || "", avatar_url: sender.avatar_url || member.avatar_url || "" };
+}
+
+/* Photos that are still on the site: the small picture at once, the real one
+   as soon as somebody stops to look at it. */
+const letterPicture = (message) => (message.cached ? message.file_url : message.thumbnail_url || message.file_url);
+const lookedAt = new IntersectionObserver((entries) => {
+  for (const { target, isIntersecting } of entries) {
+    window.clearTimeout(target.waiting);
+    if (isIntersecting) target.waiting = window.setTimeout(() => void sharpen(target), 500);
+  }
+});
+
+function fitLikeOriginal(image, url) {
+  const scale = Math.min(268 / image.naturalWidth, 360 / image.naturalHeight);
+  image.style.width = `${Math.round(image.naturalWidth * scale)}px`;
+  image.dataset.original = url;
+  lookedAt.observe(image);
+}
+
+async function sharpen(image) {
+  lookedAt.unobserve(image);
+  const original = h("img", { class: "media-img", alt: "", src: image.dataset.original });
+  try {
+    await original.decode();
+    image.replaceWith(original);
+  } catch { /* the small one stays */ }
+}
+
+function redrawLetters() {
+  const [box, draw] = app.page === "days" ? [$("dayLetters"), drawDay] : [$("timeline"), drawTimeline];
+  const position = box.scrollTop;
+  draw();
+  box.scrollTop = position;
+}
+
+/* The Message site's own layout, the same one that the studio exports.
+   `view` is the open chat, or a day with the messages of several members. */
+function letterNode(message, view) {
+  const { name, avatar_url: face } = senderOf(message, view);
   const kind = message.type === "text" ? "text" : message.type === "audio" ? "audio" : "media";
   const bubble = h("div", { class: `bubble ${kind} selectable` });
   if (message.type === "photo") {
-    bubble.append(mediaButton(message, "放大照片", message.file_url));
+    bubble.append(mediaButton(message, "放大照片", letterPicture(message)));
   } else if (message.type === "video") {
     bubble.append(h("div", { class: "video-wrap" },
       mediaButton(message, "播放视频", message.thumbnail_url),
       h("span", { class: "play-mark" }),
       message.silent ? h("span", { class: "no-audio" }, "↘ 此视频无音频") : null));
   } else if (message.type === "audio") {
-    bubble.append(messageAudio(message.file_url));
+    bubble.append(messageAudio(message));
   }
   const paragraphs = textParagraphs(message);
   if (kind === "text") bubble.append(...paragraphs);
@@ -656,9 +698,9 @@ function letterNode(message) {
       openMenu(letterMenu(message), place.left, place.bottom + 4);
     }
   }, "...");
-  const picture = avatar(sender.avatar_url || chat.member.avatar_url, name);
+  const picture = avatar(face, name);
   picture.className = "msg-avatar";
-  const node = h("article", { "data-message": message.id, class: `msg letter ${chat.found === message.id ? "found" : ""} ${app.picked.has(message.id) ? "picked" : ""}` },
+  const node = h("article", { "data-message": message.id, class: `msg letter ${view.found === message.id ? "found" : ""} ${app.picked.has(message.id) ? "picked" : ""}` },
     picture,
     h("div", {},
       h("div", { class: "msg-head" },
@@ -672,8 +714,20 @@ function letterNode(message) {
 }
 
 function mediaButton(message, label, preview) {
-  return h("button", { type: "button", class: `media-open ${preview ? "" : "blank"}`, "aria-label": label, onclick: () => openChatMedia(message) },
-    preview ? h("img", { class: "media-img", src: preview, alt: "" }) : null);
+  const button = h("button", { type: "button", class: `media-open ${preview ? "" : "blank"}`, "aria-label": label, onclick: () => openChatMedia(message) });
+  if (!preview) return button;
+  const image = h("img", { class: "media-img", alt: "" });
+  if (!message.cached) image.loading = "lazy";
+  image.addEventListener("error", () => {
+    button.classList.add("blank");
+    button.replaceChildren(h("span", {}, message.cached ? "无法显示" : "没有缓存，登录后联网查看"));
+  }, { once: true });
+  if (message.type === "photo" && preview !== message.file_url) {
+    image.addEventListener("load", () => fitLikeOriginal(image, message.file_url), { once: true });
+  }
+  image.src = preview;
+  button.append(image);
+  return button;
 }
 
 /* "5/26 18:03" as on the Message site; older years are named. */
@@ -708,9 +762,7 @@ async function translateMessage(message, button = null) {
       service_id: message.service_id, group_id: message.group_id, message_id: message.id
     });
     message.translation_zh = data.translation_zh;
-    const position = $("timeline").scrollTop;
-    drawTimeline();
-    $("timeline").scrollTop = position;
+    redrawLetters();
   } catch (error) {
     toast(error.message, "error");
     if (button) button.disabled = false;
@@ -800,7 +852,6 @@ function pick(message, node) {
 }
 
 function sendToStudio(messages) {
-  const chat = app.chat;
   const ordered = [...messages].sort((a, b) => a.published_at.localeCompare(b.published_at) || a.id - b.id);
   const converted = ordered.map((message) => convertImportedMessage(
     message, textParagraphs(message).map((paragraph) => paragraph.textContent).join("\n\n")
@@ -809,9 +860,9 @@ function sendToStudio(messages) {
     toast("选中的消息没有可以放进图片的内容", "error");
     return;
   }
-  const sender = chat.senders[ordered[0].member_id] || {};
-  state.memberName = els.memberName.value = sender.name || chat.member.name;
-  state.avatarDataUrl = els.avatarPreview.src = sender.avatar_url || chat.member.avatar_url;
+  const sender = senderOf(ordered[0], app.page === "days" ? days.view : app.chat);
+  state.memberName = els.memberName.value = sender.name;
+  state.avatarDataUrl = els.avatarPreview.src = sender.avatar_url;
   state.messages = converted;
   resetEditor();
   renderAll();
@@ -867,8 +918,8 @@ function soundBar(url) {
 }
 
 /* The player of the Message site: a line to drag on, and a triangle below it. */
-function messageAudio(url) {
-  const audio = h("audio", { src: url, preload: "metadata" });
+function messageAudio(message) {
+  const audio = h("audio", { src: message.file_url, preload: message.cached ? "metadata" : "none" });
   const { button, seek, time } = transport(audio);
   button.className = "audio-play";
   time.className = "audio-time";
@@ -910,7 +961,7 @@ function mediaTile(message, open) {
 
 function openChatMedia(message) {
   if (app.picking) return;
-  const items = app.chat.messages.filter((item) => item.type === "photo" || item.type === "video");
+  const items = (app.page === "days" ? days.view : app.chat).messages.filter((item) => item.type === "photo" || item.type === "video");
   openViewer(items, items.indexOf(message));
 }
 
@@ -937,7 +988,8 @@ function openViewer(items, index) {
 
 function saveMedia(message) {
   const name = `${memberName(message)?.name || "message"}-${tokyo(message.published_at)?.day || ""}-${message.id}`;
-  saveFile(message.file_url, name + (/\.\w+$/.exec(message.file_url)?.[0] || ""));
+  const url = message.original_url || message.file_url;
+  saveFile(message.original_url ? `${url}?original=1` : url, name + (/\.\w+$/.exec(url)?.[0] || ""));
 }
 
 function closeViewer() {
@@ -1100,13 +1152,13 @@ function blogTime(value) {
 /* ---------- menus ---------- */
 
 function messageOf(id) {
-  const lists = [app.chat?.messages, app.viewer?.items, app.album?.items];
+  const lists = [app.page === "days" ? days.view?.messages : app.chat?.messages, app.viewer?.items, app.album?.items];
   return lists.flatMap((list) => list || []).find((message) => message.id === Number(id));
 }
 
 function mediaMenu(message) {
   const label = { photo: "保存照片", video: "保存视频", audio: "保存语音" }[message.type];
-  return label && message.file_url ? [{ label: `${label}…`, run: () => saveMedia(message) }] : [];
+  return label && message.file_url ? [{ label: `${label}…`, run: () => saveMedia(message) }, ...keepMenu(message)] : [];
 }
 
 function letterMenu(message) {
@@ -1119,7 +1171,7 @@ function letterMenu(message) {
     "-",
     ...mediaMenu(message),
     { label: "做成图片", run: () => sendToStudio([message]) },
-    { label: "挑几条做成图片", run: () => { startPicking(); app.picked.set(message.id, message); drawTimeline(); renderPicked(); } }
+    app.page === "days" ? { label: "在消息里查看", run: () => void openChat(memberName(message), message.id) } : { label: "挑几条做成图片", run: () => { startPicking(); app.picked.set(message.id, message); drawTimeline(); renderPicked(); } }
   ];
 }
 
@@ -1151,6 +1203,10 @@ function describeTarget(target) {
       { label: "在消息里查看", run: () => void openChat(memberName(message), message.id) },
       "-", ...mediaMenu(message)
     ];
+  }
+  if (target.closest("#dayLetters")) {
+    return [["both", "双语"], ["translation", "只看译文"], ["original", "只看原文"]]
+      .map(([mode, label]) => ({ label, checked: app.textMode === mode, run: () => setTextMode(mode) }));
   }
   if (target.closest("#textMode, #chatHead, #timeline") && app.chat) {
     return [
@@ -1212,7 +1268,7 @@ function setTextMode(mode) {
   localStorage.setItem(TEXT_MODE_STORAGE, mode);
   press($("textMode"), "mode", mode);
   renderMembers();
-  if (app.chat) drawTimeline();
+  if (app.chat || days.view) redrawLetters();
 }
 
 function locateViewed() {
@@ -1243,6 +1299,7 @@ function connectKeys() {
     else if (event.key.toLowerCase() === "f") {
       if (app.page === "messages" && app.chat) findInChat(true);
       else if (app.page === "messages") $("memberFilter").focus();
+      else if (app.page === "days") $("daysSearch").focus();
       else return;
     } else return;
     event.preventDefault();
@@ -1280,6 +1337,10 @@ function connectEvents() {
     if (app.chat?.hasNewer && timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 400) void loadNewer();
   }, { passive: true });
   $("toLatest").addEventListener("click", () => { app.chat.found = 0; void loadTimeline(); });
+  $("chatDays").addEventListener("click", () => {
+    const { member, messages } = app.chat;
+    openDaysOf(member, tokyo(messages.at(-1)?.published_at || Date.now()).day);
+  });
   $("chatHistory").addEventListener("click", () => void fetchHistory());
   $("chatSelect").addEventListener("click", () => (app.picking ? stopPicking() : startPicking()));
   $("selectCancel").addEventListener("click", stopPicking);
@@ -1309,11 +1370,13 @@ function connectEvents() {
   });
   $("startupSwitch").addEventListener("change", (event) => void setStartup(event.target.checked));
   connectQq();
+  connectDays();
   $("nickname").addEventListener("input", () => {
     app.nickname = $("nickname").value.trim();
     localStorage.setItem(NICKNAME_STORAGE, app.nickname);
     renderMembers();
     if (app.chat) drawTimeline();
+    if (days.view) drawDay();
   });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) markChatRead(); });
 }

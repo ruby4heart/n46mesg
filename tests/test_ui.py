@@ -8,6 +8,7 @@ BLOG_STUDIO = ROOT / "blog-studio"
 PAGE = (ROOT / "index.html").read_text(encoding="utf-8")
 TOOLS = (ROOT / "ui" / "tools.js").read_text(encoding="utf-8")
 APP = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+DAYS = (ROOT / "ui" / "days.js").read_text(encoding="utf-8")
 WIDGETS = (ROOT / "ui" / "widgets.js").read_text(encoding="utf-8")
 
 
@@ -43,6 +44,17 @@ class QqPageTests(unittest.TestCase):
     def test_startup_switch_is_only_shown_where_it_works(self):
         self.assertIn('id="startupSetting" hidden', PAGE)
         self.assertIn("startup.supported", function_body(APP, "renderStartup"))
+
+
+class DaysPageTests(unittest.TestCase):
+    def test_every_element_the_script_uses_is_on_the_page(self):
+        used = set(re.findall(r'\$\("(\w+)"\)', DAYS))
+        self.assertEqual({name for name in used if f'id="{name}"' not in PAGE}, set())
+        self.assertLess(PAGE.index("/ui/days.js"), PAGE.index("/ui/app.js"))
+
+    def test_a_day_looks_like_the_messages_of_a_member(self):
+        self.assertIn("letterNode(message, view)", function_body(DAYS, "drawDay"))
+        self.assertIn('class="timeline" id="dayLetters"', section("days"))
 
 
 class MessageServiceSelectionTests(unittest.TestCase):
@@ -225,7 +237,7 @@ class ManagementPanelTests(unittest.TestCase):
             self.assertEqual(sorted(re.findall(r'data-tab="(\w+)"', buttons)), sorted(panels))
 
     def test_nothing_falls_back_to_browser_dialogs(self):
-        for source in (TOOLS, APP, WIDGETS):
+        for source in (TOOLS, APP, DAYS, WIDGETS):
             self.assertNotRegex(source, r"(?<![\w.])(?:window\.)?(?:alert|confirm|prompt)\(")
 
     def test_no_control_opens_a_popup_drawn_by_the_browser(self):
@@ -235,7 +247,7 @@ class ManagementPanelTests(unittest.TestCase):
             self.assertNotIn("<datalist", page)
 
     def test_archived_text_is_never_inserted_as_markup(self):
-        self.assertNotIn("innerHTML", APP + WIDGETS)
+        self.assertNotIn("innerHTML", APP + DAYS + WIDGETS)
 
 
 class BlogRssUiTests(unittest.TestCase):

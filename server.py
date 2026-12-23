@@ -42,13 +42,13 @@ from nogizaka_downloader import (
     download_page_media,
     format_timestamp,
     get_service_profile,
-    load_json,
     next_timestamp,
     parse_timestamp,
     token_expiry,
     validate_token,
     visible_groups,
 )
+from organizer import Organizer
 from qq_bot import PLUGIN_NAME, QqBotQueue, message_parts, plugin_archive
 from secure_store import DPAPI_SECRET_MARKER, TokenStoreError, TokenVault
 from watcher import BackgroundWatcher, TranslationClient, WatchSettings
@@ -88,7 +88,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 DOWNLOAD_ROOT = ROOT / "downloads"
 LOCAL_CONFIG_PATH = ROOT / "config.local.json"
 TOKEN_VAULT = TokenVault(ROOT / "state" / "message-tokens.dpapi.json")
@@ -97,6 +97,9 @@ MAX_BODY_SIZE = 1024 * 1024
 MAX_IMPORT_MESSAGES = 2000
 MAX_MEDIA_BUNDLE_MESSAGES = 2000
 HISTORY_PAGE_SIZE = 200
+LIBRARY_MEDIA = re.compile(
+    r"/api/library/media/(?P<service>[a-z]+)/(?P<group>\d+)/(?P<id>\d+)_(?P<key>file|thumbnail)\.\w+"
+)
 # mimetypes asks the Windows registry, where other programs change these.
 PAGE_CONTENT_TYPES = {
     ".html": "text/html",
@@ -3041,6 +3044,7 @@ def connect_token(
     SESSION.connect(
         token, groups, service.service_id, background=token_source == "maintenance"
     )
+    ORGANIZER.signed_in()
     if WATCHER is not None:
         WATCHER.trigger()
     if TOKEN_MAINTENANCE is not None and token_source != "maintenance":
@@ -3061,6 +3065,7 @@ def connect_saved_account(service_id: str) -> bool:
         return False
     if not SESSION.account(service_id)[0]:
         SESSION.connect(token, groups, service_id, background=True)
+        ORGANIZER.signed_in()
     return True
 
 
@@ -3322,6 +3327,59 @@ def fetch_message_media(url: str) -> tuple[bytes, str]:
 
 
 LIBRARY = MessageLibrary(DOWNLOAD_ROOT, ROOT / "state" / "reader.json", fetch_message_media)
+ORGANIZER = Organizer(
+    library=LIBRARY,
+    state_path=ROOT / "state" / "organizer.json",
+    preview_root=ROOT / "state" / "preview",
+    token=lambda service_id: SESSION.account(service_id)[0],
+    client=lambda token, service_id, group_id: ApiClient(
+        make_config(token, group_id, None, service_id)
+    ),
+    roots=archive_roots,
+    subscribed=lambda service_id: {
+        int(group["id"])
+        for group in SESSION.account(service_id)[1]
+        if isinstance(group.get("subscription"), dict)
+    },
+    fetch=fetch_message_media,
+)
+
+
+def release_reader() -> None:
+    """Give back the memory that was only needed by a window."""
+    LIBRARY.release()
+    ORGANIZER.release()
+
+
+def query_day(params: dict[str, list[str]]) -> tuple[str, str, int]:
+    day = params.get("day", [""])[0]
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+        raise DownloadError("日期无效")
+    return params.get("service", [""])[0], day, int(params.get("group", ["0"])[0])
+
+
+def library_day(params: dict[str, list[str]]) -> dict[str, Any]:
+    service_id, day, group_id = query_day(params)
+    return LIBRARY.day(service_id, day, group_id) | {
+        "complete": ORGANIZER.day_is_complete(service_id, day, group_id)
+    }
+
+
+def media_order(values: dict[str, Any]) -> dict[str, Any]:
+    """Which files to keep, from the page."""
+    ids = values.get("ids") or []
+    if not isinstance(ids, list):
+        raise DownloadError("消息 ID 必须是数组")
+    return {
+        "service_id": get_service_profile(str(values.get("service_id", ""))).service_id,
+        "group_id": int(values.get("group_id") or 0),
+        "first": str(values.get("first") or ""),
+        "last": str(values.get("last") or "9999"),
+        "ids": [int(value) for value in ids],
+        "photo": str(values.get("photo") or ""),
+        "audio": values.get("audio") is True,
+        "video": values.get("video") is True,
+    }
 
 
 def library_overview() -> dict[str, Any]:
@@ -3361,9 +3419,15 @@ def queue_for_qq(service_id: str, group: dict[str, Any], message: dict[str, Any]
 
 def newest_for_qq(name: str) -> list[dict[str, str]]:
     """The newest message of a member whose name contains these characters."""
+    try:
+        return find_newest_for_qq(name)
+    finally:
+        LIBRARY.release()
+
+
+def find_newest_for_qq(name: str) -> list[dict[str, str]]:
     wanted = "".join(name.split()).casefold()
     members = [item for item in LIBRARY.overview({})["members"] if item["latest"]]
-    LIBRARY.release()
     if not members:
         return message_parts("电脑上还没有接收到任何消息。", None, "text")
     found = [item for item in members if wanted in "".join(item["name"].split()).casefold()]
@@ -3371,12 +3435,7 @@ def newest_for_qq(name: str) -> list[dict[str, str]]:
         names = "、".join(item["name"] for item in members)
         return message_parts(f"没有找到“{name}”。可以查询：{names}", None, "text")
     item = found[0]
-    latest = item["latest"]
-    paths = [
-        root / "metadata" / f"{latest['id']}.json"
-        for root in archive_roots(item["service_id"], item["group_id"])
-    ]
-    message = load_json(next(path for path in paths if path.is_file()))
+    _, message = LIBRARY.find(item["service_id"], item["group_id"], item["latest"]["id"])
     group = {"id": item["group_id"], "name": item["name"]}
     return qq_parts(item["service_id"], group, message, media=QQ_BOT.send_media)
 
@@ -3611,6 +3670,21 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, library_overview())
             elif parsed.path == "/api/library/messages":
                 self._json(HTTPStatus.OK, library_messages(parse_qs(parsed.query)))
+            elif parsed.path == "/api/library/calendar":
+                params = parse_qs(parsed.query)
+                days = LIBRARY.calendar(
+                    params.get("service", [""])[0], int(params.get("group", ["0"])[0])
+                )
+                self._json(HTTPStatus.OK, {"days": days})
+            elif parsed.path == "/api/library/day":
+                self._json(HTTPStatus.OK, library_day(parse_qs(parsed.query)))
+            elif match := LIBRARY_MEDIA.fullmatch(parsed.path):
+                self._send_library_media(match, original="original" in parse_qs(parsed.query))
+            elif parsed.path == "/api/organizer":
+                self._json(HTTPStatus.OK, ORGANIZER.status())
+            elif parsed.path == "/api/organizer/storage":
+                service_id = parse_qs(parsed.query).get("service", [""])[0]
+                self._json(HTTPStatus.OK, ORGANIZER.storage(service_id))
             elif parsed.path == "/api/qq":
                 self._json(HTTPStatus.OK, QQ_BOT.status())
             elif parsed.path == "/api/qq/plugin.zip":
@@ -3758,6 +3832,30 @@ class Handler(BaseHTTPRequestHandler):
                     int(body.get("message_id", 0)),
                 )
                 self._json(HTTPStatus.OK, {"translation_zh": translation})
+            elif parsed.path == "/api/library/look-up":
+                self._json(
+                    HTTPStatus.OK,
+                    ORGANIZER.look_up(
+                        str(body.get("service_id", "")),
+                        str(body.get("day", "")),
+                        int(body.get("group_id") or 0),
+                    ),
+                )
+            elif parsed.path == "/api/organizer":
+                if isinstance(body.get("enabled"), bool):
+                    ORGANIZER.set_enabled(body["enabled"])
+                if body.get("cancel") is True:
+                    ORGANIZER.cancel()
+                self._json(HTTPStatus.OK, ORGANIZER.status())
+            elif parsed.path == "/api/organizer/media/plan":
+                self._json(HTTPStatus.OK, ORGANIZER.media_plan(media_order(body)))
+            elif parsed.path == "/api/organizer/media":
+                self._json(HTTPStatus.ACCEPTED, ORGANIZER.order_media(media_order(body)))
+            elif parsed.path == "/api/organizer/clear":
+                freed = ORGANIZER.clear_small(
+                    str(body.get("service_id", "")), int(body.get("group_id") or 0)
+                )
+                self._json(HTTPStatus.OK, {"freed": freed})
             elif parsed.path == "/api/library/history":
                 self._json(
                     HTTPStatus.OK,
@@ -4302,11 +4400,23 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def _proxy_media(self, url: str) -> None:
-        data, content_type = fetch_message_media(url)
+        self._send_media(*fetch_message_media(url), "private, max-age=300")
+
+    def _send_library_media(self, match: re.Match[str], *, original: bool) -> None:
+        found = ORGANIZER.media(
+            match["service"], int(match["group"]), int(match["id"]), match["key"], original=original
+        )
+        if isinstance(found, Path):
+            self._send_file(found)
+        else:
+            # Not for the cache of the web view, which would fill the disk unasked.
+            self._send_media(*found, "no-store")
+
+    def _send_media(self, data: bytes, content_type: str, caching: str) -> None:
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "private, max-age=300")
+        self.send_header("Cache-Control", caching)
         self.end_headers()
         self.wfile.write(data)
 
@@ -4365,9 +4475,12 @@ class LocalService:
         console.management_url = self.url
         console.start()
         get_token_maintenance().start()
+        ORGANIZER.release()  # what a crash may have left behind
         if watch:
             get_background_watcher().start()
             get_blog_manager().start()
+            if ORGANIZER.enabled:
+                ORGANIZER.start()
         self.thread = threading.Thread(
             target=self.httpd.serve_forever, name="sakamichimsg-http", daemon=True
         )
@@ -4384,6 +4497,7 @@ class LocalService:
         get_token_maintenance().stop()
         get_blog_manager().stop()
         get_background_watcher().stop()
+        ORGANIZER.stop()
 
 
 def build_parser() -> argparse.ArgumentParser:

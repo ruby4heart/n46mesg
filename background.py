@@ -210,7 +210,7 @@ class BackgroundApp:
             self.show()
 
     def _on_window_closed(self, code: int) -> None:
-        server.LIBRARY.release()
+        server.release_reader()
         give_way(True)
         if self.tray is None:
             self.quit()
