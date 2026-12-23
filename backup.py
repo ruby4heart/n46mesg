@@ -11,6 +11,7 @@ import json
 import re
 import sqlite3
 import zipfile
+import zlib
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -136,7 +137,7 @@ def _open(source: Path) -> tuple[zipfile.ZipFile, dict[str, Any]]:
         manifest = json.loads(archive.read(MANIFEST))
         if manifest["kind"] != KIND:
             raise KeyError("kind")
-    except (zipfile.BadZipFile, KeyError, ValueError, TypeError) as exc:
+    except (zipfile.BadZipFile, zlib.error, KeyError, ValueError, TypeError) as exc:
         raise DownloadError("这不是 sakamichimsg 的备份文件，或者文件不完整") from exc
     if manifest.get("format") != 1:
         archive.close()
@@ -222,8 +223,12 @@ def read_in(root: Path, source: Path) -> dict[str, Any]:
     archive, manifest = _open(source)
     added = {"messages": 0, "files": 0, "articles": 0}
     with closing(archive):
-        if damaged := archive.testzip():
-            raise DownloadError(f"备份文件已损坏：{damaged}")
+        try:
+            damaged = archive.testzip()
+        except (zipfile.BadZipFile, zlib.error, EOFError, OSError):
+            damaged = "?"
+        if damaged:
+            raise DownloadError("这个备份文件损坏了，什么都没有改动。请换一份，或重新备份一次")
         names = archive.namelist()
         for name in names:
             if not _inside(name) or name.endswith("/"):

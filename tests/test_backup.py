@@ -136,6 +136,20 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(own["telegram"]["bot_token"], "OWN")
         self.assertTrue(own["watch"]["send_telegram"])
 
+    def test_a_damaged_file_changes_nothing(self):
+        backup.write(self.old.root, self.file, originals=True, version="1.7.0")
+        whole = self.file.read_bytes()
+        with zipfile.ZipFile(self.file) as archive:
+            packed = max(archive.infolist(), key=lambda item: item.compress_size * bool(item.compress_type))
+        before = sorted(self.new.root.rglob("*"))
+        start = packed.header_offset + 30 + len(packed.filename.encode())
+        for place in range(start, start + packed.compress_size, max(1, packed.compress_size // 12)):
+            with self.subTest(place=place):
+                self.file.write_bytes(whole[:place] + bytes([whole[place] ^ 0xFF]) + whole[place + 1:])
+                with self.assertRaisesRegex(DownloadError, "损坏|不完整"):
+                    backup.read_in(self.new.root, self.file)
+        self.assertEqual(sorted(self.new.root.rglob("*")), before)
+
     def test_other_files_are_refused(self):
         self.file.write_bytes(b"no backup")
         with self.assertRaisesRegex(DownloadError, "不是 sakamichimsg 的备份"):
