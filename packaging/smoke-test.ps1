@@ -68,14 +68,16 @@ try {
         if ($app.HasExited) { $problem = "Closing the window ended the background" }
         elseif (-not $problem) {
             $null = Start-Process $exe -PassThru -Wait
-            try { Wait-Until { (Get-Running | Where-Object Id -ne $app.Id).MainWindowTitle } 30 "The window did not open again" } catch { $problem = $_ }
+            # Until its page is there: an end in the middle of starting would be logged as a problem.
+            try { Wait-Until { (Get-Running | Where-Object Id -ne $app.Id).MainWindowTitle -and @(Select-String -SimpleMatch "GET /api/library " $log).Count -ge 2 } 60 "The window did not open again" } catch { $problem = $_ }
         }
     }
     if (Test-Path $log) { Get-Content -Encoding utf8 $log | Write-Host }
     Stop-Process -InputObject $app -Force -ErrorAction SilentlyContinue
 }
 if ($problem) { throw $problem }
-if (Select-String -Quiet "WebView2 initialization failed|Traceback|无法" $log -Encoding utf8) { throw "The program reported a problem" }
+$reported = Select-String "WebView2 initialization failed|Traceback|无法" $log -Encoding utf8 -Context 0, 12
+if ($reported) { $reported | Out-String | Write-Host; throw "The program reported a problem" }
 
 # The window has to go away with the background, even if that crashed.
 Wait-Until { (Get-Running).Count -eq 0 } 20 "The window stayed without its background"
