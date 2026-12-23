@@ -77,7 +77,8 @@ try {
 if ($problem) { throw $problem }
 if (Select-String -Quiet "WebView2 initialization failed|Traceback|无法" $log -Encoding utf8) { throw "The program reported a problem" }
 
-$app.WaitForExit()
+# The window has to go away with the background, even if that crashed.
+Wait-Until { (Get-Running).Count -eq 0 } 20 "The window stayed without its background"
 Start-Process (Join-Path $program "uninstall.exe") "/S" -Wait
 Wait-Until { -not (Test-Path $program) } 30 "The program was not uninstalled"
 if (Get-Startup) { throw "The program would still start with Windows" }
