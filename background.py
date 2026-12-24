@@ -21,7 +21,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 import autostart
 import server
-from app_paths import APP_NAME, DATA_ROOT
+from app_paths import APP_NAME
 from desktop_common import ICON_PATH, SHOW_AGAIN, ask_to_retry, redirect_output, show_error
 from library import fill_nickname
 
@@ -92,7 +92,7 @@ def older_copy_text(version: str) -> str:
         f"旧版 {version} 还在后台运行，要先退出它，才能打开 {server.APP_VERSION}。\n\n"
         "请右键屏幕右下角的托盘图标（可能收在“^”里），选“退出”，然后点“重试”。"
     )
-    if not (DATA_ROOT / "state").is_dir():
+    if not server.LOCAL_CONFIG_PATH.exists():  # never connected from here
         text += (
             "\n\n新版的位置还没有你的消息和设置。想接着用原来的，新版要放在旧版的文件夹里："
             "免安装版把全部文件复制过去覆盖，安装版在安装时选那个文件夹。"

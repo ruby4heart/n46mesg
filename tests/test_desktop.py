@@ -469,9 +469,10 @@ class SingleInstanceTests(unittest.TestCase):
 
     def test_new_folder_without_messages_is_pointed_out(self):
         with tempfile.TemporaryDirectory() as directory:
-            with patch.object(background, "DATA_ROOT", Path(directory)):
+            config = Path(directory) / "config.local.json"
+            with patch.object(server, "LOCAL_CONFIG_PATH", config):
                 self.assertIn("还没有你的消息", background.older_copy_text("1.10.0"))
-                (Path(directory) / "state").mkdir()
+                config.write_text("{}")
                 self.assertNotIn("还没有你的消息", background.older_copy_text("1.10.0"))
 
     def test_occupied_port_is_reported(self):
