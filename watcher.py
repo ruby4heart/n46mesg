@@ -114,10 +114,10 @@ class WatchSettings:
             vault = TokenVault(path.parent / "state" / "translation-secrets.dpapi.json")
             try:
                 api_key = vault.load("watch_translation")
-            except TokenStoreError as exc:
-                raise DownloadError("无法解密 Message 后台翻译 API Key") from exc
-            if not api_key:
-                raise DownloadError("Message 后台翻译 API Key 的加密记录不存在")
+            except TokenStoreError:
+                api_key = ""
+            if not api_key:  # messages without a translation are better than none
+                translation = translation | {"enabled": False, "require_translation": False}
         service_data = watch.get("services", {})
         if not isinstance(service_data, dict):
             raise DownloadError("watch.services 必须是对象")

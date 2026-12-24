@@ -17,8 +17,18 @@ function loginNews(world) {
 }
 
 async function tellUpdate() {
-  const { before, version } = await localApi("/api/app/updated");
-  if (!before || old.open || guide.open) return;
+  const { before, version, mended, lost_key: lostKey } = await localApi("/api/app/updated");
+  if (old.open || guide.open) return;
+  if (mended.length) {
+    await askDialog({
+      title: "修好了一处损坏",
+      body: `${mended.join("、")}的文件坏了，多半是因为突然断电。已经换回最近一天的备份，没有备份的会重新开始；坏掉的文件也还留着。`,
+      ok: "知道了", cancel: false
+    });
+    if (!before) void post("/api/app/updated").catch(() => {});
+  }
+  if (lostKey) toast("翻译的 API Key 在这台电脑上读不出来，请重新填一次", "", { label: "去填写", run: () => goTo("settings", "translate") });
+  if (!before) return;
   const logins = h("div", { class: "news-logins" });
   const draw = () => logins.replaceChildren(...Object.keys(WORLDS).map(loginNews).filter(Boolean));
   draw();

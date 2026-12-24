@@ -36,6 +36,7 @@ from urllib.request import Request, getproxies, urlopen
 
 import autostart
 import backup
+import mending
 from app_paths import DATA_ROOT, DEFAULT_PORT, RESOURCE_ROOT, program_folder, usual_root
 from birthdays import next_birthdays
 from browser_login import BrowserLoginError
@@ -126,7 +127,9 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.15.0"
+APP_VERSION = "1.16.0"
+MENDED = mending.mend(ROOT)  # before anything below opens its files
+KEEPER = mending.Keeper(ROOT)
 DOWNLOAD_ROOT = ROOT / "downloads"
 LOCAL_CONFIG_PATH = ROOT / "config.local.json"
 TOKEN_VAULT = TokenVault(ROOT / "state" / "message-tokens.dpapi.json")
@@ -781,14 +784,16 @@ def load_local_config() -> dict[str, Any]:
             continue
         try:
             translation["api_key"] = vault.load(secret_name)
-        except TokenStoreError as exc:
-            raise DownloadError(f"无法解密 {section_name} 翻译 API Key：{exc}") from exc
+        except TokenStoreError:
+            # Another Windows user or computer cannot read it: as good as none, and no reason
+            # for everything else to stand still.
+            translation["api_key"] = ""
     feeds = data.get("blog_rss")
     if isinstance(feeds, dict) and feeds.get("server_key") == DPAPI_SECRET_MARKER:
         try:
             feeds["server_key"] = vault.load("rss_server_key")
-        except TokenStoreError as exc:
-            raise DownloadError(f"无法解密 RSS 服务器的访问密钥：{exc}") from exc
+        except TokenStoreError:
+            feeds["server_key"] = ""
     return data
 
 
@@ -4467,7 +4472,20 @@ def change_qq_settings(body: dict[str, Any]) -> dict[str, Any]:
     return QQ_BOT.status()
 
 
-def version_news(seen: bool = False) -> dict[str, str]:
+def lost_key() -> bool:
+    """True if the key for translations is there, but not to be read on this computer."""
+    try:
+        section = load_json(LOCAL_CONFIG_PATH)["watch"]["translation"]
+        if section.get("api_key") != DPAPI_SECRET_MARKER:
+            return False
+        return not TokenVault(ROOT / "state" / "translation-secrets.dpapi.json").load("watch_translation")
+    except TokenStoreError:
+        return True
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def version_news(seen: bool = False) -> dict[str, Any]:
     """From which version the program was updated; the page tells it once, with the state of the logins."""
     path = ROOT / "state" / "version.json"
     try:
@@ -4480,8 +4498,12 @@ def version_news(seen: bool = False) -> dict[str, str]:
         known = {"version": APP_VERSION, "before": known.get("before") or known.get("version", "")}
     if seen:
         known.pop("before", None)
+        MENDED.clear()
     atomic_write_json(path, known)
-    return {"version": APP_VERSION, "before": str(known.get("before", ""))}
+    return {
+        "version": APP_VERSION, "before": str(known.get("before", "")),
+        "mended": list(MENDED), "lost_key": lost_key(),
+    }
 
 
 def startup_status() -> dict[str, bool]:
@@ -5757,6 +5779,7 @@ class LocalService:
         BIRTHDAYS.start()
         PHOTO_FOLDER.start()
         ORGANIZER.release()  # what a crash may have left behind
+        KEEPER.start()
         if watch:
             get_background_watcher().start()
             get_blog_manager().start()
@@ -5782,6 +5805,7 @@ class LocalService:
         PHOTO_FOLDER.stop()
         get_background_watcher().stop()
         ORGANIZER.stop()
+        KEEPER.stop()
 
 
 def build_parser() -> argparse.ArgumentParser:

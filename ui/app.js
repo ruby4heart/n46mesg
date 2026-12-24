@@ -927,8 +927,10 @@ function textParagraphs(message) {
 }
 
 async function copyText(text) {
-  await navigator.clipboard.writeText(text);
-  toast("已复制");
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("已复制");
+  } catch { toast("没有复制成功，请再试一次", "error"); }
 }
 
 async function translateMessage(message, button = null) {

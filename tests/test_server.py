@@ -968,14 +968,34 @@ class HttpEndpointTests(unittest.TestCase):
             self.assertIn(text, json.loads(raised.exception.read())["error"])
             raised.exception.close()
 
+    def test_a_key_of_another_computer_does_not_stop_the_rest(self):
+        with tempfile.TemporaryDirectory() as name, patch.object(server, "ROOT", Path(name)):
+            path = Path(name) / "config.local.json"
+            path.write_text(json.dumps({
+                "watch": {"enabled": True, "translation": {"api_key": server.DPAPI_SECRET_MARKER, "enabled": True}},
+                "blog_rss": {"server_key": server.DPAPI_SECRET_MARKER},
+            }), encoding="utf-8")
+            error = server.TokenStoreError("无法解密")
+            with patch.object(server, "LOCAL_CONFIG_PATH", path), patch.object(server.TokenVault, "load", side_effect=error):
+                loaded = server.load_local_config()
+                self.assertEqual((loaded["watch"]["translation"]["api_key"], loaded["blog_rss"]["server_key"]), ("", ""))
+                self.assertTrue(server.lost_key())
+                settings = server.WatchSettings.load(path)
+                self.assertTrue(settings.enabled)
+                self.assertFalse(settings.translation.enabled or settings.translation.require_translation)
+
     def test_an_update_is_told_once_with_the_version_before(self):
         with tempfile.TemporaryDirectory() as name, patch.object(server, "ROOT", Path(name)):
             self.assertEqual(server.version_news()["before"], "", "a new installation")
             path = Path(name) / "state" / "version.json"
             path.write_text('{"version": "1.2.3"}', encoding="utf-8")
-            self.assertEqual(server.version_news(), {"version": server.APP_VERSION, "before": "1.2.3"})
-            self.assertEqual(server.version_news()["before"], "1.2.3", "until it has been read")
-            server.version_news(seen=True)
+            with patch.object(server, "MENDED", ["设置"]):
+                news = server.version_news()
+                self.assertEqual((news["version"], news["before"]), (server.APP_VERSION, "1.2.3"))
+                self.assertEqual(server.version_news(), news, "until it has been read")
+                self.assertEqual((news["mended"], news["lost_key"]), (["设置"], False))
+                server.version_news(seen=True)
+                self.assertEqual(server.version_news()["mended"], [])
             self.assertEqual(server.version_news()["before"], "")
             path.unlink()
             with patch.object(server, "in_use", return_value=True), patch.object(server, "APP_VERSION", "9.9"):

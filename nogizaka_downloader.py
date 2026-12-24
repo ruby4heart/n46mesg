@@ -134,8 +134,18 @@ def atomic_write_json(path: Path, data: Any) -> None:
         pass
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(text, encoding="utf-8")
-    temporary.replace(path)
+    with temporary.open("w", encoding="utf-8") as file:
+        file.write(text)
+        file.flush()
+        os.fsync(file.fileno())  # or a power cut leaves a file full of nothing
+    for attempt in range(10):
+        try:
+            temporary.replace(path)
+            return
+        except PermissionError:  # Windows, while a virus scanner looks at it
+            if attempt == 9:
+                raise
+            time.sleep(0.05)
 
 
 def load_json(path: Path) -> Any:
