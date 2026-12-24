@@ -978,6 +978,7 @@ class BackgroundWatcher:
         report_store: DailyReportStore | None = None,
         report_delivery: NotificationCallback | None = None,
         renews_itself: Callable[[str], bool] = lambda service_id: False,
+        renew: Callable[[str], None] = lambda service_id: None,
     ) -> None:
         self.root = root
         self.config_path = root / "config.local.json"
@@ -988,6 +989,8 @@ class BackgroundWatcher:
         self.report_delivery = report_delivery or notification
         self.delivery_targets = delivery_targets or (lambda: [])
         self.renews_itself = renews_itself
+        self.renew = renew
+        self.refused: dict[str, str] = {}  # the token that a site no longer took before its time
         # Called once when a site cannot be read until the user signs in again.
         self.sign_in_needed: NotificationCallback | None = None
         # Called for each message that is complete, before it goes to Telegram.
@@ -1357,7 +1360,7 @@ class BackgroundWatcher:
             )
             return
         if expiry and expiry <= now:
-            error = f"{profile.name} Message Token 已过期，请重新登录"
+            error = f"{profile.name} 的登录已失效，请重新登录"
             self._set_service_status(
                 service_id,
                 state="token_expired",
@@ -1368,9 +1371,9 @@ class BackgroundWatcher:
                 service_id,
                 f"{service_id}:{notice_id}:expired",
                 (
-                    f"{profile.name} Message Token 已过期，该站点抓取已暂停。\n"
-                    f"到期时间：{self._notice_expiry(expiry)}\n"
-                    f"请在 sakamichimsg 窗口中点击“登录{profile.name}”重新登录。"
+                    f"{profile.name} Message 需要重新登录一次，暂时收不到新消息。\n"
+                    f"登录失效的时间：{self._notice_expiry(expiry)}\n"
+                    f"请打开 sakamichimsg，在“设置 → 账号”里登录{profile.name}。已经收下的都还在，漏掉的会补上。"
                 ),
             )
             return
@@ -1381,10 +1384,10 @@ class BackgroundWatcher:
                 self._notify_once(
                     f"{service_id}:{notice_id}:{warning_minutes}m",
                     (
-                        f"{profile.name} Message Token 即将到期。\n"
+                        f"{profile.name} Message 的登录快到期了，之后会收不到新消息。\n"
                         f"到期时间：{self._notice_expiry(expiry)}\n"
                         f"剩余时间：不足 {warning_minutes} 分钟\n"
-                        f"如果没有启用自动维护，请在 sakamichimsg 窗口中重新登录{profile.name}。"
+                        f"请在“设置 → 账号”里打开“自动保持登录”，或者重新登录{profile.name}。"
                     ),
                     self.token_expiry_notification,
                 )
@@ -1419,6 +1422,11 @@ class BackgroundWatcher:
         except (DownloadError, OSError, ValueError) as exc:
             error = str(exc)
             state = "token_expired" if "401" in error or "Token 已过期" in error else "error"
+            if state == "token_expired" and self.renews_itself(service_id) and self.refused.get(service_id) != notice_id:
+                # The program can get another one, as when the account is also used elsewhere.
+                self.refused[service_id] = notice_id
+                state, error = "renewing", "官网要求重新确认登录，正在自动续期"
+                self.renew(service_id)
             self._set_service_status(
                 service_id,
                 state=state,
@@ -1431,8 +1439,8 @@ class BackgroundWatcher:
                     service_id,
                     f"{service_id}:{notice_id}:401",
                     (
-                        f"{profile.name} Message Token 已失效，该站点抓取已暂停。\n"
-                        f"请在 sakamichimsg 窗口中点击“登录{profile.name}”重新登录。"
+                        f"{profile.name} Message 需要重新登录一次，暂时收不到新消息。\n"
+                        f"请打开 sakamichimsg，在“设置 → 账号”里登录{profile.name}。已经收下的都还在，漏掉的会补上。"
                     ),
                 )
 

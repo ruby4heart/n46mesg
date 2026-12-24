@@ -451,6 +451,24 @@ class BackgroundWatcherTests(unittest.TestCase):
             self.assertEqual(len(shown), 1)
             self.assertIn("乃木坂46", shown[0])
 
+    def test_a_token_refused_before_its_time_is_renewed_first(self):
+        class Refusing(FakeClient):
+            def groups(self):
+                raise DownloadError("认证失败（401）：请更新 乃木坂46 Message Token")
+
+        with tempfile.TemporaryDirectory() as directory:
+            renewed = []
+            watcher, settings, notifications = self.make(
+                Path(directory), token=self.jwt_with_expiry(datetime.now(tz=UTC) + timedelta(hours=1)),
+                client=Refusing, renews_itself=lambda service_id: True, renew=renewed.append,
+            )
+            watcher.run_once(settings)
+            self.assertEqual(watcher.status()["services"]["nogizaka"]["state"], "renewing")
+            self.assertEqual((renewed, notifications), (["nogizaka"], []))
+            watcher.run_once(settings)  # it was of no use
+            self.assertEqual(watcher.status()["services"]["nogizaka"]["state"], "token_expired")
+            self.assertEqual((len(renewed), len(notifications)), (1, 1))
+
     def test_expired_token_notifies_without_calling_api(self):
         expired = self.jwt_with_expiry(datetime.now(tz=UTC) - timedelta(hours=1))
 
@@ -470,8 +488,7 @@ class BackgroundWatcherTests(unittest.TestCase):
             watcher.run_once(settings)
 
             self.assertEqual(len(notifications), 1)
-            self.assertIn("Token 已过期", notifications[0])
-            self.assertIn("抓取已暂停", notifications[0])
+            self.assertIn("需要重新登录一次", notifications[0])
             self.assertIn("北京时间", notifications[0])
             self.assertEqual(watcher.status()["services"]["nogizaka"]["state"], "token_expired")
 
@@ -499,7 +516,7 @@ class BackgroundWatcherTests(unittest.TestCase):
 
             self.assertEqual(notifications, [])
             self.assertEqual(len(expiry_notifications), 1)
-            self.assertIn("Token 即将到期", expiry_notifications[0])
+            self.assertIn("登录快到期了", expiry_notifications[0])
             self.assertIn("不足 5 分钟", expiry_notifications[0])
 
     def test_token_with_more_than_five_minutes_remaining_does_not_notify(self):

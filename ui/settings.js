@@ -51,10 +51,11 @@ function accountState(world) {
   if (item.state === "refreshing") return { text: "正在续期…", on: true };
   if (item.state === "visiting") return { text: "官网窗口开着，关掉后继续自动续期", on: item.signed_in };
   if (item.state === "checking") return { text: "正在确认登录状态…", on: item.signed_in };
-  if (item.state === "needs_login" || (item.state === "expired" && item.last_error)) return { text: "登录已失效，请重新登录", bad: true };
-  if (item.state === "retrying") return { text: "刚才没能续期，稍后会自动再试", bad: true, on: true };
+  if (item.state === "needs_login") return { text: "需要重新登录一次", note: item.last_error, bad: true };
+  if (item.state === "retrying" && !item.works) return { text: "暂时连不上官网，会自动再试", note: "登录没有丢，不用重新登录", on: true };
   if (item.signed_in || app.connected.includes(world)) {
-    return { text: found ? `已登录，订阅了 ${found} 位成员` : "已登录", on: true };
+    const kept = item.session_until && set.accounts?.settings?.enabled !== false;
+    return { text: found ? `已登录，订阅了 ${found} 位成员` : "已登录", note: kept ? `自动保持，至少到 ${dayHere(item.session_until)}` : "", on: true };
   }
   if (set.accounts && !set.accounts.browser) return { text: "登录要用到 Microsoft Edge，请先安装", bad: true };
   return { text: "还没有登录" };
@@ -67,6 +68,7 @@ function drawAccounts() {
     card.classList.toggle("on", Boolean(state.on));
     card.classList.toggle("bad", Boolean(state.bad));
     card.querySelector("[data-account-state]").textContent = state.text;
+    card.querySelector("[data-account-note]").textContent = state.note || "";
     button.textContent = state.waiting ? "正在登录" : state.on || state.bad ? "重新登录" : "登录";
     button.classList.toggle("secondary", Boolean(state.on && !state.bad));
     button.disabled = Boolean(state.waiting);
@@ -75,7 +77,7 @@ function drawAccounts() {
   $("keepSignedIn").checked = settings.enabled !== false;
   const until = Object.entries(services).filter(([, item]) => item.token_expires_at)
     .map(([world, item]) => `${WORLDS[world].name.slice(0, 3)}到 ${shortTimeHere(item.token_expires_at)}`);
-  $("renewState").textContent = until.length ? `目前有效：${until.join("，")}` : "";
+  $("renewState").textContent = until.length ? `平时不用点，每小时会自动续。这次${until.join("，")}` : "平时不用点，每小时会自动续";
   document.querySelectorAll("[data-renew]").forEach((button) => { button.disabled = !services[button.dataset.renew]?.signed_in; });
 }
 
@@ -134,7 +136,6 @@ function saveKeeping() {
   return post("/api/token-maintenance/config", {
     enabled: $("keepSignedIn").checked,
     refresh_before_minutes: settings.refresh_before_minutes || 15,
-    notify_success: settings.notify_success !== false,
     services: { nogizaka: { enabled: true }, hinatazaka: { enabled: true } }
   });
 }
@@ -147,6 +148,7 @@ const ARTICLE_STATES = {
 };
 const CHECK_INTERVALS = { 300: "每 5 分钟", 600: "每 10 分钟", 1800: "每半小时", 3600: "每小时", 10800: "每 3 小时" };
 
+const dayHere = (value) => { const day = new Date(value); return `${day.getMonth() + 1}月${day.getDate()}日`; };
 const shortTimeHere = (value) => {
   const moment = new Date(value);
   return moment.toDateString() === new Date().toDateString()

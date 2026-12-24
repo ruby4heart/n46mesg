@@ -3,6 +3,9 @@
 A single worker thread signs in, renews tokens before they expire, validates
 them, and stores only audit metadata.  The browser work itself lives in
 ``browser_login``.
+
+Only the site itself can say that a sign-in is over.  Whatever else goes wrong
+is tried again quietly: the user is asked to sign in when nothing else helps.
 """
 
 from __future__ import annotations
@@ -17,11 +20,14 @@ from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from browser_login import (
-    BrowserCaptureTimeout,
     BrowserTokenCapture,
     BrowserUnavailableError,
+    SignedOutError,
+    TokenKeptError,
     browser_name,
     find_browser,
+    profile_name,
+    used_profile,
 )
 from nogizaka_downloader import (
     format_timestamp,
@@ -33,8 +39,11 @@ from secure_store import TokenStoreError, TokenVault
 
 UTC = timezone.utc
 SERVICE_IDS = ("nogizaka", "hinatazaka")
-LOGIN_TIMEOUT_SECONDS = 15 * 60
 CAPTURE_TIMEOUT_SECONDS = 60
+# Trying again after a failure takes 5, 10, 20 and then 30 minutes; the user hears of it here.
+WORTH_TELLING = 4
+SIGNED_OUT_PAUSE = timedelta(hours=6)  # only the user can help; a browser is started now and then
+LAST_DAYS = timedelta(hours=48)  # how long before a sign-in that is not extended any more ends
 Validator = Callable[[str, str], dict[str, Any]]
 ConfigProvider = Callable[[], dict[str, Any]]
 Notification = Callable[[str], None]
@@ -49,20 +58,19 @@ class TokenMaintenanceError(RuntimeError):
 
 
 class TokenCapture(Protocol):
-    def login(self, service_id: str, *, timeout: float) -> None: ...
+    def login(self, service_id: str, *, meanwhile: Callable[[], None]) -> None: ...
 
     def visit(self, service_id: str, *, meanwhile: Callable[[], None]) -> None: ...
 
     def open_another(self, service_id: str) -> None: ...
 
-    def capture(self, service_id: str, *, timeout: float) -> str: ...
+    def capture(self, service_id: str, *, timeout: float, worn: str) -> str: ...
 
 
 @dataclass(frozen=True)
 class TokenMaintenanceSettings:
     enabled: bool = True
     refresh_before_minutes: int = 15
-    notify_success: bool = True
     browser_path: str = ""
     services: dict[str, bool] | None = None
 
@@ -88,7 +96,6 @@ class TokenMaintenanceSettings:
             # On by default: nothing is renewed until the user has signed in.
             enabled=bool(raw.get("enabled", True)),
             refresh_before_minutes=max(5, min(refresh_before, 60)),
-            notify_success=bool(raw.get("notify_success", True)),
             browser_path=str(raw.get("browser_path", "")).strip(),
             services=services,
         )
@@ -100,7 +107,6 @@ class TokenMaintenanceSettings:
         return {
             "enabled": self.enabled,
             "refresh_before_minutes": self.refresh_before_minutes,
-            "notify_success": self.notify_success,
             "browser_path_configured": bool(self.browser_path),
             "services": {
                 service_id: {"enabled": self.service_enabled(service_id)}
@@ -168,26 +174,26 @@ class TokenMaintenanceStore:
                 ),
             )
 
-    def mark_signed_in(self, service_id: str) -> None:
+    def remember(self, name: str, value: str) -> None:
         with self.lock, closing(self._connect()) as connection, connection:
             connection.execute(
                 """
                 INSERT INTO meta (key, value) VALUES (?, ?)
                 ON CONFLICT(key) DO UPDATE SET value = excluded.value
                 """,
-                (
-                    f"signed_in:{service_id}",
-                    format_timestamp(datetime.now(tz=UTC)),
-                ),
+                (name, value),
             )
 
-    def signed_in_at(self, service_id: str) -> str:
+    def recall(self, name: str) -> str:
         with self.lock, closing(self._connect()) as connection:
-            row = connection.execute(
-                "SELECT value FROM meta WHERE key = ?",
-                (f"signed_in:{service_id}",),
-            ).fetchone()
+            row = connection.execute("SELECT value FROM meta WHERE key = ?", (name,)).fetchone()
         return str(row["value"]) if row else ""
+
+    def mark_signed_in(self, service_id: str) -> None:
+        self.remember(f"signed_in:{service_id}", format_timestamp(datetime.now(tz=UTC)))
+
+    def signed_in_at(self, service_id: str) -> str:
+        return self.recall(f"signed_in:{service_id}")
 
     def last_event(self, service_id: str) -> dict[str, Any] | None:
         with self.lock, closing(self._connect()) as connection:
@@ -236,7 +242,7 @@ class TokenMaintenanceManager:
         notification: Notification,
         capture_factory: Callable[[TokenMaintenanceSettings], TokenCapture] | None = None,
         reachable: Callable[[str], bool] = lambda service_id: True,
-        held_back: Notification = lambda message: None,
+        tell_here: Notification = lambda message: None,
     ) -> None:
         self.root = root
         self.token_vault = token_vault
@@ -245,8 +251,8 @@ class TokenMaintenanceManager:
         self.notification = notification
         self.capture_factory = capture_factory or self._browser_capture
         self.reachable = reachable
-        # Told once when an open window keeps a sign-in from being renewed.
-        self.held_back = held_back
+        # On this computer, for what the user can do something about there.
+        self.tell_here = tell_here
         self.store = TokenMaintenanceStore(root / "state" / "token-maintenance.sqlite3")
         self.stop_event = threading.Event()
         self.wake_event = threading.Event()
@@ -258,12 +264,24 @@ class TokenMaintenanceManager:
         self.active: tuple[str, str] | None = None
         self.visited: set[str] = set()
 
+    @property
+    def profiles(self) -> Path:
+        return self.root / "state" / "browser-profile"
+
+    def _browser(self, settings: TokenMaintenanceSettings) -> Path:
+        return find_browser(settings.browser_path, used_profile(self.profiles))
+
     def _browser_capture(self, settings: TokenMaintenanceSettings) -> TokenCapture:
-        return BrowserTokenCapture(
-            find_browser(settings.browser_path),
-            self.root / "state" / "browser-profile",
-            self.stop_event,
-        )
+        return BrowserTokenCapture(self._browser(settings), self.profiles, self.stop_event)
+
+    def _browser_gone(self) -> str:
+        """The browser in which the user had signed in, if it is no longer on this computer."""
+        used = used_profile(self.profiles)
+        try:
+            found = profile_name(self._browser(self._settings()))
+        except (BrowserUnavailableError, TokenMaintenanceError):
+            return ""
+        return {"edge": "Microsoft Edge", "chrome": "Google Chrome"}[used] if used and used != found else ""
 
     def start(self) -> None:
         with self.lock:
@@ -306,7 +324,7 @@ class TokenMaintenanceManager:
         settings = self._settings()
         now = datetime.now(tz=UTC)
         try:
-            browser = browser_name(find_browser(settings.browser_path))
+            browser = browser_name(self._browser(settings))
         except BrowserUnavailableError:
             browser = ""
         services: dict[str, Any] = {}
@@ -343,6 +361,9 @@ class TokenMaintenanceManager:
                     "next_refresh_at": next_refresh,
                     "signed_in": bool(signed_in_at),
                     "signed_in_at": signed_in_at,
+                    # Until when the site renews it, which moves on with every renewal.
+                    "session_until": self.store.recall(f"session_until:{service_id}"),
+                    "works": bool(saved and (not expiry or expiry > now)),
                     "token_error": token_error,
                     "last_event": self.store.last_event(service_id),
                 }
@@ -367,8 +388,7 @@ class TokenMaintenanceManager:
         if not self.store.signed_in_at(service_id):
             return False
         with self.lock:
-            item = self.runtime[service_id]
-            return item.get("state") != "needs_login" and int(item.get("failure_count", 0) or 0) < 3
+            return self.runtime[service_id].get("state") != "needs_login"
 
     def _enqueue(self, service_id: str, reason: str) -> None:
         with self.lock:
@@ -411,19 +431,22 @@ class TokenMaintenanceManager:
         self.trigger()
         return self.status()
 
-    def _visit(self, service_id: str, browser: TokenCapture) -> None:
+    def _while_open(self) -> Callable[[], None]:
         told = False
 
         def meanwhile() -> None:
             nonlocal told
             if not told and self._running_out():
                 told = True
-                self.held_back("官网窗口还开着，登录暂时不能续期。看完请关掉它，之后会继续接收新消息。")
+                self.tell_here("官网窗口还开着，登录暂时不能续期。看完请关掉它，之后会继续接收新消息。")
 
+        return meanwhile
+
+    def _visit(self, service_id: str, browser: TokenCapture) -> None:
         with self.lock:
             self.visited = {service_id}
         try:
-            browser.visit(service_id, meanwhile=meanwhile)
+            browser.visit(service_id, meanwhile=self._while_open())
         finally:
             with self.lock:
                 self.active = None
@@ -522,12 +545,18 @@ class TokenMaintenanceManager:
                 self._visit(service_id, capture)
                 return
             if reason == "login":
-                capture.login(service_id, timeout=LOGIN_TIMEOUT_SECONDS)
+                capture.login(service_id, meanwhile=self._while_open())
                 self._set_runtime(service_id, state="refreshing")
             elif reason == "automatic" and not self.reachable(service_id):
                 raise SiteUnreachableError("暂时连不上官网，稍后自动重试")
-            token = capture.capture(service_id, timeout=CAPTURE_TIMEOUT_SECONDS)
+            token = capture.capture(
+                service_id, timeout=CAPTURE_TIMEOUT_SECONDS, worn=self._worn(service_id, reason)
+            )
             self._accept_token(service_id, token, reason)
+            if until := getattr(capture, "session_until", None):
+                self._note_end(service_id, until, renewed=reason == "automatic")
+        except TokenKeptError:
+            self._wait_for_expiry(service_id)
         except SiteUnreachableError as exc:
             # Usual right after the computer starts, so nobody needs to know.
             retry_at = datetime.now(tz=UTC) + timedelta(minutes=1)
@@ -541,48 +570,85 @@ class TokenMaintenanceManager:
             if reason == "visited" and not self.store.signed_in_at(service_id):
                 self._set_runtime(service_id, state="")  # somebody only had a look
             elif not self.stop_event.is_set():
-                # No token at all means the saved session is gone; anything else
-                # may well succeed on the next attempt.
-                state = "needs_login" if isinstance(exc, BrowserCaptureTimeout) else "retrying"
-                self._failure(service_id, reason, state, str(exc) or type(exc).__name__)
+                detail = str(exc) or type(exc).__name__
+                if isinstance(exc, SignedOutError):
+                    if gone := self._browser_gone():
+                        detail = f"上次是用 {gone} 登录的，这台电脑上现在找不到它了"
+                    elif reason == "login":
+                        detail = "登录窗口关掉时还没有登录"
+                    self._failure(service_id, reason, "needs_login", detail)
+                else:
+                    self._failure(service_id, reason, "retrying", detail)
         finally:
             with self.lock:
                 self.active = None
+
+    def _worn(self, service_id: str, reason: str) -> str:
+        """The saved token, where another one is wanted in its place."""
+        try:
+            saved = self.token_vault.load(service_id)
+        except TokenStoreError:
+            return ""
+        if reason in {"automatic", "manual"}:
+            return saved
+        expiry = token_expiry(saved) if saved else None
+        soon = datetime.now(tz=UTC) + timedelta(minutes=self._settings().refresh_before_minutes)
+        return saved if expiry and expiry <= soon else ""
+
+    def _note_end(self, service_id: str, until: datetime, *, renewed: bool) -> None:
+        """Until when the site renews the sign-in.  Usually a renewal moves that on, or the user is told in time."""
+        end = format_timestamp(until)
+        before = self.store.recall(f"session_until:{service_id}")
+        self.store.remember(f"session_until:{service_id}", end)
+        ends = end == before and until - datetime.now(tz=UTC) < LAST_DAYS
+        if renewed and ends and self.store.recall(f"end_told:{service_id}") != end:
+            self.store.remember(f"end_told:{service_id}", end)
+            name = get_service_profile(service_id).name
+            text = f"{name} Message 的登录快到官网给的期限了。方便的时候到“设置 → 账号”重新登录一次，就不会中断。"
+            self._notify(text)
+            self.tell_here(text)
+
+    def _wait_for_expiry(self, service_id: str) -> None:
+        """The sign-in is fine and still in use, and another token is given once it has run out."""
+        _, expiry, _ = self._token_status(service_id)
+        retry_at = max(expiry or datetime.min.replace(tzinfo=UTC), datetime.now(tz=UTC) + timedelta(minutes=1))
+        self._set_runtime(
+            service_id, state="", last_error="", next_retry_at=format_timestamp(retry_at)
+        )
 
     def _failure(self, service_id: str, reason: str, state: str, detail: str) -> None:
         detail = detail.strip()[:1000]
         with self.lock:
             item = self.runtime[service_id]
+            told = bool(item.get("told"))
             failures = int(item.get("failure_count", 0) or 0) + 1
-            should_notify = failures == 1 or item.get("last_notified_error") != detail
-            delay_minutes = min(30, 5 * (2 ** min(failures - 1, 3)))
-            if state == "needs_login" and failures > 3:
-                # Only the user can sign in again; do not keep starting a browser.
-                delay_minutes = 6 * 60
-            retry_at = datetime.now(tz=UTC) + timedelta(minutes=delay_minutes)
+            pause = timedelta(minutes=min(30, 5 * (2 ** min(failures - 1, 3))))
+            if state == "needs_login":
+                pause = SIGNED_OUT_PAUSE
+            # That somebody has to sign in is told where the messages are read.
+            news = state == "retrying" and failures >= WORTH_TELLING and reason in {"automatic", "manual"}
             item.update(
                 {
                     "state": state,
                     "last_error": detail,
                     "failure_count": failures,
-                    "next_retry_at": format_timestamp(retry_at),
-                    "last_notified_error": detail,
+                    "next_retry_at": format_timestamp(datetime.now(tz=UTC) + pause),
+                    "told": news or told,
                 }
             )
         self.store.record(service_id, reason, "failed", detail)
-        # Whoever is signing in is already looking at the program.
-        if should_notify and reason not in {"login", "visited"}:
+        if news and not told:
             self._notify(
-                f"{get_service_profile(service_id).name} Message Token 自动维护失败。\n"
+                f"{get_service_profile(service_id).name} Message 有一会儿没能续期了。\n"
                 f"原因：{detail}\n"
-                "如果多次失败，请在 sakamichimsg 窗口中重新登录该站点。"
+                "登录没有丢，程序会继续自动重试，不需要重新登录。"
             )
 
     def _accept_token(self, service_id: str, token: str, reason: str) -> None:
         now = datetime.now(tz=UTC)
         captured_expiry = token_expiry(token)
         if captured_expiry and captured_expiry <= now + timedelta(minutes=2):
-            raise TokenMaintenanceError("官网返回的 Token 剩余时间不足，未替换当前 Token")
+            raise TokenMaintenanceError("官网给的登录凭证马上就要到期，没有换上")
         if reason in {"automatic", "visited"}:
             try:
                 previous_token = self.token_vault.load(service_id)
@@ -595,9 +661,11 @@ class TokenMaintenanceManager:
                 if reason == "visited" and previous_expiry and previous_expiry > now:
                     self._set_runtime(service_id, state="")  # nothing has changed
                     return
-                raise TokenMaintenanceError("官网仍在使用旧 Token，稍后将自动重试")
+                raise TokenKeptError("官网还在用原来的登录，到期后再换")
         result = self.validator(service_id, token)
         expiry_text = str(result.get("token_expires_at", ""))
+        with self.lock:
+            told = self.runtime[service_id].get("told")
         self.store.mark_signed_in(service_id)
         self.store.record(
             service_id,
@@ -612,15 +680,13 @@ class TokenMaintenanceManager:
             last_success_at=format_timestamp(datetime.now(tz=UTC)),
             last_error="",
             failure_count=0,
+            told=False,
             next_retry_at="",
             token_expires_at=expiry_text,
         )
-        if reason in {"automatic", "manual"} and self._settings().notify_success:
-            self._notify(
-                f"{get_service_profile(service_id).name} Message Token 已自动更新。\n"
-                f"新到期时间：{expiry_text or '官网未提供'}\n"
-                "后台已立即安排补抓，重复内容不会再次推送。"
-            )
+        # A renewal takes place every hour, so it is only worth a word after trouble.
+        if told and reason in {"automatic", "manual"}:
+            self._notify(f"{get_service_profile(service_id).name} Message 恢复正常了，会把这段时间的消息补上。")
 
     def _loop(self) -> None:
         while not self.stop_event.is_set():

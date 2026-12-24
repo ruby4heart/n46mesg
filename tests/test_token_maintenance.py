@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from browser_login import BrowserCaptureTimeout
+from browser_login import BrowserCaptureTimeout, SignedOutError, TokenKeptError
 from nogizaka_downloader import format_timestamp, token_expiry
 from token_maintenance import (
     TokenMaintenanceError,
@@ -43,8 +43,10 @@ class FakeBrowser:
     def __init__(self):
         self.calls = []
         self.results = []
+        self.worn = []
+        self.session_until = None
 
-    def login(self, service_id, *, timeout):
+    def login(self, service_id, *, meanwhile):
         self.calls.append(("login", service_id))
 
     def visit(self, service_id, *, meanwhile):
@@ -59,8 +61,9 @@ class FakeBrowser:
     def open_another(self, service_id):
         self.calls.append(("another", service_id))
 
-    def capture(self, service_id, *, timeout):
+    def capture(self, service_id, *, timeout, worn):
         self.calls.append(("capture", service_id))
+        self.worn.append(worn)
         result = self.results.pop(0)
         if isinstance(result, Exception):
             raise result
@@ -75,7 +78,7 @@ class TokenMaintenanceTests(unittest.TestCase):
         self.vault = FakeVault()
         self.browser = FakeBrowser()
         self.notifications = []
-        self.held_back = []
+        self.told_here = []
         self.validated = []
         self.manager = TokenMaintenanceManager(
             root=self.root,
@@ -84,7 +87,7 @@ class TokenMaintenanceTests(unittest.TestCase):
             validator=self.validate,
             notification=self.notifications.append,
             capture_factory=lambda settings: self.browser,
-            held_back=self.held_back.append,
+            tell_here=self.told_here.append,
         )
         self.addCleanup(self.manager.stop)
 
@@ -109,7 +112,6 @@ class TokenMaintenanceTests(unittest.TestCase):
                 "token_maintenance": {
                     "enabled": True,
                     "refresh_before_minutes": 999,
-                    "notify_success": False,
                     "browser_path": "C:/private/msedge.exe",
                     "services": {"nogizaka": False},
                 }
@@ -167,7 +169,7 @@ class TokenMaintenanceTests(unittest.TestCase):
             self.manager.status()["services"]["nogizaka"]["state"], "visiting")
         self.assertEqual(self.visit()["nogizaka"]["state"], "ready")
         self.assertEqual(self.browser.calls, [("visit", "nogizaka"), ("capture", "nogizaka")])
-        self.assertEqual((self.validated, self.held_back, self.notifications), ([], [], []))
+        self.assertEqual((self.validated, self.told_here, self.notifications), ([], [], []))
 
     def test_signing_in_during_a_visit_counts(self):
         self.browser.results = [jwt_with_expiry(60)]
@@ -176,7 +178,7 @@ class TokenMaintenanceTests(unittest.TestCase):
         self.assertEqual(self.notifications, [])
 
     def test_only_having_a_look_is_no_failure(self):
-        self.browser.results = [BrowserCaptureTimeout("没有 Token")]
+        self.browser.results = [SignedOutError("没有登录")]
         self.assertEqual(self.visit()["nogizaka"]["state"], "setup_required")
         self.assertEqual(self.manager.store.list(), [])
 
@@ -184,10 +186,10 @@ class TokenMaintenanceTests(unittest.TestCase):
         self.manager.store.mark_signed_in("hinatazaka")
         self.vault.tokens["hinatazaka"] = jwt_with_expiry(1)
         with patch.object(self.manager, "_queue_due"):
-            self.browser.results = [BrowserCaptureTimeout("没有 Token")]
+            self.browser.results = [SignedOutError("没有登录")]
             self.visit()
-        self.assertEqual(len(self.held_back), 1)
-        self.assertIn("官网窗口还开着", self.held_back[0])
+        self.assertEqual(len(self.told_here), 1)
+        self.assertIn("官网窗口还开着", self.told_here[0])
 
     def test_a_second_window_joins_the_first(self):
         def meanwhile():
@@ -204,15 +206,18 @@ class TokenMaintenanceTests(unittest.TestCase):
 
     def test_expiring_token_is_renewed_without_a_window(self):
         self.manager.store.mark_signed_in("nogizaka")
-        self.vault.tokens["nogizaka"] = jwt_with_expiry(10)
+        self.vault.tokens["nogizaka"] = worn = jwt_with_expiry(10)
         renewed = jwt_with_expiry(60)
         self.browser.results = [renewed]
+        self.browser.session_until = datetime(2027, 1, 23, 4, 5, tzinfo=UTC)
         services = self.run_queue()
 
         self.assertEqual(self.browser.calls, [("capture", "nogizaka")])
+        self.assertEqual(self.browser.worn, [worn], "the site has to be told which one is used up")
         self.assertEqual(self.vault.tokens["nogizaka"], renewed)
         self.assertEqual(services["nogizaka"]["state"], "ready")
-        self.assertIn("已自动更新", self.notifications[0])
+        self.assertEqual(services["nogizaka"]["session_until"], "2027-01-23T04:05:00Z")
+        self.assertEqual(self.notifications, [], "this happens every hour")
 
         self.run_queue()
         self.assertEqual(len(self.browser.calls), 1, "a fresh token must not be renewed again")
@@ -223,31 +228,70 @@ class TokenMaintenanceTests(unittest.TestCase):
         self.run_queue()
         self.assertEqual(self.browser.calls, [])
 
-    def test_unchanged_token_is_refused_and_retried_later(self):
+    def test_a_token_that_the_site_keeps_is_no_failure(self):
         token = jwt_with_expiry(10)
         self.manager.store.mark_signed_in("nogizaka")
-        self.vault.tokens["nogizaka"] = token
-        self.browser.results = [token]
-        services = self.run_queue()
+        for result in (token, TokenKeptError("官网还在用原来的登录")):
+            self.vault.tokens["nogizaka"] = token
+            self.manager.runtime["nogizaka"] = {}
+            self.browser.results, self.browser.calls = [result], []
+            service = self.run_queue()["nogizaka"]
+            self.assertEqual((self.validated, self.notifications), ([], []))
+            self.assertEqual((service["state"], service["last_error"]), ("ready", ""))
+            self.assertEqual(service["next_retry_at"], service["token_expires_at"], "then the site gives another one")
+            self.run_queue()
+            self.assertEqual(len(self.browser.calls), 1)
 
-        self.assertEqual(self.validated, [])
-        self.assertEqual(self.vault.tokens["nogizaka"], token)
-        self.assertEqual(services["nogizaka"]["state"], "retrying")
-        self.assertIn("旧 Token", services["nogizaka"]["last_error"])
-        self.assertTrue(services["nogizaka"]["next_retry_at"])
-        self.run_queue()
-        self.assertEqual(len(self.browser.calls), 1, "the retry has to wait for its backoff")
+    def attempt(self, *results, reason="automatic"):
+        for result in results:
+            self.browser.results = [result]
+            self.manager._enqueue("nogizaka", reason)
+            self.manager._run_task(*self.manager._next_task())
+        return self.manager.status()["services"]["nogizaka"]
 
-    def test_lost_session_asks_for_login_and_notifies_once(self):
+    def test_lost_session_asks_for_login(self):
         self.manager.store.mark_signed_in("nogizaka")
-        for _ in range(2):
-            self.browser.results = [BrowserCaptureTimeout("官网没有生成 Token")]
-            self.manager._enqueue("nogizaka", "manual")
-            task = self.manager._next_task()
-            self.manager._run_task(*task)
-        self.assertEqual(self.manager.status()["services"]["nogizaka"]["state"], "needs_login")
+        service = self.attempt(SignedOutError("官网不再接受"), SignedOutError("官网不再接受"))
+        self.assertEqual(service["state"], "needs_login")
+        self.assertFalse(self.manager.renews_itself("nogizaka"))
+        self.assertEqual(service["last_error"], "官网不再接受")
+        self.assertEqual(self.attempt(jwt_with_expiry(60), reason="login")["state"], "ready")
+        self.assertEqual(self.notifications, [], "told where the messages are read")
+
+    def test_a_sign_in_that_is_not_extended_any_more_is_told_in_time(self):
+        self.manager.store.mark_signed_in("nogizaka")
+        now = datetime.now(tz=UTC).replace(microsecond=0)
+        for minutes, hours in ((60, 720), (61, 720), (62, 30)):
+            self.browser.session_until = now + timedelta(hours=hours)
+            self.attempt(jwt_with_expiry(minutes))
+        self.assertEqual(self.told_here, [], "it may be moved on every time")
+        for minutes in (63, 64):
+            self.attempt(jwt_with_expiry(minutes))
+        self.assertEqual((len(self.told_here), len(self.notifications)), (1, 1))
+        self.assertIn("期限", self.told_here[0])
+
+    def test_trouble_with_the_site_never_asks_for_a_login(self):
+        self.manager.store.mark_signed_in("nogizaka")
+        self.vault.tokens["nogizaka"] = jwt_with_expiry(-5)
+        trouble = BrowserCaptureTimeout("暂时打不开 Message 官网")
+        service = self.attempt(trouble, trouble, trouble)
+        self.assertEqual((service["state"], self.notifications), ("retrying", []))
+        self.attempt(trouble, trouble, trouble)
         self.assertEqual(len(self.notifications), 1)
-        self.assertIn("重新登录", self.notifications[0])
+        self.assertIn("不需要重新登录", self.notifications[0])
+        self.assertTrue(self.manager.renews_itself("nogizaka"))
+        self.assertEqual(self.attempt(jwt_with_expiry(60))["state"], "ready")
+        self.assertIn("恢复正常", self.notifications[1])
+        self.attempt(jwt_with_expiry(70))
+        self.assertEqual(len(self.notifications), 2)
+
+    def test_a_removed_browser_is_named(self):
+        self.manager.store.mark_signed_in("nogizaka")
+        (self.manager.profiles / "chrome").mkdir(parents=True)
+        (self.manager.profiles / "chrome" / "Local State").touch()
+        with patch("token_maintenance.find_browser", return_value=Path("C:/Edge/msedge.exe")):
+            service = self.attempt(SignedOutError("官网上已经不是登录状态"))
+        self.assertIn("Google Chrome", service["last_error"])
 
     def test_no_network_after_starting_the_computer_is_no_failure(self):
         self.manager.store.mark_signed_in("nogizaka")
@@ -262,7 +306,7 @@ class TokenMaintenanceTests(unittest.TestCase):
 
         self.manager.reachable = lambda service_id: True
         self.manager.runtime["nogizaka"]["next_retry_at"] = ""
-        self.browser.results = [BrowserCaptureTimeout("官网没有生成 Token")]
+        self.browser.results = [SignedOutError("官网不再接受")]
         self.assertEqual(self.run_queue()["nogizaka"]["state"], "needs_login")
         self.assertFalse(self.manager.renews_itself("nogizaka"))
 

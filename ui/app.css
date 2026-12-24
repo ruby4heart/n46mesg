@@ -1502,7 +1502,8 @@ body:has(.memory:not([hidden]) .say-bar) .toasts { bottom: 92px; }
 .account .btn.secondary { background: var(--raised); }
 .account strong { display: flex; align-items: center; gap: 8px; color: var(--accent-dark); font-size: 16px; }
 .account .mark { width: 24px; height: 24px; }
-.account span { min-height: 2.6em; font-size: 13px; }
+.account span { font-size: 13px; }
+.account small { min-height: 1.5em; margin-bottom: 6px; color: var(--muted); font-size: 12px; }
 .account.on span::before, .linked svg { color: var(--ok); }
 .account.on span::before { content: "✓ "; font-weight: 700; }
 .account.bad span { color: var(--danger); }
@@ -1533,6 +1534,13 @@ body:has(.memory:not([hidden]) .say-bar) .toasts { bottom: 92px; }
 .group > .actions, .group > .rows + *, .group > .hint + .actions { margin-top: 14px; }
 .group > .actions + .ai-status { margin-top: 10px; }
 .group > summary + * { margin-top: 12px; }
+.when { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.when > div { padding: 16px 18px 18px; border-radius: 14px; background: var(--soft); }
+.when h3 { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 700; }
+.when h3 svg { width: 16px; height: 16px; color: var(--accent); }
+.when ul { display: grid; gap: 7px; margin: 10px 0 0; padding-left: 1.1em; font-size: 13px; line-height: 1.6; }
+.when li::marker { color: var(--accent-line, var(--line)); }
+.when .hint { grid-column: 1 / -1; margin: 0; }
 .rows { border: 1px solid var(--line); border-radius: 12px; background: var(--raised); }
 .rows > * + * { border-top: 1px solid var(--line); }
 .rows > .operation-copy { padding: 16px 18px; }
@@ -1712,3 +1720,19 @@ progress.thin::-webkit-progress-value { border-radius: 2px; background: var(--fi
   .dock nav .badge { top: 1px; right: 8px; min-width: 16px; padding: 0 4px; font-size: 10px; line-height: 16px; }
 }
 
+
+/* ---------- after an update ---------- */
+
+.news-logins { display: grid; gap: 8px; }
+.news-logins:empty { display: none; }
+.news-login { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px; background: var(--tint); }
+.news-login .mark { flex: none; width: 26px; height: 26px; }
+.news-login span { display: grid; flex: 1; min-width: 0; gap: 1px; }
+.news-login small, .news-list small { color: var(--muted); font-size: 12.5px; line-height: 1.55; }
+.news-login.sure small { color: var(--ok); }
+.news-login.bad small { color: var(--danger); }
+.news-list { display: grid; gap: 14px; margin: 4px 0 0; padding: 0; list-style: none; }
+.news-list li { display: flex; gap: 12px; }
+.news-list li > svg { flex: none; width: 19px; height: 19px; margin-top: 2px; color: var(--accent); }
+.news-list li > span { display: grid; gap: 2px; }
+.news-list b, .news-login b { font-size: 14px; }

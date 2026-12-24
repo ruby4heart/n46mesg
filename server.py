@@ -18,6 +18,7 @@ import sqlite3
 import sys
 import threading
 import time
+import traceback
 import webbrowser
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -50,10 +51,12 @@ from nogizaka_downloader import (
     Archive,
     Config,
     DownloadError,
+    atomic_write_json,
     download_page_media,
     format_timestamp,
     get_service_profile,
     is_withdrawn,
+    load_json,
     parse_timestamp,
     read_timeline,
     readable_groups,
@@ -63,7 +66,7 @@ from nogizaka_downloader import (
 )
 from organizer import Organizer
 from names import plain_name
-from old_data import OldData
+from old_data import OldData, in_use
 from official_schedule import OfficialSchedule, calendar_file, is_told
 from meets import Meets, is_meeting, short_event, split_talk, worth_telling
 from moving import Mover, left_behind, note
@@ -2871,6 +2874,7 @@ def get_background_watcher() -> BackgroundWatcher:
                 report_store=DAILY_REPORT_STORE,
                 report_delivery=watcher_daily_report_notification,
                 renews_itself=lambda service_id: get_token_maintenance().renews_itself(service_id),
+                renew=renew_sign_in,
             )
             WATCHER.message_ready = queue_for_qq
         return WATCHER
@@ -2908,7 +2912,7 @@ def get_token_maintenance() -> TokenMaintenanceManager:
                 validator=validate_automatic_message_token,
                 notification=watcher_token_expiry_warning_notification,
                 reachable=service_reachable,
-                held_back=lambda text: DESKTOP_NOTICE(text, "官网窗口还开着", None) if DESKTOP_NOTICE else None,
+                tell_here=lambda text: DESKTOP_NOTICE(text, "Message 登录", None) if DESKTOP_NOTICE else None,
             )
         return TOKEN_MAINTENANCE
 
@@ -2961,7 +2965,6 @@ def save_token_maintenance_config(
     *,
     enabled: bool,
     refresh_before_minutes: Any,
-    notify_success: bool,
     services: Any,
 ) -> dict[str, Any]:
     try:
@@ -2985,7 +2988,6 @@ def save_token_maintenance_config(
         updated: dict[str, Any] = {
             "enabled": bool(enabled),
             "refresh_before_minutes": refresh_before,
-            "notify_success": bool(notify_success),
             "services": normalized_services,
         }
         browser_path = str(previous.get("browser_path", "")).strip()
@@ -3017,7 +3019,6 @@ def toggle_token_maintenance(
     return save_token_maintenance_config(
         enabled=enabled,
         refresh_before_minutes=current.refresh_before_minutes,
-        notify_success=current.notify_success,
         services=services,
     )
 
@@ -4466,6 +4467,23 @@ def change_qq_settings(body: dict[str, Any]) -> dict[str, Any]:
     return QQ_BOT.status()
 
 
+def version_news(seen: bool = False) -> dict[str, str]:
+    """From which version the program was updated; the page tells it once, with the state of the logins."""
+    path = ROOT / "state" / "version.json"
+    try:
+        known = load_json(path)
+        known = known if isinstance(known, dict) else {}
+    except (OSError, ValueError):
+        # Up to 1.15.0 nothing was noted down, but there is something to be seen of it.
+        known = {"version": "1.15.0"} if in_use(ROOT) else {"version": APP_VERSION}
+    if known.get("version") != APP_VERSION:
+        known = {"version": APP_VERSION, "before": known.get("before") or known.get("version", "")}
+    if seen:
+        known.pop("before", None)
+    atomic_write_json(path, known)
+    return {"version": APP_VERSION, "before": str(known.get("before", ""))}
+
+
 def startup_status() -> dict[str, bool]:
     return {"supported": autostart.supported(), "enabled": autostart.is_enabled()}
 
@@ -4565,6 +4583,32 @@ class Handler(BaseHTTPRequestHandler):
 
     logged: set[str] = set()
 
+    begun = False
+
+    def send_response(self, *args: Any) -> None:
+        self.begun = True
+        super().send_response(*args)
+
+    def _answer(self, answer: Callable[[], None]) -> None:
+        """Whatever goes wrong, the page is told so instead of getting no answer at all."""
+        self.begun = False
+        try:
+            answer()
+        except ConnectionError:
+            raise  # nobody is listening any more
+        except Exception as exc:
+            print(f"处理 {self.path.split('?', 1)[0]} 时出错：\n{traceback.format_exc()}")
+            if self.begun:
+                self.close_connection = True
+            else:
+                self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"这一步没有做成（{str(exc)[:200] or type(exc).__name__}），可以再试一次")
+
+    def do_GET(self) -> None:
+        self._answer(self._get)
+
+    def do_POST(self) -> None:
+        self._answer(self._post)
+
     def log_request(self, code: Any = "-", size: Any = "-") -> None:
         """The window asks for the same things all the time; note each only once."""
         request = f"{self.command} {self.path.split('?', 1)[0]}"
@@ -4613,7 +4657,7 @@ class Handler(BaseHTTPRequestHandler):
             raise DownloadError("请求 JSON 必须是对象")
         return data
 
-    def do_GET(self) -> None:
+    def _get(self) -> None:
         if not self._host_allowed():
             self._error(HTTPStatus.FORBIDDEN, "只允许从本机访问")
             return
@@ -4691,6 +4735,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
             elif parsed.path == "/api/app/startup":
                 self._json(HTTPStatus.OK, startup_status())
+            elif parsed.path == "/api/app/updated":
+                self._json(HTTPStatus.OK, version_news())
             elif parsed.path == "/api/old-data":
                 self._json(HTTPStatus.OK, OLD_DATA.status())
             elif parsed.path == "/api/photo-folder":
@@ -4861,7 +4907,7 @@ class Handler(BaseHTTPRequestHandler):
         except (DownloadError, TokenMaintenanceError, BlogRssError) as exc:
             self._error(HTTPStatus.BAD_REQUEST, str(exc))
 
-    def do_POST(self) -> None:
+    def _post(self) -> None:
         if not self._host_allowed():
             self._error(HTTPStatus.FORBIDDEN, "只允许从本机访问")
             return
@@ -5114,7 +5160,6 @@ class Handler(BaseHTTPRequestHandler):
                     save_token_maintenance_config(
                         enabled=body.get("enabled") is True,
                         refresh_before_minutes=body.get("refresh_before_minutes", 15),
-                        notify_success=body.get("notify_success") is True,
                         services=body.get("services", {}),
                     ),
                 )
@@ -5299,6 +5344,8 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path.startswith("/api/qq/plugin/"):
                 action = parsed.path.removeprefix("/api/qq/plugin/")
                 self._json(HTTPStatus.OK, handle_qq_plugin(action, body))
+            elif parsed.path == "/api/app/updated":
+                self._json(HTTPStatus.OK, version_news(seen=True))
             elif parsed.path == "/api/app/startup":
                 autostart.set_enabled(body.get("enabled") is True)
                 self._json(HTTPStatus.OK, startup_status())

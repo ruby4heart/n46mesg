@@ -537,9 +537,32 @@
           <h1>账号</h1>
           <p class="lead">每个站点只需登录一次，之后会自动保持登录。</p>
           <div class="accounts">
-            <div class="account" data-world="nogizaka" data-account="nogizaka"><strong><svg class="mark mark-nogizaka"><use href="#mark-nogizaka"/></svg>乃木坂46</strong><span data-account-state></span><button class="btn" type="button" data-login="nogizaka">登录</button></div>
-            <div class="account" data-world="hinatazaka" data-account="hinatazaka"><strong><svg class="mark mark-hinatazaka"><use href="#mark-hinatazaka"/></svg>日向坂46</strong><span data-account-state></span><button class="btn" type="button" data-login="hinatazaka">登录</button></div>
+            <div class="account" data-world="nogizaka" data-account="nogizaka"><strong><svg class="mark mark-nogizaka"><use href="#mark-nogizaka"/></svg>乃木坂46</strong><span data-account-state></span><small data-account-note></small><button class="btn" type="button" data-login="nogizaka">登录</button></div>
+            <div class="account" data-world="hinatazaka" data-account="hinatazaka"><strong><svg class="mark mark-hinatazaka"><use href="#mark-hinatazaka"/></svg>日向坂46</strong><span data-account-state></span><small data-account-note></small><button class="btn" type="button" data-login="hinatazaka">登录</button></div>
           </div>
+          <details class="group" id="whenSignIn">
+            <summary>什么时候才需要重新登录？</summary>
+            <div class="when">
+              <div>
+                <h3><svg><use href="#i-check"/></svg>不用重新登录</h3>
+                <ul>
+                  <li>更新软件：装新版、解压新版都一样。登录存在数据文件夹里，不在程序里</li>
+                  <li>关机、重启、睡眠、断网，恢复后会自己接上</li>
+                  <li>在这台电脑上把数据搬到别的位置</li>
+                </ul>
+              </div>
+              <div>
+                <h3><svg><use href="#i-person"/></svg>要再登录一次</h3>
+                <ul>
+                  <li>换了电脑、重装了 Windows，或者换了 Windows 用户。登录是用这台电脑加密的，带不走</li>
+                  <li>卸载了登录时用的浏览器</li>
+                  <li>在官网上点了“ログアウト”，或者改了账号的密码</li>
+                  <li>软件很久没有运行，过了上面写的日期</li>
+                </ul>
+              </div>
+              <p class="hint">重新登录不会影响已经收下的消息，这段时间漏掉的也会补上。</p>
+            </div>
+          </details>
           <details class="group">
             <summary>更多选项</summary>
             <div class="rows">
@@ -1007,6 +1030,7 @@
   <script src="/ui/settings.js"></script>
   <script src="/ui/guide.js"></script>
   <script src="/ui/olddata.js"></script>
+  <script src="/ui/news.js"></script>
   <script src="/ui/folder.js"></script>
   <script src="/ui/card.js"></script>
   <script src="/ui/penlight.js"></script>

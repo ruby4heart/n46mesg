@@ -959,6 +959,28 @@ class HttpEndpointTests(unittest.TestCase):
                 self.assertEqual(raised.exception.code, 400)
                 raised.exception.close()
 
+    def test_the_page_is_told_when_something_unexpected_happens(self):
+        for error, text in ((PermissionError("in use"), "in use"), (KeyError(), "KeyError")):
+            with patch.object(server, "startup_status", side_effect=error), patch("builtins.print"):
+                with self.assertRaises(HTTPError) as raised:
+                    self.request_json("/api/app/startup")
+            self.assertEqual(raised.exception.code, 500)
+            self.assertIn(text, json.loads(raised.exception.read())["error"])
+            raised.exception.close()
+
+    def test_an_update_is_told_once_with_the_version_before(self):
+        with tempfile.TemporaryDirectory() as name, patch.object(server, "ROOT", Path(name)):
+            self.assertEqual(server.version_news()["before"], "", "a new installation")
+            path = Path(name) / "state" / "version.json"
+            path.write_text('{"version": "1.2.3"}', encoding="utf-8")
+            self.assertEqual(server.version_news(), {"version": server.APP_VERSION, "before": "1.2.3"})
+            self.assertEqual(server.version_news()["before"], "1.2.3", "until it has been read")
+            server.version_news(seen=True)
+            self.assertEqual(server.version_news()["before"], "")
+            path.unlink()
+            with patch.object(server, "in_use", return_value=True), patch.object(server, "APP_VERSION", "9.9"):
+                self.assertEqual(server.version_news()["before"], "1.15.0", "it noted nothing yet")
+
     def test_token_maintenance_status_and_actions_use_safe_endpoints(self):
         safe_status = {
             "running": True,
@@ -986,7 +1008,6 @@ class HttpEndpointTests(unittest.TestCase):
                 data={
                     "enabled": True,
                     "refresh_before_minutes": 20,
-                    "notify_success": True,
                     "services": {"nogizaka": {"enabled": True}},
                 },
             )

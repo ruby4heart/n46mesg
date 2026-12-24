@@ -1726,7 +1726,7 @@ async function start() {
   if (!back && needsGuide()) openGuide();
   if (!await followNotice()) await splashSeen;
   $("splash").classList.add("done");
-  void tellMove().catch(() => {});
+  void tellMove().then(tellUpdate).catch(() => {});
   void drawSplashChoice().catch(() => {});
   window.setInterval(() => {
     void refreshLibrary().then(() => refreshSite()).catch(() => {});

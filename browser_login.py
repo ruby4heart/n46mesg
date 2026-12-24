@@ -4,12 +4,17 @@ Signing in and visiting a site run in a normal window of the Edge or Chrome alre
 computer, but with a private profile directory, so neither a browser extension
 nor the user's everyday browser profile is involved.  The saved session is
 later reused headlessly to read a fresh bearer token from the Message page.
+
+The site keeps its bearer token for an hour and asks for another one only in
+its last ten seconds, or when the API answers 401.  What it is given a new one
+for is a cookie, so a sign-in lasts for as long as that cookie does.
 """
 
 from __future__ import annotations
 
 import base64
 import hashlib
+import itertools
 import json
 import os
 import secrets
@@ -19,12 +24,19 @@ import struct
 import subprocess
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
 from urllib.request import ProxyHandler, Request, build_opener
 
-from nogizaka_downloader import get_service_profile
+from nogizaka_downloader import get_service_profile, token_expiry
+
+
+UTC = timezone.utc
+SIGNED_OUT_SECONDS = 12.0  # the site asks its API without a token for this long: nobody is signed in
+STORING_SECONDS = 1.5  # until the page has stored what it was given
+FINISHING_SECONDS = 10.0  # a renewal that is under way is not cut off by the end of the program
 
 
 class BrowserLoginError(RuntimeError):
@@ -36,7 +48,15 @@ class BrowserUnavailableError(BrowserLoginError):
 
 
 class BrowserCaptureTimeout(BrowserLoginError):
-    pass
+    """The page did not get as far as using a token; says nothing about the sign-in."""
+
+
+class SignedOutError(BrowserLoginError):
+    """The site itself no longer accepts the saved sign-in."""
+
+
+class TokenKeptError(BrowserLoginError):
+    """Signed in, but the site goes on using the token it has."""
 
 
 class DevToolsSocket:
@@ -172,15 +192,15 @@ class DevToolsSocket:
         self.close()
 
 
-def find_browser(configured: str = "") -> Path:
-    """Locate Chrome, or the Edge that ships with Windows."""
+def find_browser(configured: str = "", signed_in: str = "") -> Path:
+    """Locate the browser that holds the sign-in, else Chrome, or the Edge that ships with Windows."""
     candidates: list[Path] = []
     if configured:
         candidates.append(Path(configured).expanduser())
-    for suffix in (
-        "Google/Chrome/Application/chrome.exe",
-        "Microsoft/Edge/Application/msedge.exe",
-    ):
+    programs = ["Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe"]
+    if signed_in == "edge":
+        programs.reverse()
+    for suffix in programs:
         for environment in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
             base = os.environ.get(environment, "")
             if base:
@@ -202,6 +222,22 @@ def browser_name(path: Path) -> str:
     return "Microsoft Edge" if "edge" in path.stem.lower() else "Google Chrome"
 
 
+def profile_name(path: Path) -> str:
+    """Edge and Chrome cannot read each other's encrypted cookies, so each has a folder."""
+    return "edge" if browser_name(path) == "Microsoft Edge" else "chrome"
+
+
+def used_profile(profile_root: Path) -> str:
+    """Of which browser the folder was used last; installing another one must not sign anybody out."""
+    used: dict[str, float] = {}
+    for name in ("chrome", "edge"):
+        try:
+            used[name] = (profile_root / name / "Local State").stat().st_mtime
+        except OSError:
+            pass
+    return max(used, key=lambda name: used[name]) if used else ""
+
+
 class BrowserTokenCapture:
     """Runs one sign-in or one token capture at a time on the private profile."""
 
@@ -212,12 +248,11 @@ class BrowserTokenCapture:
         stop_event: threading.Event,
     ) -> None:
         self.browser_path = browser_path
-        # Edge and Chrome cannot read each other's encrypted cookies.
-        self.profile_directory = profile_root / (
-            "edge" if browser_name(browser_path) == "Microsoft Edge" else "chrome"
-        )
+        self.profile_directory = profile_root / profile_name(browser_path)
         self.stop_event = stop_event
         self.process: subprocess.Popen[bytes] | None = None
+        # Until when the site takes the sign-in; known after a capture.
+        self.session_until: datetime | None = None
 
     def _common_arguments(self) -> list[str]:
         return [
@@ -286,34 +321,50 @@ class BrowserTokenCapture:
         threading.Thread(target=self.process.wait, daemon=True).start()
         self.process = None
 
-    def login(self, service_id: str, *, timeout: float) -> None:
-        """Open the sign-in window and return once the user has closed it."""
-        self._start_process(self.login_arguments(service_id), visible=True)
-        deadline = time.monotonic() + timeout
-        try:
-            while self.process and self.process.poll() is None:
-                if self.stop_event.wait(0.25):
-                    raise BrowserLoginError("程序正在退出，登录已取消")
-                if time.monotonic() >= deadline:
-                    raise BrowserCaptureTimeout("等待登录窗口关闭超时；登录成功后请关闭整个登录窗口")
-        finally:
-            self.close()
+    def login(self, service_id: str, *, meanwhile: Callable[[], None] = lambda: None) -> None:
+        """Open the sign-in window and return once the user has closed it, however long that takes.
 
-    def capture(self, service_id: str, *, timeout: float) -> str:
-        """Open the Message page headlessly and return the bearer token it uses."""
+        It is never closed from here: a browser that is ended loses the cookies
+        it has not written yet, and with them the sign-in that was just made.
+        """
+        self.visit(service_id, meanwhile=meanwhile)
+        if self.stop_event.is_set():
+            raise BrowserLoginError("程序正在退出，登录已取消")
+
+    def capture(self, service_id: str, *, timeout: float, worn: str = "") -> str:
+        """Open the Message page headlessly and return the bearer token it uses.
+
+        ``worn`` is a token that is about to run out: the page is made to ask
+        for another one.
+        """
         port_file = self.profile_directory / "DevToolsActivePort"
+        self._close_leftover(port_file)
         port_file.unlink(missing_ok=True)
         self._start_process(self.capture_arguments(), visible=False)
         browser_socket = ""
         try:
             port, browser_socket = self._wait_debug_port(port_file)
             with DevToolsSocket(self._page_socket(port), timeout=5) as websocket:
-                token = self._wait_token(websocket, service_id, timeout)
-            # Let the page finish storing the renewed session before it closes.
-            self.stop_event.wait(1.5)
+                token = self._wait_token(websocket, service_id, timeout, worn)
+                self.session_until = self._session_end(websocket, service_id)
             return token
         finally:
             self.close(browser_socket)
+
+    @staticmethod
+    def _close_leftover(port_file: Path) -> None:
+        """End a hidden browser that outlived the program; it would keep the folder to itself."""
+        try:
+            port, path = port_file.read_text(encoding="utf-8").split()[:2]
+            address = f"ws://127.0.0.1:{int(port)}{path}"
+            if not path.startswith("/devtools/browser/"):
+                return
+            with DevToolsSocket(address, timeout=2) as websocket:
+                websocket.send_json({"id": 1, "method": "Browser.close"})
+                for _ in range(20):
+                    websocket.receive_json(0.5)  # ends with an error once the browser is gone
+        except (BrowserLoginError, OSError, ValueError):
+            pass
 
     def _wait_debug_port(self, port_file: Path, timeout: float = 20.0) -> tuple[int, str]:
         deadline = time.monotonic() + timeout
@@ -363,45 +414,109 @@ class BrowserTokenCapture:
         websocket: DevToolsSocket,
         service_id: str,
         timeout: float,
+        worn: str = "",
     ) -> str:
         profile = get_service_profile(service_id)
-        for command_id, (method, params) in enumerate(
-            (
-                ("Network.enable", {}),
-                ("Page.enable", {}),
-                ("Page.navigate", {"url": profile.origin + "/"}),
-            ),
-            start=1,
-        ):
-            websocket.send_json({"id": command_id, "method": method, "params": params})
-        # The two request events arrive in either order, and only one of them
-        # carries the URL, so remember whichever half came first.
-        urls: dict[str, str] = {}
-        tokens: dict[str, str] = {}
+        numbers = itertools.count(1)
+
+        def send(method: str, **params: Any) -> None:
+            websocket.send_json({"id": next(numbers), "method": method, "params": params})
+
+        def too_old(token: str) -> bool:
+            expiry = token_expiry(token)
+            return token == worn or bool(expiry and expiry <= datetime.now(tz=UTC) + timedelta(minutes=2))
+
+        send("Network.enable")
+        send("Page.enable")
+        # Every request to the API waits for an answer below.
+        send("Fetch.enable", patterns=[{"urlPattern": profile.api_base + "/*"}])
+        send("Page.navigate", url=profile.origin + "/")
+        renewal = profile.api_base + "/update_token"
+        renewals: set[str] = set()
+        asked = 0.0  # when the page was told that its token has run out
+        nameless = 0.0  # when it first asked for something without a token
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline and not self.stop_event.is_set():
-            event = websocket.receive_json(min(1.0, max(0.05, deadline - time.monotonic())))
-            params = (event or {}).get("params")
+        while True:
+            now = time.monotonic()
+            if self.stop_event.is_set() and not (asked and now < asked + FINISHING_SECONDS):
+                raise BrowserLoginError("程序正在退出，Token 刷新已取消")
+            if nameless and not asked and now > nameless + SIGNED_OUT_SECONDS:
+                raise SignedOutError("官网上已经不是登录状态")
+            if now >= deadline:
+                break
+            event = websocket.receive_json(min(0.5, max(0.05, deadline - now))) or {}
+            method, params = event.get("method"), event.get("params")
             if not isinstance(params, dict):
                 continue
-            request_id = str(params.get("requestId", ""))
-            if event["method"] == "Network.requestWillBeSent":
+            if method == "Fetch.requestPaused":
                 request = params.get("request", {})
-                urls[request_id] = str(request.get("url", ""))
                 token = self._bearer(request.get("headers"))
-            elif event["method"] == "Network.requestWillBeSentExtraInfo":
-                token = self._bearer(params.get("headers"))
-            else:
-                continue
-            if token:
-                tokens[request_id] = token
-            if request_id in tokens and urls.get(request_id, "").startswith(
-                profile.api_base + "/"
-            ):
-                return tokens[request_id]
-        if self.stop_event.is_set():
-            raise BrowserLoginError("程序正在退出，Token 刷新已取消")
-        raise BrowserCaptureTimeout("Message 官网没有生成 Token；请重新登录，并在登录完成后关闭登录窗口")
+                preflight = str(request.get("method", "")).upper() == "OPTIONS"
+                if token and not too_old(token):
+                    send("Fetch.disable")  # lets everything go on that is waiting
+                    # Let the page finish storing the renewed session before it closes.
+                    time.sleep(STORING_SECONDS)
+                    return token
+                if token and not preflight:
+                    # What the API would answer a little later anyway.
+                    asked = asked or now
+                    send(
+                        "Fetch.fulfillRequest",
+                        requestId=params.get("requestId"),
+                        responseCode=401,
+                        responseHeaders=[
+                            {"name": "Access-Control-Allow-Origin", "value": profile.origin},
+                            {"name": "Access-Control-Allow-Credentials", "value": "true"},
+                            {"name": "Content-Type", "value": "application/json"},
+                        ],
+                        body=base64.b64encode(b'{"code":"unauthorized","message":""}').decode("ascii"),
+                    )
+                    continue
+                if str(request.get("url", "")).startswith(renewal):
+                    asked = asked or now
+                elif not preflight:
+                    nameless = nameless or now
+                send("Fetch.continueRequest", requestId=params.get("requestId"))
+            elif method == "Network.requestWillBeSent":
+                if str(params.get("request", {}).get("url", "")).startswith(renewal):
+                    renewals.add(str(params.get("requestId", "")))
+            elif method == "Network.responseReceived" and params.get("requestId") in renewals:
+                status = int(params.get("response", {}).get("status", 0) or 0)
+                if status == 400:  # the one answer upon which the site signs out
+                    time.sleep(STORING_SECONDS)
+                    raise SignedOutError("官网不再接受以前的登录")
+                if status >= 400:
+                    raise BrowserLoginError(f"官网暂时没有给新的登录凭证（{status}）")
+            elif method == "Network.loadingFailed" and params.get("requestId") in renewals:
+                raise BrowserLoginError("续期时网络断开了")
+        if asked:
+            raise TokenKeptError("官网还在用原来的登录，到期后再换")
+        raise BrowserCaptureTimeout("暂时打不开 Message 官网")
+
+    @staticmethod
+    def _session_end(websocket: DevToolsSocket, service_id: str) -> datetime | None:
+        """When the cookie runs out for which the site is given new tokens; its value is left alone."""
+        profile = get_service_profile(service_id)
+        request = 100_000
+        try:
+            websocket.send_json({
+                "id": request, "method": "Network.getCookies",
+                "params": {"urls": [profile.api_base + "/update_token"]},
+            })
+            for _ in range(200):
+                answer = websocket.receive_json(2.0)
+                if answer is None:
+                    return None
+                if answer.get("id") == request:
+                    cookies = answer.get("result", {}).get("cookies", [])
+                    ends = [
+                        float(cookie.get("expires", -1)) for cookie in cookies
+                        if cookie.get("httpOnly") and float(cookie.get("expires", -1)) > 0
+                    ]
+                    return datetime.fromtimestamp(max(ends), tz=UTC) if ends else None
+        except (BrowserLoginError, OSError, ValueError, OverflowError):
+            pass
+        return None
 
     def close(self, browser_socket: str = "") -> None:
         process, self.process = self.process, None
