@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import io
 import json
 import mimetypes
@@ -34,7 +35,7 @@ from urllib.request import Request, getproxies, urlopen
 
 import autostart
 import backup
-from app_paths import DATA_ROOT, RESOURCE_ROOT, program_folder
+from app_paths import DATA_ROOT, DEFAULT_PORT, RESOURCE_ROOT, program_folder, usual_root
 from birthdays import next_birthdays
 from browser_login import BrowserLoginError
 from clipboard import Clipboard
@@ -63,6 +64,8 @@ from names import plain_name
 from old_data import OldData
 from official_schedule import OfficialSchedule, calendar_file, is_told
 from meets import Meets, is_meeting, short_event, split_talk
+from moving import Mover, left_behind, note
+from photo_folder import PhotoFolder
 from portraits import Portraits
 from qq_bot import PLUGIN_NAME, QqBotQueue, message_parts, plugin_archive
 from reminders import Reminders, due_text
@@ -78,6 +81,7 @@ from site_sources import (
     service_of,
     split_server,
 )
+from together import together
 from wallpaper import Wallpaper
 from watcher import BackgroundWatcher, TranslationClient, TranslationSettings, WatchSettings
 from reporting import (
@@ -117,12 +121,12 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.13.1"
+APP_VERSION = "1.14.0"
 DOWNLOAD_ROOT = ROOT / "downloads"
 LOCAL_CONFIG_PATH = ROOT / "config.local.json"
 TOKEN_VAULT = TokenVault(ROOT / "state" / "message-tokens.dpapi.json")
-DEFAULT_PORT = 5173
 MAX_BODY_SIZE = 1024 * 1024
+LARGE_BODIES = {"/api/app/wallpaper": 32 * MAX_BODY_SIZE}  # a picture as large as the screen
 MAX_IMPORT_MESSAGES = 2000
 MAX_MEDIA_BUNDLE_MESSAGES = 2000
 LIBRARY_MEDIA = re.compile(
@@ -3894,17 +3898,30 @@ def library_overview() -> dict[str, Any]:
     for member in overview["members"]:
         # Lets the page find a member by typing the name in Latin letters.
         member["roman"] = roman_name(member["name"])
+        member["together"] = together_with(member)
     overview["birthdays"] = {service: birthdays_of(service) for service in SERVICE_PROFILES}
     return overview
 
 
+def together_with(member: dict[str, Any]) -> dict[str, Any] | None:
+    """How long it has been, from the day the user chose or else the first message on."""
+    since = member["chosen_day"] or member["first_day"]
+    return together(since, day_in_japan()) if since and "坂46" not in member["name"] else None
+
+
+def day_in_japan() -> date:
+    return date.fromisoformat(japan_day(format_timestamp(datetime.now(timezone.utc))))
+
+
 def birthdays_of(service_id: str) -> list[dict[str, Any]]:
-    today = date.fromisoformat(japan_day(format_timestamp(datetime.now(timezone.utc))))
-    return next_birthdays(service_id, today, member_names(service_id))
+    return next_birthdays(service_id, day_in_japan(), member_names(service_id))
 
 
 class BirthdayNotice:
-    """Tells the user on the day; looks at the calendar a few times an hour."""
+    """Tells the user on the day; looks at the calendar a few times an hour.
+
+    The days worth a word with a member are told the same way.
+    """
 
     FIRST_LOOK, NEXT_LOOK = 90.0, 1200.0
 
@@ -3927,7 +3944,7 @@ class BirthdayNotice:
             try:
                 self.look()
             except (DownloadError, OSError, ValueError) as exc:
-                print(f"无法检查成员生日：{exc}")
+                print(f"无法检查成员的生日和纪念日：{exc}")
 
     @staticmethod
     def look() -> None:
@@ -3942,6 +3959,14 @@ class BirthdayNotice:
                 if LIBRARY.reader.first(f"birthday:{item['day']}:{service}:{item['group_id']}"):
                     place = {"service": service, "group": item["group_id"]}
                     DESKTOP_NOTICE(f"今天是{item['name']}的生日，记得说一声生日快乐！", "生日快乐", place)
+        for member in LIBRARY.overview({})["members"]:
+            whole = together_with(member)
+            key = f"{member['service_id']}:{member['group_id']}"
+            if not whole or whole["next"]["in_days"] or not LIBRARY.reader.may_notify(key, datetime.now()):
+                continue
+            if LIBRARY.reader.first(f"together:{whole['next']['day']}:{key}"):
+                place = {"service": member["service_id"], "group": member["group_id"]}
+                DESKTOP_NOTICE(f"今天是和{member['name']}一起的{whole['next']['words']}", "纪念日", place)
 
 
 BIRTHDAYS = BirthdayNotice()
@@ -3957,6 +3982,29 @@ def lists_held() -> Iterator[None]:
 
 
 OLD_DATA = OldData(ROOT, program_folder(), lists_held)
+OLD_DATA.former = lambda: [usual_root(), *(Path(place) for place in (note().get("former"),) if place)]
+OLD_DATA.copies = lambda: [Path(copy["folder"]) for copy in left_behind()]
+MOVER = Mover(ROOT)
+PHOTO_FOLDER = PhotoFolder(ROOT / "state", DOWNLOAD_ROOT)
+
+
+def change_data_folder(action: str, folder: str) -> dict[str, Any]:
+    """What the settings do with the place where everything is kept."""
+    if action == "look":
+        return MOVER.look_at(folder)
+    if action == "move":
+        if OLD_DATA.is_busy:
+            raise DownloadError("正在带以前的数据过来，等它做完再换位置")
+        MOVER.begin(folder)
+    elif action == "stop":
+        MOVER.give_up()
+    elif action == "clear":
+        MOVER.clear_left()
+    elif action == "seen":
+        MOVER.seen()
+    else:
+        raise DownloadError("不认识的操作")
+    return MOVER.status()
 
 
 def backup_config(there: dict[str, Any]) -> list[str]:
@@ -4033,6 +4081,17 @@ def chosen_media(body: dict[str, Any]) -> Path | tuple[bytes, str]:
         "file",
         original=True,
     )
+
+
+def drawn_picture(url: Any) -> bytes:
+    """What the page drew, as it hands it over."""
+    kind, _, letters = str(url).partition(",")
+    if kind != "data:image/jpeg;base64":
+        raise DownloadError("这不是一张可以用的图片")
+    try:
+        return base64.b64decode(letters, validate=True)
+    except ValueError as exc:
+        raise DownloadError("这张图片没有传完整，请再试一次") from exc
 
 
 def photo_for_wallpaper(body: dict[str, Any]) -> bytes:
@@ -4426,7 +4485,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError as exc:
             raise DownloadError("请求长度无效") from exc
-        if length <= 0 or length > MAX_BODY_SIZE:
+        if length <= 0 or length > LARGE_BODIES.get(urlparse(self.path).path, MAX_BODY_SIZE):
             raise DownloadError("请求体为空或过大")
         try:
             data = json.loads(self.rfile.read(length))
@@ -4507,6 +4566,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, startup_status())
             elif parsed.path == "/api/old-data":
                 self._json(HTTPStatus.OK, OLD_DATA.status())
+            elif parsed.path == "/api/photo-folder":
+                measure = bool(parse_qs(parsed.query).get("measure"))
+                self._json(HTTPStatus.OK, PHOTO_FOLDER.status(measure=measure))
+            elif parsed.path == "/api/data-folder":
+                if parse_qs(parsed.query).get("measure"):
+                    MOVER.measure()
+                self._json(HTTPStatus.OK, MOVER.status())
             elif parsed.path == "/api/backup":
                 self._json(HTTPStatus.OK, backup.size(ROOT))
             elif parsed.path == "/api/backup/file":
@@ -4765,6 +4831,8 @@ class Handler(BaseHTTPRequestHandler):
                 for name in ("pinned", "muted"):
                     if isinstance(body.get(name), bool):
                         LIBRARY.reader.flag(name, key, body[name])
+                if isinstance(body.get("since"), str):
+                    LIBRARY.reader.set_beginning(key, body["since"])
                 self._json(HTTPStatus.OK, {"ok": True})
             elif parsed.path == "/api/library/favorite":
                 self._json(HTTPStatus.OK, set_library_favorite(body))
@@ -5073,7 +5141,8 @@ class Handler(BaseHTTPRequestHandler):
                 if body.get("restore") is True:
                     self._json(HTTPStatus.OK, WALLPAPER.restore())
                 else:
-                    self._json(HTTPStatus.OK, WALLPAPER.show(photo_for_wallpaper(body)))
+                    data = drawn_picture(body["picture"]) if body.get("picture") else photo_for_wallpaper(body)
+                    self._json(HTTPStatus.OK, WALLPAPER.show(data))
             elif parsed.path == "/api/app/copy":
                 name = CLIPBOARD.copy(chosen_media(body), str(body.get("name") or ""))
                 self._json(HTTPStatus.OK, {"name": name})
@@ -5083,7 +5152,14 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     OLD_DATA.search(thorough=True)
                 self._json(HTTPStatus.OK, OLD_DATA.status())
+            elif parsed.path == "/api/photo-folder":
+                self._json(HTTPStatus.OK, PHOTO_FOLDER.change(body))
+            elif parsed.path.startswith("/api/data-folder/"):
+                action = parsed.path.removeprefix("/api/data-folder/")
+                self._json(HTTPStatus.OK, change_data_folder(action, str(body.get("folder") or "")))
             elif parsed.path == "/api/old-data/bring":
+                if MOVER.is_busy:
+                    raise DownloadError("正在搬到新的保存位置，等它做完再带过来")
                 get_blog_manager()  # makes sure that its tables exist
                 OLD_DATA.bring([str(place) for place in body.get("places") or []])
                 self._json(HTTPStatus.OK, OLD_DATA.status())
@@ -5467,6 +5543,7 @@ class LocalService:
         REMINDERS.show = show_reminder
         REMINDERS.start()
         BIRTHDAYS.start()
+        PHOTO_FOLDER.start()
         ORGANIZER.release()  # what a crash may have left behind
         if watch:
             get_background_watcher().start()
@@ -5490,6 +5567,7 @@ class LocalService:
         get_blog_manager().stop()
         REMINDERS.stop()
         BIRTHDAYS.stop()
+        PHOTO_FOLDER.stop()
         get_background_watcher().stop()
         ORGANIZER.stop()
 

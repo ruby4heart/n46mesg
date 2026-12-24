@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
 
 
 APP_NAME = "sakamichimsg"
+# Lies in the usual folder and says where the data is instead; written by moving.py.
+PLACE_FILE = "location.json"
+DEFAULT_PORT = 5173
 
 
 def resource_root() -> Path:
@@ -16,8 +20,8 @@ def resource_root() -> Path:
     return Path(bundled).resolve() if bundled else Path(__file__).resolve().parent
 
 
-def data_root() -> Path:
-    """Directory holding config.local.json, state/ and downloads/.
+def usual_root() -> Path:
+    """Where the data is unless the user has chosen another folder.
 
     One place for every copy of the program, wherever it was unpacked.  Up to
     version 1.12.1 the portable one kept its data beside the executable, so
@@ -29,6 +33,16 @@ def data_root() -> Path:
     if not getattr(sys, "frozen", False):
         return Path(__file__).resolve().parent
     return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / APP_NAME
+
+
+def data_root() -> Path:
+    """Directory holding config.local.json, state/ and downloads/."""
+    usual = usual_root()
+    try:
+        chosen = json.loads((usual / PLACE_FILE).read_text(encoding="utf-8")).get("folder")
+    except (OSError, ValueError, AttributeError):
+        return usual
+    return Path(chosen) if isinstance(chosen, str) and Path(chosen).is_absolute() else usual
 
 
 def program_folder() -> Path:

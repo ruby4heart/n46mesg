@@ -250,17 +250,23 @@ def _wins(left: Any, right: Any) -> Any:
     return left if right in ("", None, [], {}) and left is not None else right
 
 
-def _relocate(root: Path) -> None:
-    """Articles know the full path of their pictures."""
-    path = root / "state" / "blog-rss.sqlite3"
-    if not path.is_file():
-        return
-
+def relocate(root: Path) -> None:
+    """Articles, and what waits for QQ, know the full path of their pictures."""
     def here(place: str) -> str:
         parts = PureWindowsPath(place).parts
         folders = [index for index, part in enumerate(parts) if part == "downloads"]
         return str(root.joinpath(*parts[folders[-1]:])) if folders else place
 
+    waiting = root / "state" / "qq-bot.sqlite3"
+    if waiting.is_file():
+        with closing(sqlite3.connect(waiting, timeout=30)) as database:
+            if database.execute("SELECT 1 FROM sqlite_master WHERE name = 'jobs'").fetchone():
+                for number, place in database.execute("SELECT id, path FROM jobs WHERE path != ''").fetchall():
+                    database.execute("UPDATE jobs SET path = ? WHERE id = ?", (here(place), number))
+                database.commit()
+    path = root / "state" / "blog-rss.sqlite3"
+    if not path.is_file():
+        return
     with closing(sqlite3.connect(path, timeout=30)) as database:
         rows = database.execute("SELECT rowid, archive_directory, page_paths_json FROM blog_entries").fetchall()
         for number, directory, pages in rows:
@@ -402,7 +408,7 @@ def _bring_state(
             for file, name in _tree(path):
                 if not (here / path.name / name).exists():
                     backup.place(file, here / path.name / name, share=False)
-    _relocate(root)
+    relocate(root)
 
 
 def _bring_profiles(waiting: Path, there: Path) -> None:
@@ -462,6 +468,13 @@ class OldData:
         # Set by the desktop program.
         self.start_again: Callable[[], None] | None = None
         self.found: Callable[[], None] | None = None
+        # Where the data was before the user chose another folder, and copies that a move has left.
+        self.former: Callable[[], list[Path]] = list
+        self.copies: Callable[[], list[Path]] = list
+
+    @property
+    def is_busy(self) -> bool:
+        return bool(self.work and self.work["state"] == "busy")
 
     def _saved(self) -> dict[str, Any]:
         return _json(self.root / "state" / STATE_FILE, {})
@@ -474,7 +487,7 @@ class OldData:
         """Add a folder to what is offered, if there is something in it."""
         try:
             folder = folder.resolve()
-            if folder == self.root.resolve() or not holds_data(folder):
+            if folder in {place.resolve() for place in (self.root, *self.copies())} or not holds_data(folder):
                 return None
             saved = MessageLibrary(folder / "downloads", folder / "state" / "reader.json", None).holdings()
         except OSError:
@@ -521,7 +534,7 @@ class OldData:
         try:
             known = remembered()
             self.gone = [str(folder) for folder in known if not folder.is_dir()]
-            for folder in (self.program, *known):
+            for folder in (self.program, *self.former(), *known):
                 self.look_at(folder)
             around = [self.program.parent, self.program.parent.parent]
             until = time.monotonic() + SECONDS
@@ -586,7 +599,7 @@ class OldData:
 
     def bring(self, wanted: list[str]) -> None:
         with self.lock:
-            if self.work and self.work["state"] == "busy":
+            if self.is_busy:
                 raise DownloadError("已经在带过来了")
             places = sorted(
                 (self.places[place] for place in wanted if place in self.places), key=lambda place: -place["messages"]

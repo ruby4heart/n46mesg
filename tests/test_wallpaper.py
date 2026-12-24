@@ -70,7 +70,7 @@ class WallpaperTests(unittest.TestCase):
     def test_the_way_back_leads_to_the_users_own_picture(self):
         before = dict(self.desktop)
         paper = self.pretend()
-        self.assertEqual(paper.status(), {"supported": True, "can_restore": False})
+        self.assertEqual(paper.status(), {"supported": True, "can_restore": False, "screen": (640, 360)})
         first = paper.show(photo((400, 300)))
         path = self.desktop["path"]
         self.assertTrue(first["can_restore"] and Path(path).is_file())

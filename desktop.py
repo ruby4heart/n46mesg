@@ -37,6 +37,10 @@ def main() -> int:
         # The thread that waits for commands never ends by itself, and it would
         # keep the closed window and its memory in the process.
         os._exit(code)
+    import data_ready
+
+    if not data_ready.go_on(args.port, start_hidden=args.minimized or args.watch):
+        return 0
     import background
 
     return background.run(args.port, start_hidden=args.minimized or args.watch)

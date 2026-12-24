@@ -126,6 +126,10 @@
   --msg-line: #4b4254;
   --field: #201a27;
   --field-line: #4a3e54;
+  --mark: #6f6479;
+  --soft: #282130;
+  --toast: #453a50;
+  --off: #554a5f;
   --line: #362d3f;
   --none: #2c2434;
   --msg-soft: #282130;
@@ -155,6 +159,10 @@
   --msg-line: #3d4c57;
   --field: #172027;
   --field-line: #3c4e5a;
+  --mark: #60737f;
+  --soft: #202c35;
+  --toast: #35464f;
+  --off: #465763;
   --line: #2a3740;
   --none: #202c35;
   --msg-soft: #1f2a32;
@@ -164,10 +172,6 @@
   --ink: #ece7ef;
   --muted: #aba1b3;
   --faint: #81778a;
-  --mark: #6f6479;
-  --off: #554a5f;
-  --soft: #282130;
-  --toast: #453a50;
   --danger: #f08aa3;
   --danger-soft: #43222d;
   --danger-line: #58303c;
@@ -220,16 +224,6 @@ button svg, .icon-button svg, .search svg { width: 20px; height: 20px; flex: non
 }
 
 /* ---------- window ---------- */
-
-.splash {
-  position: fixed; inset: 0; z-index: 90;
-  display: grid; place-content: center; justify-items: center; gap: 14px;
-  background: linear-gradient(165deg, var(--shell-top), var(--shell-low));
-  color: #fff; font-size: 18px; font-weight: 600; letter-spacing: .04em;
-  transition: opacity .35s, visibility .35s;
-}
-.splash.done { opacity: 0; visibility: hidden; }
-.splash-logo { width: 72px; height: 72px; stroke: none; }
 
 /* There is no title bar: pages reach the top edge and the buttons float on them. */
 .window-buttons { position: fixed; top: 0; right: 0; z-index: 60; display: flex; height: 34px; color: var(--ink); }
@@ -608,7 +602,10 @@ input[type="checkbox"]:checked::after {
 
 .chat { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .chat-head { display: flex; align-items: center; gap: 8px; min-height: 66px; padding: 12px calc(16px + var(--buttons)) 10px 26px; border-bottom: 1px solid var(--line); }
-.chat-head .avatar { width: 42px; height: 42px; margin-right: 4px; }
+.chat-head .avatar { width: 42px; height: 42px; }
+.chat-face { flex: none; margin-right: 4px; border-radius: 50%; }
+.chat-title h1 button { overflow: hidden; max-width: 100%; font: inherit; text-overflow: ellipsis; vertical-align: top; }
+.chat-title h1 button:hover { color: var(--accent); }
 .chat-title { min-width: 0; margin-right: auto; }
 .chat-title h1 { overflow: hidden; font-size: 16px; font-weight: 600; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
 .chat-title p { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
@@ -1480,6 +1477,20 @@ progress.thin::-webkit-progress-value { border-radius: 2px; background: var(--fi
 .setting-name [data-tone="ok"] { color: var(--ok); }
 .setting-name [data-tone="warn"] { color: var(--warn); }
 .setting-name [data-tone="error"] { color: var(--danger); }
+.setting.place { gap: 14px; padding-block: 13px; }
+.setting.place .setting-name { flex: 1; }
+.setting.place b { display: block; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
+.setting.place .with-unit { margin-left: 10px; }
+.place-icon { width: 40px; height: 40px; flex: none; padding: 9px; border-radius: 12px; background: var(--tint); color: var(--accent); }
+.meter { --others: 0%; --ours: 0%; display: block; height: 4px; margin: 7px 0 4px; border-radius: 2px; background: linear-gradient(90deg, var(--mark) var(--others), var(--fill) 0 calc(var(--others) + var(--ours)), var(--tint) 0); }
+.setting.moving .setting-name { flex: 1; }
+.setting.moving progress { width: 100%; margin: 8px 0 3px; }
+.path { padding: 9px 13px; border-radius: 10px; background: var(--soft); font-size: 13px; overflow-wrap: anywhere; user-select: text; }
+.path.to { background: var(--tint); color: var(--accent-dark); font-weight: 600; }
+.from-to { display: grid; justify-items: center; gap: 5px; }
+.from-to .path { width: 100%; }
+.from-to svg { width: 18px; height: 18px; color: var(--accent); }
+.caution { padding: 9px 13px; border-radius: 10px; background: var(--warn-soft); color: var(--warn); font-size: 13px; }
 .setting > input, .setting > select { width: 270px; flex: none; }
 .setting > .btn { flex: none; }
 .with-unit { display: flex; align-items: center; gap: 8px; flex: none; white-space: nowrap; }

@@ -855,6 +855,7 @@ function upcomingBlock() {
   const soonest = (one, other) => one.day.localeCompare(other.day);
   const others = [
     ...birthdaysWithin(BIRTHDAY_NOTICE.own, BIRTHDAY_NOTICE.others).map((item) => ({ day: item.day, node: () => birthdayRow(item, true) })),
+    ...togetherWithin(TOGETHER_NOTICE).map((member) => ({ day: member.together.next.day, node: () => togetherRow(member) })),
     ...dates.map((item) => ({ day: item.day, node: () => {
       const [, month, day] = item.day.split("-").map(Number);
       const mark = h("span", { class: `coming-day ${daysUntil(item.day) ? "" : "now"}` }, h("b", {}, String(day)), h("small", {}, `${month}月`));

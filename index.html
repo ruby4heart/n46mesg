@@ -7,6 +7,8 @@
   <link rel="icon" href="/assets/icon/sakamichimsg.ico">
   <link rel="stylesheet" href="/ui/widgets.css">
   <link rel="stylesheet" href="/ui/app.css">
+  <link rel="stylesheet" href="/ui/splash.css">
+  <link rel="stylesheet" href="/ui/card.css">
 </head>
 <body data-world="nogizaka" data-page="home" spellcheck="false">
   <svg class="sprite" aria-hidden="true">
@@ -52,6 +54,7 @@
     <symbol id="i-following" viewBox="0 0 24 24"><path class="solid" d="M6 6v12l9-6zM15.8 6H18v12h-2.2z"/></symbol>
     <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14m-6-6 6 6 6-6"/></symbol>
+    <symbol id="i-disk" viewBox="0 0 24 24"><path d="M4 14.5 6.300 6.800A1.800 1.800 0 0 1 8 5.500h8a1.800 1.800 0 0 1 1.700 1.300L20 14.500"/><rect x="3.500" y="13.500" width="17" height="6" rx="1.800"/><path class="solid" d="M16.500 15.500a1 1 0 1 1 0 2 1 1 0 0 1 0-2z"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.3 12.3 2.6 2.6 4.9-5.3"/></symbol>
     <symbol id="i-cake" viewBox="0 0 24 24"><path d="M5 20v-7.5A1.5 1.5 0 0 1 6.500 11h11a1.500 1.500 0 0 1 1.500 1.500V20M3.500 20h17M5 15.500c1.200 1.200 2.300 1.200 3.500 0s2.300-1.200 3.500 0 2.300 1.200 3.500 0 2.300-1.200 3.500 0M12 11V8M12 5.500V5"/></symbol>
     <symbol id="i-tv" viewBox="0 0 24 24"><rect x="3.5" y="7" width="17" height="11.5" rx="2"/><path d="m8.500 3.500 3.500 3.500 3.500-3.500M9 21h6"/></symbol>
@@ -71,9 +74,24 @@
   </svg>
 
   <div class="splash" id="splash" aria-hidden="true">
-    <svg class="splash-logo"><use href="#logo"/></svg>
-    <span>sakamichimsg</span>
+    <div class="splash-halo"></div>
+    <div class="splash-photo" id="splashPhoto" hidden></div>
+    <svg class="splash-slopes" viewBox="0 0 1200 800" preserveAspectRatio="none">
+      <defs>
+        <linearGradient id="slopeOwn" x1="0" y1="1" x2="1" y2="0"><stop offset="0" style="stop-color: var(--own-a)"/><stop offset=".55" style="stop-color: var(--own-b)"/><stop offset="1" style="stop-color: var(--own-c)"/></linearGradient>
+        <linearGradient id="slopeOther" x1="0" y1="1" x2="1" y2="0"><stop offset=".2" style="stop-color: var(--other-b)"/><stop offset="1" style="stop-color: var(--other-a)"/></linearGradient>
+        <linearGradient id="slopeNear" x1="0" y1="1" x2="1" y2="0"><stop offset="0" style="stop-color: var(--own-a)"/><stop offset="1" style="stop-color: var(--own-b)"/></linearGradient>
+      </defs>
+      <path class="other" fill="url(#slopeOther)" opacity=".85" d="M250 800 1320 7V900H250z"/>
+      <path class="own" fill="url(#slopeOwn)" opacity=".92" d="M0 800 1320 151V900H0z"/>
+      <path class="near" fill="url(#slopeNear)" opacity=".55" d="M420 800 1320 419V900H420z"/>
+      <path class="edge" d="M0 800 1320 151"/>
+      <path class="hair" d="M-20 742 1320 83"/>
+    </svg>
+    <div class="splash-words"><span class="splash-day" id="splashDay"></span><b class="splash-name">sakamichimsg</b><i class="splash-rule"></i><span class="splash-line">沿着坂道，收好每一句话</span></div>
+    <span class="splash-group" id="splashGroup"></span>
   </div>
+  <script src="/ui/splash.js"></script>
 
   <div class="top-edge" id="topEdge"></div>
   <div class="window-buttons" id="windowButtons" hidden>
@@ -122,8 +140,8 @@
           <p>选一位成员，看看发来的消息</p>
         </div>
         <header class="chat-head" id="chatHead" data-drag hidden>
-          <img id="chatAvatar" class="avatar" alt="">
-          <div class="chat-title"><h1 id="chatName" lang="ja"></h1><p id="chatCount"></p></div>
+          <button type="button" class="chat-face" id="chatFace" title="成员名片" aria-label="成员名片"><img id="chatAvatar" class="avatar" alt=""></button>
+          <div class="chat-title"><h1><button type="button" id="chatName" title="成员名片" lang="ja"></button></h1><p id="chatCount"></p></div>
           <div class="segmented" id="textMode" role="group" aria-label="显示的语言">
             <button type="button" data-mode="both">双语</button>
             <button type="button" data-mode="translation">译文</button>
@@ -754,25 +772,57 @@
                 <div class="segmented" id="appearance" role="group" aria-label="外观"><button type="button" data-look="light">浅色</button><button type="button" data-look="dark">深色</button><button type="button" data-look="system">跟随系统</button></div>
               </div>
               <div class="setting">
+                <span class="setting-name">开屏画面<small id="splashState"></small></span>
+                <div class="segmented" id="splashKind" role="group" aria-label="开屏画面"><button type="button" data-splash="slope">坂道</button><button type="button" data-splash="photo">收藏的照片</button></div>
+              </div>
+              <div class="setting">
                 <label class="setting-name" for="nickname">你的昵称<small>消息里叫你名字的地方会显示成它</small></label>
                 <input id="nickname" maxlength="20" placeholder="成员怎么称呼你">
               </div>
             </div>
           </section>
+          <div id="folderGroup" hidden>
+            <section class="group">
+              <header><h2>保存位置</h2></header>
+              <div class="rows">
+                <div class="setting place">
+                  <svg class="place-icon"><use href="#i-disk"/></svg>
+                  <span class="setting-name"><b id="dataFolder"></b><i class="meter" id="dataMeter" aria-hidden="true" hidden></i><small id="dataSize"></small></span>
+                  <span class="with-unit"><button class="btn secondary" id="openDataFolder" type="button">打开</button><button class="btn" id="changeDataFolder" type="button" aria-haspopup="menu">更改…</button></span>
+                </div>
+                <div class="setting moving" id="moveRow" hidden>
+                  <span class="setting-name"><span id="moveTitle"></span><small id="moveState"></small><progress id="moveProgress" class="thin"></progress></span>
+                  <span class="with-unit"><button class="btn secondary" id="moveStop" type="button">停止</button><button class="btn" id="moveAgain" type="button">接着搬</button></span>
+                </div>
+                <div class="setting" id="leftRow" hidden>
+                  <span class="setting-name">原来的位置还留着一份<small id="leftState"></small></span>
+                  <button class="btn secondary" id="clearLeft" type="button">删掉</button>
+                </div>
+              </div>
+            </section>
+            <section class="group">
+              <header><h2>存出的照片</h2></header>
+              <div class="rows">
+                <div class="setting place">
+                  <svg class="place-icon"><use href="#i-photo"/></svg>
+                  <span class="setting-name"><b id="photoFolder"></b><small>放图片、视频和做好的长图</small></span>
+                  <span class="with-unit"><button class="btn secondary" id="openPhotoFolder" type="button">打开</button><button class="btn secondary" id="changePhotoFolder" type="button">更改…</button></span>
+                </div>
+                <label class="setting"><span class="setting-name">保存时直接放进去<small>不再每次询问存到哪里</small></span><span class="switch"><input id="saveStraight" type="checkbox" role="switch"><i></i></span></label>
+                <label class="setting"><span class="setting-name">新照片自动放一份<small id="photoCopyState"></small></span><span class="switch"><input id="photoCopies" type="checkbox" role="switch"><i></i></span></label>
+              </div>
+            </section>
+          </div>
           <section class="group">
-            <header><h2>数据</h2></header>
+            <header><h2>备份</h2></header>
             <div class="rows">
               <div class="setting">
-                <span class="setting-name">备份<small id="backupState">消息、收藏和设置存成一个文件，不包括登录和 API Key</small></span>
+                <span class="setting-name">备份到一个文件<small id="backupState">消息、收藏和设置，不包括登录和 API Key</small></span>
                 <span class="with-unit"><button class="btn secondary" id="backupRestore" type="button">从备份恢复</button><button class="btn" id="backupSave" type="button">备份</button></span>
               </div>
               <div class="setting">
                 <span class="setting-name">以前的数据<small>换了文件夹、消息不见了时，从旧版那里带过来</small></span>
                 <button class="btn secondary" id="findOldData" type="button">查找</button>
-              </div>
-              <div class="setting" id="folderSetting" hidden>
-                <span class="setting-name">保存位置<small id="dataFolder">所有内容都只在这台电脑上</small></span>
-                <button class="btn secondary" id="openDataFolder" type="button">打开文件夹</button>
               </div>
             </div>
             <input id="backupFile" type="file" accept=".zip" data-plain hidden>
@@ -809,7 +859,7 @@
     <div class="viewer-tools">
       <button type="button" class="icon-button heart" id="viewerHeart" title="收藏" aria-label="收藏"><svg><use href="#i-heart"/></svg></button>
       <button type="button" class="icon-button" id="viewerSlides" title="幻灯片（空格）" aria-label="幻灯片" aria-pressed="false"><svg><use href="#i-slides"/></svg></button>
-      <button type="button" class="icon-button" id="viewerWallpaper" title="设为桌面壁纸" aria-label="设为桌面壁纸" hidden><svg><use href="#i-desktop"/></svg></button>
+      <button type="button" class="icon-button" id="viewerWallpaper" title="做壁纸" aria-label="做壁纸" hidden><svg><use href="#i-desktop"/></svg></button>
       <button type="button" class="icon-button" id="viewerLocate" title="在消息里查看" aria-label="在消息里查看"><svg><use href="#i-chat"/></svg></button>
       <button type="button" class="icon-button" id="viewerSave" title="保存原文件" aria-label="保存原文件"><svg><use href="#i-download"/></svg></button>
       <button type="button" class="icon-button" id="viewerClose" title="关闭（Esc）" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
@@ -842,6 +892,35 @@
       </div>
     </form>
   </dialog>
+  <dialog class="member-card" id="card" aria-labelledby="cardName">
+    <div class="card-photo" id="cardPhoto"></div>
+    <div class="card-words">
+      <div class="card-who"><small id="cardGroup"></small><h2 id="cardName" lang="ja"></h2><p id="cardKana" lang="ja"></p></div>
+      <div class="card-together" id="cardTogether"></div>
+      <div class="card-rows" id="cardRows"></div>
+      <div class="card-ways"><span id="cardWays"></span><button type="button" class="card-profile" id="cardProfile" hidden><svg><use href="#i-out"/></svg>官网资料</button></div>
+    </div>
+    <button type="button" class="icon-button card-close" id="cardClose" title="关闭（Esc）" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
+  </dialog>
+  <dialog class="poster" id="poster" aria-labelledby="posterTitle">
+    <div class="poster-stage" id="posterStage"><canvas id="posterCanvas" tabindex="0" aria-label="壁纸预览，拖动照片调整位置，滚轮缩放"></canvas></div>
+    <div class="poster-side">
+      <h2 id="posterTitle">做壁纸<small>拖动照片调整位置，滚轮放大</small></h2>
+      <div class="poster-options">
+        <div class="segmented" id="posterKind" role="group" aria-label="内容"><button type="button" data-kind="month">月历</button><button type="button" data-kind="days">纪念日</button><button type="button" data-kind="plain">只要照片</button></div>
+        <div class="poster-line"><span id="posterMeasure"></span><div class="segmented" id="posterSize" role="group" aria-label="大小"><button type="button" data-size="desktop">电脑</button><button type="button" data-size="phone">手机</button></div></div>
+        <div class="poster-line" id="posterToneRow"><span>底色</span><div class="segmented" id="posterTone" role="group" aria-label="底色"><button type="button" data-tone="light">浅色</button><button type="button" data-tone="deep">团色</button></div></div>
+        <div class="poster-line" id="posterMonthRow"><span>月份</span><div class="poster-month"><button type="button" class="icon-button" id="posterPrevious" title="上个月" aria-label="上个月"><svg><use href="#i-back"/></svg></button><b id="posterMonthName"></b><button type="button" class="icon-button" id="posterFollowing" title="下个月" aria-label="下个月"><svg><use href="#i-next"/></svg></button></div></div>
+      </div>
+      <div class="poster-photos"><div class="photo-row" id="posterChoices"></div></div>
+      <div class="actions">
+        <button type="button" class="btn" id="posterUse">设为桌面壁纸</button>
+        <button type="button" class="btn" id="posterSave">保存图片</button>
+        <small>成员发来的照片是付费内容，做好后请只留给自己用。</small>
+      </div>
+    </div>
+    <button type="button" class="icon-button card-close" id="posterClose" title="关闭（Esc）" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
+  </dialog>
   <dialog class="finder" id="finder" aria-label="查找">
     <label class="search"><svg><use href="#i-search"/></svg><input id="finderInput" type="search" placeholder="成员、日期、页面，或者消息里的一句话" aria-label="查找" role="combobox" aria-expanded="true" aria-controls="finderList" aria-autocomplete="list" autocomplete="off"></label>
     <div class="finder-list" id="finderList" role="listbox" aria-label="结果"></div>
@@ -855,6 +934,9 @@
   <script src="/ui/settings.js"></script>
   <script src="/ui/guide.js"></script>
   <script src="/ui/olddata.js"></script>
+  <script src="/ui/folder.js"></script>
+  <script src="/ui/card.js"></script>
+  <script src="/ui/poster.js"></script>
   <script src="/ui/qq.js"></script>
   <script src="/ui/days.js"></script>
   <script src="/ui/timeline.js"></script>

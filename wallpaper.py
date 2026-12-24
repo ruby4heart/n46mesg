@@ -105,7 +105,11 @@ class Wallpaper:
         self.before = directory / "before.json"
 
     def status(self) -> dict[str, Any]:
-        return {"supported": SUPPORTED, "can_restore": SUPPORTED and self.before.is_file()}
+        return {
+            "supported": SUPPORTED,
+            "can_restore": SUPPORTED and self.before.is_file(),
+            "screen": screen_size() if SUPPORTED else None,
+        }
 
     def _check(self) -> None:
         if not SUPPORTED:

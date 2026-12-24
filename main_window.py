@@ -9,6 +9,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import re
 import subprocess
 import traceback
 from pathlib import Path
@@ -16,9 +17,11 @@ from typing import Any
 
 from app_paths import APP_NAME, DATA_ROOT
 from desktop_common import ICON_PATH, SHOW_AGAIN, redirect_output, show_error
+from photo_folder import place_for, read_settings, usual_folder
 
 
-SHELL_COLOR = "#4b1a5c"  # shown until the page has painted its own background
+GROUND = "#ffffff"  # shown until the page has painted its own background
+COLOUR = re.compile(r"#[0-9a-f]{6}")
 # Microsoft's permanent link to the small installer of the current runtime.
 WEBVIEW2_URL = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
 WEBVIEW2_MISSING = (
@@ -68,6 +71,14 @@ class DesktopApi:
         if os.name == "nt":
             os.startfile(DATA_ROOT)
 
+    def open_photo_folder(self) -> None:
+        chosen = read_settings(DATA_ROOT / "state")["folder"]
+        folder = Path(chosen or usual_folder())
+        if not chosen:
+            folder.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt" and folder.is_dir():
+            os.startfile(folder)
+
     def choose_folder(self) -> str:
         chosen = self._app.window.create_file_dialog(self._app.webview.FileDialog.FOLDER)
         return str(chosen[0]) if chosen else ""
@@ -80,14 +91,32 @@ class DesktopApi:
     def set_unfinished(self, value: bool) -> None:
         self._app.set_unfinished(bool(value))
 
+    def set_ground(self, colour: str) -> None:
+        if COLOUR.fullmatch(str(colour)):
+            self._app.ground = colour
+
+
+def load_window() -> dict[str, Any]:
+    """What was written down about the window when it was last closed."""
+    try:
+        saved = json.loads((DATA_ROOT / "state" / "window.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return saved if isinstance(saved, dict) else {}
+
+
+def load_ground() -> str:
+    ground = str(load_window().get("ground"))
+    return ground if COLOUR.fullmatch(ground) else GROUND
+
 
 def load_placement() -> dict[str, Any]:
     """Position of the window when the program was last used, if known."""
     try:
-        saved = json.loads((DATA_ROOT / "state" / "window.json").read_text(encoding="utf-8"))
+        saved = load_window()
         left, top, right, bottom = (int(edge) for edge in saved["bounds"])
         return {"bounds": [left, top, right, bottom], "maximized": saved["maximized"] is True}
-    except (OSError, ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError):
         return {}
 
 
@@ -105,6 +134,7 @@ class MainWindow:
         self.frame: Any = None
         self.saved_file: Path | None = None
         self.placement = load_placement()
+        self.ground = load_ground()
         self.window = webview.create_window(
             APP_NAME,
             url,
@@ -113,7 +143,7 @@ class MainWindow:
             height=820,
             min_size=(960, 560),
             maximized=self.placement.get("maximized", False),
-            background_color=SHELL_COLOR,
+            background_color=self.ground,
             text_select=True,
         )
         self.window.events.initialized += self._on_initialized
@@ -126,7 +156,6 @@ class MainWindow:
         self.window.events.maximized += self._report_frame
 
     def run(self) -> None:
-        self.webview.settings["ALLOW_DOWNLOADS"] = True
         self.webview.start(
             self._listen,
             private_mode=False,
@@ -194,12 +223,20 @@ class MainWindow:
         args.State = State.Allow if args.Uri.startswith(self.url) else State.Deny
 
     def _on_download(self, page: Any, args: Any) -> None:
-        """pywebview has already asked where to save; tell the page when it is done."""
+        """Find out where to save, and tell the page when it is done.
+
+        pywebview has cancelled it before, because downloads are not switched on
+        there: it would ask every time.
+        """
         from Microsoft.Web.WebView2.Core import CoreWebView2DownloadState as State
 
-        if args.Cancel:
-            return
+        name = Path(args.ResultFilePath).name
+        place = place_for(DATA_ROOT / "state", name) or self._ask_where(name)
+        args.Cancel = place is None
         args.Handled = True  # otherwise the download bubble of Edge appears
+        if place is None:
+            return
+        args.ResultFilePath = str(place)
         operation = args.DownloadOperation
 
         def report(_sender: Any, _args: Any) -> None:
@@ -211,6 +248,20 @@ class MainWindow:
 
         operation.StateChanged += report
 
+    def _ask_where(self, name: str) -> Path | None:
+        from webview.platforms.edgechromium import WinForms
+
+        dialog = WinForms.SaveFileDialog()
+        dialog.FileName = name
+        dialog.Filter = "所有文件 (*.*)|*.*"
+        dialog.RestoreDirectory = True
+        if self.saved_file:  # several things are often saved one after the other
+            dialog.InitialDirectory = str(self.saved_file.parent)
+        elif folder := read_settings(DATA_ROOT / "state")["folder"]:
+            dialog.InitialDirectory = folder
+        chosen = dialog.ShowDialog(self.window.native) == WinForms.DialogResult.OK
+        return Path(dialog.FileName) if chosen else None
+
     def _report_frame(self) -> None:
         if self.frame is not None and self.window.events.loaded.is_set():
             self.window.evaluate_js(f"setMaximized({json.dumps(self.frame.maximized)})")
@@ -220,7 +271,7 @@ class MainWindow:
             return
         try:
             path = DATA_ROOT / "state" / "window.json"
-            path.write_text(json.dumps(self.frame.remember()), encoding="utf-8")
+            path.write_text(json.dumps(self.frame.remember() | {"ground": self.ground}), encoding="utf-8")
         except OSError as exc:
             print(f"无法记住窗口位置：{exc}")
 

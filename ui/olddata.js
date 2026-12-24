@@ -10,13 +10,12 @@ async function askOldData(path = "", body = {}) {
   return old.state;
 }
 
-/* Where the data is now, in words: "C 盘的用户文件夹". */
-const dataPlace = () => `${/^([A-Z]):/i.exec(old.state.root)?.[1].toUpperCase().concat(" 盘的") || "你的"}用户文件夹`;
+/* Where the data is now, in words: "C 盘的用户文件夹里". */
+const dataPlace = () => (/^[a-z]:\\Users\\/i.test(old.state.root) ? `${diskOf(old.state.root)}的用户文件夹里` : `“${old.state.root}”`);
 
 /* At the start, before anything else is shown.  Most places are known at once. */
 async function meetOldData() {
   await askOldData();
-  $("dataFolder").textContent = `都在这台电脑上：${old.state.root}`;
   const { news } = old.state;
   for (let turn = 0; turn < 5 && old.state.searching && !old.state.offered; turn += 1) {
     await new Promise((resolve) => window.setTimeout(resolve, 300));
@@ -131,7 +130,7 @@ function oldDataView() {
     wanted.disabled = !old.chosen.size;
     return [
       "找到了以前的数据",
-      `消息和设置现在统一存在 ${dataPlace()}里，以后换新版本、换位置都能接着用。以前的文件夹会原样保留。`,
+      `消息和设置现在统一存在 ${dataPlace()}，以后换新版本、换位置都能接着用。以前的文件夹会原样保留。`,
       [h("div", { class: "guide-accounts old-places" }, places.map(oldPlace)),
         searching ? h("p", { class: "old-count" }, "还在继续找…") : null].filter(Boolean),
       [close, choose, wanted]

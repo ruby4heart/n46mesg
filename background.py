@@ -7,7 +7,6 @@ prefer every other program, so that nobody notices it at work.
 from __future__ import annotations
 
 import ctypes
-import json
 import os
 import re
 import subprocess
@@ -18,13 +17,15 @@ from ctypes import wintypes
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
-from urllib.request import ProxyHandler, Request, build_opener
 
 import autostart
 import old_data
 import server
 from app_paths import APP_NAME, DATA_ROOT
-from desktop_common import ICON_PATH, SHOW_AGAIN, ask_to_retry, redirect_output, show_error
+from desktop_common import (
+    ICON_PATH, SHOW_AGAIN, ask_running_copy, ask_to_retry, program_command, redirect_output, running_version,
+    show_error, start_afresh,
+)
 from library import fill_nickname
 
 
@@ -64,25 +65,9 @@ def give_way(enabled: bool) -> None:
         print(f"无法降低后台优先级：{exc}")
 
 
-def _ask_running_copy(url: str, path: str, data: bytes | None = None) -> dict[str, Any]:
-    request = Request(url + path, data=data, headers={"Content-Type": "application/json"})
-    try:
-        with build_opener(ProxyHandler({})).open(request, timeout=3) as response:
-            answer = json.loads(response.read())
-    except (OSError, ValueError):
-        return {}
-    return answer if isinstance(answer, dict) else {}
-
-
-def running_version(url: str) -> str | None:
-    """The version of the copy that already runs, if there is one."""
-    status = _ask_running_copy(url, "api/status")
-    return str(status.get("version") or "") if "session_revision" in status else None
-
-
 def show_running_copy(url: str) -> bool:
     allow_foreground(ANY_PROCESS)
-    return _ask_running_copy(url, "api/app/show", b"{}").get("shown") is True
+    return ask_running_copy(url, "api/app/show", b"{}").get("shown") is True
 
 
 def is_older(version: str, than: str) -> bool:
@@ -131,14 +116,8 @@ class WindowProcess:
         self.lock = threading.Lock()
         self.process: subprocess.Popen[bytes] | None = None
 
-    @staticmethod
-    def program() -> list[str]:
-        if getattr(sys, "frozen", False):
-            return [sys.executable]
-        return [sys.executable, str(Path(__file__).with_name("desktop.py"))]
-
     def command(self) -> list[str]:
-        return [*self.program(), "--window", self.url]
+        return [*program_command(), "--window", self.url]
 
     @property
     def is_open(self) -> bool:
@@ -352,6 +331,7 @@ def run(port: int | None, *, start_hidden: bool) -> int:
     articles = server.get_blog_manager()
     articles.new_articles = server.announce_articles
     server.OLD_DATA.start_again, server.OLD_DATA.found = app.start_again, app.tell_about_old_data
+    server.MOVER.start_again = app.start_again
     if getattr(sys, "frozen", False):
         server.OLD_DATA.begin()
     try:
@@ -361,7 +341,5 @@ def run(port: int | None, *, start_hidden: bool) -> int:
         watcher.new_messages = watcher.sign_in_needed = articles.new_articles = None
         service.stop()
     if app.again is not None:
-        # Otherwise the new process takes itself for a part of this one.
-        fresh = os.environ | {"PYINSTALLER_RESET_ENVIRONMENT": "1"}
-        subprocess.Popen([*app.window.program(), *app.again], env=fresh)
+        start_afresh(*app.again)
     return 0

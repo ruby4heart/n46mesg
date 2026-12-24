@@ -14,13 +14,15 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.parse import quote, urlparse
 
 from history import History, japan_day
-from memories import Favorites, favorite_key, footprint, highlights, latest_at_night, same_days, spread
+from memories import (
+    Favorites, favorite_key, footprint, highlights, latest_at_night, same_days, spread, today,
+)
 from nogizaka_downloader import (
     SERVICE_PROFILES,
     DownloadError,
@@ -44,6 +46,7 @@ SETTLE_NS = 2_000_000_000
 AUDIO_TYPES = {"audio", "voice", "sound"}
 AUDIO_EXTENSION = re.compile(r"\.(?:aac|flac|m4a|mp3|ogg|opus|wav)$", re.IGNORECASE)
 CLOCK_TIME = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
+FIRST_DAY = "2011-08-21"  # Nogizaka began; nobody can have been a fan before
 QUIET_HOURS = {"enabled": False, "from": "23:00", "until": "08:00"}
 GROUP_DIRECTORY = re.compile(r"group-(\d+)")
 # What is said in the voice messages and videos of a member, by message ID.
@@ -289,6 +292,25 @@ class ReaderState:
             others = [other for other in self.flagged(name) if other != key]
             self._set(**{name: [*others, key] if wanted else others})
 
+    @property
+    def beginnings(self) -> dict[str, str]:
+        """The day the user chose as the first one with a member, by the member's key."""
+        saved = self._load().get("beginnings")
+        return {str(key): str(day) for key, day in saved.items()} if isinstance(saved, dict) else {}
+
+    def set_beginning(self, key: str, day: str) -> None:
+        """Without a day it is the one of the first message again."""
+        if day:
+            try:
+                valid = FIRST_DAY <= date.fromisoformat(day).isoformat() <= today()
+            except ValueError:
+                valid = False
+            if not valid:
+                raise DownloadError("请选择今天或者以前的一天")
+        with self.lock:
+            others = {other: known for other, known in self.beginnings.items() if other != key}
+            self._set(beginnings=others | ({key: day} if day else {}))
+
     def may_notify(self, key: str, now: datetime) -> bool:
         """Whether a new message of this member may show up on the desktop."""
         if not self.notifications or key in self.flagged("muted"):
@@ -472,6 +494,7 @@ class MessageLibrary:
         with self.lock:
             marks = self.reader.read_marks()
             pinned, muted = self.reader.flagged("pinned"), self.reader.flagged("muted")
+            beginnings = self.reader.beginnings
             fallback = format_timestamp(datetime.now(tz=timezone.utc) - UNREAD_WINDOW)
             members: list[dict[str, Any]] = []
             for archive in self._archives():
@@ -495,6 +518,7 @@ class MessageLibrary:
                         "unread": unread,
                         "first_unread": first_unread,
                         "latest": self._payload(archive, latest) if latest else None,
+                        "first_day": japan_day(message_sort_key(archive.messages[0])[0]) if latest else "",
                     }
                 )
             known = {(item["service_id"], item["group_id"]) for item in members}
@@ -517,6 +541,7 @@ class MessageLibrary:
                             "unread": 0,
                             "first_unread": 0,
                             "latest": None,
+                            "first_day": "",
                         }
                     )
             members.sort(
@@ -525,6 +550,7 @@ class MessageLibrary:
             for member in members:
                 key = f"{member['service_id']}:{member['group_id']}"
                 member["pinned"], member["muted"] = key in pinned, key in muted
+                member["chosen_day"] = beginnings.get(key, "")
             return {
                 "members": members,
                 "connected": [service for service, groups in live_groups.items() if groups],

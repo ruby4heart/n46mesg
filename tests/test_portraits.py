@@ -27,7 +27,7 @@ def picture(colour="red"):
 
 def nogizaka_list(*members):
     rows = [
-        {"code": "1", "name": name, "kana": "いけだ てれさ", "graduation": gone, "img": f"{NOGIZAKA}{key[:3]}/{key[3:]}.jpg"}
+        {"code": "1", "cate": "5期生", "name": name, "kana": "いけだ てれさ", "graduation": gone, "img": f"{NOGIZAKA}{key[:3]}/{key[3:]}.jpg"}
         for name, key, gone in members
     ]
     return f"res({json.dumps({'count': len(rows), 'data': rows})});".encode()
@@ -39,9 +39,14 @@ def hinatazaka_list(*members):
         '<div class="c-member__name">\n {3} </div>{4}</li>'
     )
     reading = '<div class="c-member__kana"> かなむら みく </div>'
+    # The page has a second list, by generation and without the reading.
     return "".join(
-        item.format(HINATAZAKA, key[:3], key[3:], name, kana)
-        for kana in (reading, "") for name, key in members  # the page has a second list without it
+        heading + "".join(item.format(HINATAZAKA, key[:3], key[3:], name, kana) for name, key in members)
+        for heading, kana in (
+            ('<h2 class="c-page-subtitle en"> ALL 50音順</h2>', reading),
+            ('<h2 class="c-page-subtitle en"> 二期生 </h2>', ""),
+            ('<h2 class="c-page-subtitle en"> A型 </h2>', ""),
+        )
     ).encode()
 
 
@@ -225,12 +230,15 @@ class PortraitTests(unittest.TestCase):
     def test_lists_of_both_sites(self):
         self.assertEqual(
             read_list("nogizaka", nogizaka_list(("池田 瑛紗", OLD, "NO"), ("清宮 レイ", NEW, "YES")).decode()),
-            [{"name": "池田 瑛紗", "kana": "いけだ てれさ", "key": OLD, "active": True},
-             {"name": "清宮 レイ", "kana": "いけだ てれさ", "key": NEW, "active": False}],
+            [{"name": "池田 瑛紗", "kana": "いけだ てれさ", "key": OLD, "active": True,
+              "generation": "5期生", "profile": "https://www.nogizaka46.com/s/n46/artist/1"},
+             {"name": "清宮 レイ", "kana": "いけだ てれさ", "key": NEW, "active": False,
+              "generation": "5期生", "profile": "https://www.nogizaka46.com/s/n46/artist/1"}],
         )
         self.assertEqual(
             read_list("hinatazaka", hinatazaka_list(("金村 美玖", OLD)).decode()),
-            [{"name": "金村 美玖", "kana": "かなむら みく", "key": OLD, "active": True}],
+            [{"name": "金村 美玖", "kana": "かなむら みく", "key": OLD, "active": True,
+              "generation": "2期生", "profile": "https://www.hinatazaka46.com/s/official/artist/7"}],
         )
         self.assertEqual(key_of("https://example.com/images/46/0a1/x.jpg"), "")
 

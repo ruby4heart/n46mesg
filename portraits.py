@@ -40,6 +40,11 @@ PICTURES = {
     "nogizaka": "https://www.nogizaka46.com/images/46/{0}/{1}.jpg",
     "hinatazaka": "https://cdn.hinatazaka46.com/images/14/{0}/{1}/800_800_102400.jpg",
 }
+PROFILES = {
+    "nogizaka": "https://www.nogizaka46.com/s/n46/artist/{0}",
+    "hinatazaka": "https://www.hinatazaka46.com/s/official/artist/{0}",
+}
+GENERATION = re.compile(r"\s*([一二三四五六七八九1-9])期生\s*")
 ARCHIVE = "https://web.archive.org/web/{0:%Y%m%d%H%M%S}id_/{1}"
 KNOWN = "assets/portraits.json"
 ADDRESS = re.compile(r"(?:nogizaka46\.com/images/46|hinatazaka46\.com/images/14)/([0-9a-f]{3})/([0-9a-f]{29})\b")
@@ -86,27 +91,47 @@ def service_of_link(link: str) -> str:
     return next((service for service in LISTS if f"{service}46.com" in link), "")
 
 
+def generation(words: Any) -> str:
+    """"二期生" of one site and "2期生" of the other look the same here."""
+    found = GENERATION.fullmatch(str(words or ""))
+    return f"{'一二三四五六七八九'.find(found[1]) + 1 or found[1]}期生" if found else ""
+
+
 def read_list(service: str, page: str) -> list[dict[str, Any]]:
-    """Name, reading and photo of every member in the list of the official site."""
+    """Name, reading, generation and photo of every member in the list of the official site."""
     if service == "nogizaka":
         rows = [
-            (row.get("name"), row.get("kana"), row.get("img"), row.get("graduation") != "YES")
+            (
+                row.get("name"), row.get("kana"), row.get("img"), row.get("graduation") != "YES",
+                generation(row.get("cate")), row.get("code"),
+            )
             for row in json.loads(page[page.find("{"):page.rfind("}") + 1])["data"]
         ]
     else:
         rows = []
-        for item in page.split('<li class="p-member__item"')[1:]:
+        heading = ""
+        for item in re.split(r'(?=<li class="p-member__item"|<h2 class="c-page-subtitle)', page)[1:]:
+            if item.startswith("<h2"):
+                heading = generation(re.sub(r"<[^>]*>", "", item.partition("</h2>")[0]))
+                continue
+            number = re.match(r'<li class="p-member__item"[^>]*data-member="(\d+)"', item)
             name, kana, picture = (
                 html.unescape(part[1]).strip() if (part := re.search(pattern, item)) else ""
                 for pattern in (r'c-member__name">([^<]*)<', r'c-member__kana">([^<]*)<', r'<img src="([^"]+)"')
             )
-            rows.append((name, kana, picture, True))
+            rows.append((name, kana, picture, True, heading, number[1] if number else ""))
     found: dict[str, dict[str, Any]] = {}
-    for name, kana, picture, active in rows:
+    for name, kana, picture, active, since, number in rows:
         # One page lists everybody several times, and not always with the reading.
-        if name and key_of(str(picture or "")) and not found.get(name, {}).get("kana"):
+        if name and key_of(str(picture or "")):
+            known = found.get(name, {})
             found[name] = {
-                "name": str(name), "kana": str(kana or ""), "key": key_of(str(picture)), "active": active,
+                "name": str(name),
+                "kana": known.get("kana") or str(kana or ""),
+                "key": known.get("key") or key_of(str(picture)),
+                "active": active,
+                "generation": known.get("generation") or since,
+                "profile": PROFILES[service].format(number) if re.fullmatch(r"\d+", str(number)) else "",
             }
     return list(found.values())
 
@@ -226,7 +251,9 @@ class Portraits:
         with self.lock:
             index, now = self._index(service), self.now()
             looked = moment(index.get("looked"))
-            if (looked and not again and now - looked < LOOK_AGAIN) or self._paused(service):
+            # Earlier versions of the program did not write down the generation.
+            whole = all("generation" in member for member in index["members"].values() if member.get("active"))
+            if (looked and not again and whole and now - looked < LOOK_AGAIN) or self._paused(service):
                 return index
             try:
                 rows = read_list(service, self.fetcher(LISTS[service])[0].decode("utf-8", "replace"))
@@ -365,6 +392,7 @@ class Portraits:
             person = index["members"].get(name, {})
             return {
                 "service": service, "name": person.get("name") or member, "kana": person.get("kana", ""),
+                "generation": person.get("generation", ""), "profile": person.get("profile", ""),
                 "chosen": chosen.id, "exact": exact,
                 "photos": [
                     {"id": photo.id, "since": japan_day(photo.since.isoformat())} for photo in photos

@@ -143,7 +143,26 @@ Section "Uninstall"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
   ; The speech recognition is large and can be downloaded again at any time.
   RMDir /r "$LOCALAPPDATA\${APP}\speech"
-  ${If} ${FileExists} "$LOCALAPPDATA\${APP}\*.*"
+  ; "folder" in the outermost level of this note is a place the user chose.
+  StrCpy $R1 ""
+  ClearErrors
+  FileOpen $R0 "$LOCALAPPDATA\${APP}\location.json" r
+  ${IfNot} ${Errors}
+    ${Do}
+      FileRead $R0 $R2
+      ${If} ${Errors}
+        ${ExitDo}
+      ${EndIf}
+      StrCpy $R2 $R2 11
+      ${If} $R2 == '  "folder":'
+        StrCpy $R1 "chosen"
+      ${EndIf}
+    ${Loop}
+    FileClose $R0
+  ${EndIf}
+  ${If} $R1 != ""
+    MessageBox MB_OK|MB_ICONINFORMATION "程序已卸载。$\r$\n$\r$\n保存的消息、照片和设置还留在你自己选的那个文件夹里（名字是 ${APP}）。$\r$\n$\r$\n不再需要时可以手动删除它。以后重新安装，会接着用那里的数据。" /SD IDOK
+  ${ElseIf} ${FileExists} "$LOCALAPPDATA\${APP}\*.*"
     MessageBox MB_OK|MB_ICONINFORMATION "程序已卸载。$\r$\n$\r$\n保存的消息、照片和设置还留在：$\r$\n$LOCALAPPDATA\${APP}$\r$\n$\r$\n不再需要时可以手动删除这个文件夹。" /SD IDOK
   ${EndIf}
 SectionEnd

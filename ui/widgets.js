@@ -252,7 +252,7 @@ function openCalendar(input, button, optional, onlyDay = false) {
       }, String(day.getDate()));
     });
     box.replaceChildren(
-      h("header", {}, step("上个月", -1, "‹"), h("b", {}, `${month.getFullYear()}年${month.getMonth() + 1}月`), step("下个月", 1, "›")),
+      h("header", {}, step("上一年", -12, "«"), step("上个月", -1, "‹"), h("b", {}, `${month.getFullYear()}年${month.getMonth() + 1}月`), step("下个月", 1, "›"), step("下一年", 12, "»")),
       h("div", { class: "days" }, [..."一二三四五六日"].map((name) => h("i", {}, name)), days),
       onlyDay ? "" : h("footer", {},
         time("小时", "Hours", 23), ":", time("分钟", "Minutes", 59),

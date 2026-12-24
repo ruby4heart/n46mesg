@@ -1,8 +1,6 @@
 /* The settings: five pages. A change applies at once, one sentence tells how
    things are, and whatever is rarely needed is folded away. */
 
-const LOOK_STORAGE = "sakamichimsg-look";
-const darkOutside = window.matchMedia("(prefers-color-scheme: dark)");
 const SIGNING_IN = ["queued", "logging_in"];
 const set = { accounts: null, telegram: null, defaults: null, editing: false, preview: 0, following: false };
 
@@ -28,14 +26,9 @@ async function busy(button, run, tell = (text) => toast(text, "error")) {
 
 /* ---------- appearance ---------- */
 
-function chosenLook() {
-  return localStorage.getItem(LOOK_STORAGE) || "light";
-}
-
-/* Runs before the first page is drawn, so nothing flashes white. */
 function applyLook() {
-  const dark = chosenLook() === "dark" || (chosenLook() === "system" && darkOutside.matches);
-  document.documentElement.dataset.look = dark ? "dark" : "light";
+  document.documentElement.dataset.look = looksDark() ? "dark" : "light";
+  tellGround();
   dressStudio(document.getElementById("blogStudioFrame")?.contentDocument);
 }
 
@@ -603,7 +596,7 @@ function drawSettingsList() {
     aboutReceive: [app.watch?.settings?.enabled ? "消息" : "", site.settings?.settings.enabled ? "博客和新闻" : ""].filter(Boolean).join("、") || "已关闭",
     aboutTranslate: !translation.api_key_configured ? "还没有设置" : `${AI_PROVIDERS[translation.provider]?.label || ""}${translation.enabled ? "" : "，只在需要时"}`,
     aboutForward: forward.length ? forward.join("、") : chats ? "AstrBot 没有连接" : "没有连接",
-    aboutApp: "外观、备份"
+    aboutApp: "外观、保存位置、备份"
   };
   for (const [id, text] of Object.entries(texts)) if ($(id).textContent !== text) $(id).textContent = text;
 }
@@ -625,6 +618,7 @@ async function refreshSettings() {
   drawTranslation();
   drawRunning();
   drawSettingsList();
+  await refreshPlaces();
   if ($("foldConsole").open && $("foldConsole").offsetParent) await openConsole();
   if ($("foldRecords").open && $("foldRecords").offsetParent) await refreshOperations();
 }
@@ -734,6 +728,11 @@ function connectSettings() {
     localStorage.setItem(LOOK_STORAGE, event.target.dataset.look);
     applyLook();
     press($("appearance"), "look", chosenLook());
+  });
+  on("splashKind", (event) => {
+    if (!event.target.dataset.splash) return;
+    localStorage.setItem("sakamichimsg-splash", event.target.dataset.splash);
+    void drawSplashChoice().catch(() => {});
   });
   on("nickname", () => setNickname($("nickname").value), "input");
   on("findOldData", () => void busy($("findOldData"), searchOldData));

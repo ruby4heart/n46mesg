@@ -99,14 +99,15 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(self.new.saved(f"{GROUP}/spoken.json"), {"1": [{"text": "a"}], "2": [{"text": "这里的"}]})
 
     def test_marks_and_favorites_of_both_are_kept(self):
-        self.old.put("state/reader.json", {"read": {"nogizaka:5": "2026-03-05", "nogizaka:6": "2026-01-01"}, "pinned": ["nogizaka:5"]})
-        self.new.put("state/reader.json", {"read": {"nogizaka:5": "2026-03-01", "nogizaka:6": "2026-02-01"}, "pinned": ["nogizaka:7"], "quiet_hours": ["23:00", "07:00"]})
+        self.old.put("state/reader.json", {"read": {"nogizaka:5": "2026-03-05", "nogizaka:6": "2026-01-01"}, "pinned": ["nogizaka:5"], "beginnings": {"nogizaka:5": "2024-01-01", "nogizaka:7": "2024-02-02"}})
+        self.new.put("state/reader.json", {"read": {"nogizaka:5": "2026-03-01", "nogizaka:6": "2026-02-01"}, "pinned": ["nogizaka:7"], "beginnings": {"nogizaka:7": "2025-02-02"}, "quiet_hours": ["23:00", "07:00"]})
         self.old.put("state/favorites.json", {"nogizaka:5:1": "2026-03-04"})
         self.new.put("state/favorites.json", {"nogizaka:5:2": "2026-03-05"})
         self.move()
         reader = self.new.saved("state/reader.json")
         self.assertEqual(reader["read"], {"nogizaka:5": "2026-03-05", "nogizaka:6": "2026-02-01"})
         self.assertEqual(reader["pinned"], ["nogizaka:7", "nogizaka:5"])
+        self.assertEqual(reader["beginnings"], {"nogizaka:5": "2024-01-01", "nogizaka:7": "2025-02-02"})
         self.assertEqual(reader["quiet_hours"], ["23:00", "07:00"])
         self.assertEqual(set(self.new.saved("state/favorites.json")), {"nogizaka:5:1", "nogizaka:5:2"})
 
@@ -208,11 +209,17 @@ class BirthdayTests(unittest.TestCase):
         reader = SimpleNamespace(may_notify=lambda key, moment: key != "nogizaka:9", first=first)
         today = [{"name": name, "day": "2026-12-23", "in_days": wait, "group_id": group}
                  for name, wait, group in (("甲", 0, 5), ("乙", 0, 0), ("丙", 3, 6), ("丁", 0, 9))]
-        with patch.object(server, "LIBRARY", SimpleNamespace(reader=reader)), \
+        members = [{"service_id": "nogizaka", "group_id": group, "name": name, "chosen_day": "", "first_day": first_day}
+                   for group, name, first_day in ((5, "甲", "2026-09-15"), (6, "丙", "2026-09-16"), (9, "丁", "2026-09-15"),
+                                                  (8, "乃木坂46", "2026-09-15"), (7, "戊", ""))]
+        library = SimpleNamespace(reader=reader, overview=lambda live: {"members": members})
+        with patch.object(server, "LIBRARY", library), \
+                patch.object(server, "day_in_japan", lambda: date(2026, 12, 23)), \
                 patch.object(server, "DESKTOP_NOTICE", lambda text, title, place: notices.append((text, place))), \
                 patch.object(server, "birthdays_of", lambda service: today if service == "nogizaka" else []):
             server.BirthdayNotice.look()
             server.BirthdayNotice.look()
+        self.assertEqual(notices.pop(), ("今天是和甲一起的第 100 天", {"service": "nogizaka", "group": 5}))
         self.assertEqual(len(notices), 1)
         self.assertEqual(notices[0][1], {"service": "nogizaka", "group": 5})
         self.assertIn("甲", notices[0][0])

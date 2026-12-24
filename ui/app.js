@@ -7,7 +7,6 @@ const WORLDS = {
   nogizaka: { name: "乃木坂46", other: "hinatazaka" },
   hinatazaka: { name: "日向坂46", other: "nogizaka" }
 };
-const WORLD_STORAGE = "sakamichimsg-world";
 const TEXT_MODE_STORAGE = "sakamichimsg-text-mode";
 const NICKNAME_STORAGE = "sakamichimsg-nickname";
 const TIMELINE_PAGE = 40;
@@ -215,6 +214,7 @@ function setWorld(world) {
   app.world = world;
   localStorage.setItem(WORLD_STORAGE, world);
   document.body.dataset.world = world;
+  tellGround();
   dressStudio($("blogStudioFrame").contentDocument);
   document.querySelectorAll("[data-world-choice]").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.worldChoice === world));
@@ -1075,7 +1075,7 @@ function openViewer(items, index) {
     : message.type === "video" ? film(message) : soundBar(message.file_url);
   showInStage(node);
   drawHeart($("viewerHeart"), message.favorite);
-  $("viewerWallpaper").hidden = !app.wallpaper.supported || message.type !== "photo";
+  $("viewerWallpaper").hidden = message.type !== "photo";
   $("viewerSlides").disabled = items.length < 2;
   $("viewerLocate").hidden = Boolean(message.article);
   $("viewerCaption").replaceChildren(
@@ -1310,6 +1310,7 @@ function memberMenu(member) {
     { label: "置顶", checked: member.pinned, run: () => void flagMember(member, "pinned") },
     { label: "不弹出通知", checked: member.muted, run: () => void flagMember(member, "muted") },
     "-",
+    { label: "成员名片", run: () => openCard(member) },
     { label: "看博客", run: () => openBlogOf(member.name, member.service_id) },
     { label: "看足迹", disabled: !member.count, run: () => openFootprint(member) },
     { label: "只看照片和视频", disabled: !member.count, run: () => { memories.group = String(member.group_id); goTo("album"); } },
@@ -1335,7 +1336,8 @@ function describeTarget(target) {
     const { supported, can_restore: changed } = app.wallpaper;
     return [
       { ...favoriteMenu(message), key: "F" }, ...mediaMenu(message),
-      supported && message.type === "photo" && { label: "设为桌面壁纸", run: wallpaperOf(message) },
+      message.type === "photo" && { label: "做壁纸…", run: () => void openPoster({ message }) },
+      supported && message.type === "photo" && { label: "直接设为桌面壁纸", run: wallpaperOf(message) },
       changed && { label: "换回原来的壁纸", run: () => void setWallpaper({ restore: true }) },
       "-", ...subtitleMenu(message), "-",
       app.viewer.items.length > 1 && { label: "幻灯片", key: "空格", checked: app.viewer.slides, run: () => setSlides(!app.viewer.slides) },
@@ -1392,8 +1394,8 @@ function setMaximized(maximized) {
 async function initializeDesktop() {
   const api = window.pywebview?.api;
   if (!api?.frame) return;
-  $("folderSetting").hidden = false;
-  $("openDataFolder").addEventListener("click", () => void api.open_data_folder());
+  $("folderGroup").hidden = false;
+  tellGround();
   const frame = await api.frame();
   if (!frame) return;
   setMaximized(frame.maximized);
@@ -1423,11 +1425,11 @@ function movesWindow(event) {
 /* Called by the program when its window comes back after a click on a
    notification; it has kept what that was about. */
 async function followNotice() {
-  if (!app.loaded) return; /* asked again at the end of the start */
+  if (!app.loaded) return false; /* asked again at the end of the start */
   const { place } = await localApi("/api/app/place").catch(() => ({}));
-  if (!place) return;
+  if (!place) return false;
   if (story.open) closeStory();
-  if (place.page) { goTo(place.page, place.tab); return; }
+  if (place.page) { goTo(place.page, place.tab); return true; }
   if (place.service !== app.world) setWorld(place.service);
   if (place.article) visitArticle({ service: place.service, kind: place.kind, entry_id: place.article });
   else if (place.kind) {
@@ -1438,6 +1440,7 @@ async function followNotice() {
     await refreshLibrary().catch(() => {});
     await openChat(worldMembers().find((member) => member.group_id === place.group), place.message);
   }
+  return true;
 }
 
 /* Called by the program once a download has been written. */
@@ -1561,7 +1564,7 @@ function connectEvents() {
   $("viewerSave").addEventListener("click", () => saveMedia(app.viewer.items[app.viewer.index]));
   $("viewerHeart").addEventListener("click", () => void toggleFavorite(app.viewer.items[app.viewer.index]));
   $("viewerSlides").addEventListener("click", () => setSlides(!app.viewer.slides));
-  $("viewerWallpaper").addEventListener("click", () => wallpaperOf(app.viewer.items[app.viewer.index])());
+  $("viewerWallpaper").addEventListener("click", () => void openPoster({ message: app.viewer.items[app.viewer.index] }));
   $("viewer").addEventListener("mousemove", wakeViewer);
   $("homeScroll").addEventListener("scroll", shadeButtons, { passive: true });
 
@@ -1587,6 +1590,9 @@ function connectEvents() {
   connectFinder();
   connectSite();
   connectSettings();
+  connectPlaces();
+  connectCard();
+  connectPoster();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) markChatRead(); });
 }
 
@@ -1625,8 +1631,10 @@ async function start() {
   goTo(app.page); /* the first page, or the one chosen while this was going on */
   const back = await meetOldData().catch(() => false);
   if (!back && needsGuide()) openGuide();
-  await followNotice();
+  if (!await followNotice()) await splashSeen;
   $("splash").classList.add("done");
+  void tellMove().catch(() => {});
+  void drawSplashChoice().catch(() => {});
   window.setInterval(() => {
     void refreshLibrary().then(() => refreshSite()).catch(() => {});
     if (app.page === "settings" || guide.open) void refreshSettings().catch(() => {});

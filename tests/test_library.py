@@ -167,6 +167,24 @@ class MessageLibraryTests(LibraryCase):
         reader.flag("muted", "nogizaka:1", False)
         self.assertTrue(reader.may_notify("nogizaka:1", now))
 
+    def test_the_first_day_with_a_member_can_be_chosen(self):
+        self.save(self.archive(1), 1, "2026-05-25T15:30:00Z")
+        reader = self.library.reader
+
+        def member():
+            [found] = self.library.overview({})["members"]
+            return found["first_day"], found["chosen_day"]
+
+        self.assertEqual(member(), ("2026-05-26", ""), "the day in Japan")
+        reader.set_beginning("nogizaka:1", "2020-02-29")
+        reader.set_beginning("nogizaka:2", "2021-01-01")
+        self.assertEqual(member(), ("2026-05-26", "2020-02-29"))
+        for wrong in ("2010-01-01", "9999-01-01", "gestern", "2021-02-30"):
+            with self.assertRaises(DownloadError):
+                reader.set_beginning("nogizaka:1", wrong)
+        reader.set_beginning("nogizaka:1", "")
+        self.assertEqual(reader.beginnings, {"nogizaka:2": "2021-01-01"})
+
     def test_quiet_hours_may_cross_midnight(self):
         reader = self.library.reader
 

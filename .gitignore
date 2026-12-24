@@ -3,6 +3,7 @@ __pycache__/
 .pytest_cache/
 downloads/
 config.local.json
+/location.json
 state/
 /speech/
 sakamichimsg.exe

@@ -169,9 +169,16 @@ class MemoriesPageTests(unittest.TestCase):
         rule = re.search(r"\.letter \.heart \{([^}]*)\}", style)[1]
         self.assertIn("opacity: 0", rule)
 
-    def test_wallpaper_button_is_only_shown_where_it_works(self):
+    def test_the_desktop_is_only_offered_where_it_can_be_changed(self):
         self.assertRegex(PAGE, r'id="viewerWallpaper"[^>]* hidden>')
-        self.assertIn("app.wallpaper.supported", function_body(APP, "openViewer"))
+        self.assertIn('hidden = message.type !== "photo"', function_body(APP, "openViewer"))
+        body = function_body((ROOT / "ui" / "poster.js").read_text(encoding="utf-8"), "drawPosterChoices")
+        self.assertIn('app.wallpaper.supported && poster.size === "desktop"', body)
+        self.assertIn('$("posterUse").hidden = !direct', body)
+
+    def test_the_colour_of_the_card_goes_with_the_group_of_the_member(self):
+        card = (ROOT / "ui" / "card.js").read_text(encoding="utf-8")
+        self.assertIn('$("card").dataset.world = member.service_id', function_body(card, "openCard"))
 
     def test_voices_go_on_when_the_page_changes(self):
         self.assertIn("playing === player.audio", function_body(APP, "stopMedia"))
@@ -238,7 +245,7 @@ class SettingsPageTests(unittest.TestCase):
         self.assertIn('id="guide" role="dialog"', PAGE)
 
     def test_the_program_starts_light_and_pictures_stay_light(self):
-        self.assertIn('|| "light"', function_body(SETTINGS, "chosenLook"))
+        self.assertIn('|| "light"', function_body((ROOT / "ui" / "splash.js").read_text(encoding="utf-8"), "chosenLook"))
         colours = function_body((ROOT / "ui" / "review.js").read_text(encoding="utf-8"), "sheetColours")
         self.assertIn('root.dataset.look = "light"', colours)
         # What the studio saves is on white in both looks.
@@ -289,6 +296,25 @@ class ManagementPanelTests(unittest.TestCase):
         self.assertEqual(used - set(ids), set())
         icons = set(re.findall(r'(?:icon|toolButton)\("(\w+)"', APP))
         self.assertEqual({f"i-{name}" for name in icons} - set(ids), set())
+
+    def test_no_name_is_used_by_two_scripts(self):
+        # They share one space; the second one would silently replace the first.
+        used = {}
+        for script in sorted((ROOT / "ui").glob("*.js")):
+            for name in re.findall(r"^(?:async )?(?:function|const|let|class) (\w+)", script.read_text(encoding="utf-8"), re.MULTILINE):
+                self.assertNotIn(name, used, f"{script.name} and {used.get(name)}")
+                used[name] = script.name
+
+    def test_the_newer_scripts_only_use_what_exists(self):
+        server = (ROOT / "server.py").read_text(encoding="utf-8")
+        for name in ("splash", "folder", "card", "poster"):
+            source = (ROOT / "ui" / f"{name}.js").read_text(encoding="utf-8")
+            for used in set(re.findall(r'(?:\$|getElementById)\("(\w+)"\)', source)) - {"cardSince"}:
+                self.assertIn(f'id="{used}"', PAGE)
+            for path in re.findall(r'["`](/api/[\w/.-]+)', source):
+                found = f'"{path}"' in server or f'"{path.rpartition("/")[0]}/"' in server
+                self.assertTrue(found, path)
+            self.assertIn(f"/ui/{name}.js", PAGE)
 
     def test_every_navigation_target_has_a_page_or_tab(self):
         pages = set(re.findall(r'data-page="(\w+)"', PAGE))
