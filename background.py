@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from ctypes import wintypes
 from datetime import datetime
 from pathlib import Path
@@ -29,6 +30,10 @@ from library import fill_nickname
 ANY_PROCESS = 0xFFFFFFFF
 NORMAL_PRIORITY = 0x20
 BELOW_NORMAL_PRIORITY = 0x4000
+# Windows shows notifications one after the other, each for some seconds, and does
+# not tell which of them was clicked.
+NOTICES_APART = 12.0
+HOME = {"page": "home"}
 
 
 def allow_foreground(process_id: int) -> None:
@@ -111,6 +116,16 @@ def notification_text(messages: list[dict[str, Any]]) -> str:
     return f"{len(messages)} 条新消息：{text}" if len(messages) > 1 else text
 
 
+def member_face(place: dict[str, Any] | None) -> Path | None:
+    """The picture for a notification that is about one member."""
+    if not place or not place.get("group"):
+        return None
+    try:
+        return server.LIBRARY.avatar(place["service"], int(place["group"]))
+    except (server.DownloadError, OSError, ValueError):
+        return None
+
+
 class WindowProcess:
     """Starts the window, and talks to it through its standard input."""
 
@@ -181,6 +196,9 @@ class BackgroundApp:
         self.window = WindowProcess(url, self._on_window_closed)
         self.tray: Any = None
         self.stopped = threading.Event()
+        # Where a click on the last notification leads.
+        self.place: dict[str, Any] | None = None
+        self.noticed_at = -NOTICES_APART
 
     def run(self, *, start_hidden: bool) -> None:
         """Stay until the user quits."""
@@ -201,8 +219,9 @@ class BackgroundApp:
         try:
             import pystray
             from PIL import Image
+            from tray import tray_class
 
-            return pystray.Icon(
+            return tray_class(pystray, self.follow_notice)(
                 APP_NAME,
                 Image.open(ICON_PATH),
                 APP_NAME,
@@ -254,10 +273,16 @@ class BackgroundApp:
         watcher.trigger()
         server.get_blog_manager().trigger()
 
-    def notify(self, message: str, title: str = APP_NAME) -> None:
+    def notify(
+        self, message: str, title: str = APP_NAME, place: dict[str, Any] | None = None
+    ) -> None:
         """The work of the caller must not stop because of a failed notification."""
         try:
             if self.tray and self.tray.HAS_NOTIFICATION:
+                now = time.monotonic()
+                unclear = now - self.noticed_at < NOTICES_APART and place != self.place
+                self.place, self.noticed_at = HOME if unclear else place, now
+                self.tray.face = member_face(place)
                 self.tray.notify(message, title[:60])
         except Exception as exc:
             print(f"无法显示通知：{exc}")
@@ -268,7 +293,16 @@ class BackgroundApp:
         """Called by the watcher when messages have arrived."""
         key = f"{service_id}:{group.get('id')}"
         if server.LIBRARY.reader.may_notify(key, datetime.now()):
-            self.notify(notification_text(messages), str(group.get("name") or APP_NAME))
+            place = {"service": service_id, "group": group.get("id"), "message": messages[0].get("id")}
+            self.notify(notification_text(messages), str(group.get("name") or APP_NAME), place)
+
+    def ask_to_sign_in(self, message: str) -> None:
+        self.notify(message, place={"page": "settings", "tab": "account"})
+
+    def follow_notice(self) -> None:
+        """A notification was clicked."""
+        server.NEXT_PLACE = self.place
+        self.show()
 
     def quit(self) -> None:
         self.stopped.set()
@@ -302,7 +336,7 @@ def run(port: int | None, *, start_hidden: bool) -> int:
     server.DESKTOP_NOTICE = app.notify
     watcher = server.get_background_watcher()
     watcher.new_messages = app.announce
-    watcher.sign_in_needed = app.notify
+    watcher.sign_in_needed = app.ask_to_sign_in
     articles = server.get_blog_manager()
     articles.new_articles = server.announce_articles
     try:

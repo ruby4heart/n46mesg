@@ -154,6 +154,44 @@ async function readUnread() {
   letterOf(chat.firstUnread)?.scrollIntoView({ block: "start", behavior: calm() ? "auto" : "smooth" });
 }
 
+/* ---------- the next member with something new ---------- */
+
+/* In the order of the list, and after that in the other group. */
+function nextUnread() {
+  const own = worldMembers();
+  const here = own.findIndex((member) => sameMember(member, app.chat?.member));
+  return [...own.slice(here + 1), ...own.slice(0, Math.max(0, here)), ...membersOf(WORLDS[app.world].other)]
+    .find((member) => member.unread && member.count);
+}
+
+/* Below the last message, where the reading of this member ends. */
+function offerNext() {
+  const { chat } = app;
+  const timeline = $("timeline");
+  const before = timeline.querySelector(".next-unread");
+  const ended = chat?.messages.length && !chat.query && !chat.hasNewer;
+  const member = ended && nextUnread();
+  const wanted = member ? `${member.service_id}:${member.group_id}:${member.unread}` : ended && chat.goingOn ? "done" : "";
+  if ((before?.dataset.wanted || "") === wanted) return;
+  const atEnd = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 80;
+  before?.remove();
+  if (!wanted) return;
+  timeline.append(member
+    ? h("button", { type: "button", class: "next-unread", "data-wanted": wanted, title: "接着看下一位（Ctrl+↓）", onclick: () => void readNext() },
+      avatar(member.avatar_url, member.name),
+      h("span", {}, h("b", { lang: "ja" }, member.name), h("small", {}, member.service_id === app.world ? null : `${WORLDS[member.service_id].name} · `, `${number(member.unread)} 条未读`)),
+      icon("next"))
+    : h("p", { class: "next-unread done", "data-wanted": wanted }, icon("check"), "未读都看完了"));
+  if (atEnd) timeline.scrollTop = timeline.scrollHeight;
+}
+
+async function readNext() {
+  const member = nextUnread();
+  if (!member) { toast("没有未读的消息了"); return; }
+  if (member.service_id !== app.world) setWorld(member.service_id);
+  await openChat(member, 0, true);
+}
+
 /* ---------- the ruler of all months ---------- */
 
 /* Every message takes the same room on it, so a busy month is longer. */

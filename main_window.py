@@ -243,6 +243,8 @@ class MainWindow:
         self.window.show()
         if self.minimized:
             self.window.restore()
+        if self.window.events.loaded.is_set():  # otherwise the page asks by itself
+            self.window.evaluate_js("void (window.followNotice && followNotice())")
 
     def quit(self) -> None:
         self.quitting = True

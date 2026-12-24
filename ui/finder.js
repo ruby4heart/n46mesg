@@ -50,6 +50,7 @@ function finderPlaces() {
     place("博客", "blog", "boke blog", () => goTo("blog")),
     place("新闻", "news", "xinwen news", () => { site.view = "list"; goTo("news"); }),
     place("日程", "bell", "richeng jiezhi", () => openPlan()),
+    place("下一位未读", "chat", "xiayiwei weidu", () => void readNext()),
     place("制图", "studio", "zhitu", () => goTo("studio")),
     place("打开官网 Message", "out", "guanwang yuanwangye message dakai", () => void openMessageSite()),
     place(`切换到${WORLDS[WORLDS[app.world].other].name}`, "split", "qiehuan rixiangban naimuban", () => setWorld(WORLDS[app.world].other)),

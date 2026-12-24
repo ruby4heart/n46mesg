@@ -36,6 +36,7 @@ import backup
 from app_paths import DATA_ROOT, RESOURCE_ROOT
 from birthdays import next_birthdays
 from browser_login import BrowserLoginError
+from clipboard import Clipboard
 from connections import open_url
 from history import JAPAN, japan_day
 from library import MessageLibrary, fill_nickname, message_kind
@@ -112,7 +113,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.11.1"
+APP_VERSION = "1.12.0"
 DOWNLOAD_ROOT = ROOT / "downloads"
 LOCAL_CONFIG_PATH = ROOT / "config.local.json"
 TOKEN_VAULT = TokenVault(ROOT / "state" / "message-tokens.dpapi.json")
@@ -674,8 +675,10 @@ SCHEDULE = OfficialSchedule(ROOT / "state" / "schedule.json")
 SPEECH = SpeechKit(ROOT / "speech")
 # Set by the desktop program so that a second launch can raise its window.
 SHOW_WINDOW: Callable[[], None] | None = None
-# Set by the desktop program: shows a message and its title beside the tray.
-DESKTOP_NOTICE: Callable[[str, str], None] | None = None
+# Set by the desktop program: shows a message and its title beside the tray, and
+# where the window is to go when the user clicks on it.
+DESKTOP_NOTICE: Callable[[str, str, dict[str, Any] | None], None] | None = None
+NEXT_PLACE: dict[str, Any] | None = None
 REMINDERS = Reminders(ROOT / "state" / "reminders.json")
 MEETS = Meets(ROOT / "state" / "meets.json", ROOT / "downloads" / "meets")
 QQ_BOT = QqBotQueue(ROOT / "state" / "qq-bot.sqlite3")
@@ -2895,7 +2898,7 @@ def get_token_maintenance() -> TokenMaintenanceManager:
                 validator=validate_automatic_message_token,
                 notification=watcher_token_expiry_warning_notification,
                 reachable=service_reachable,
-                held_back=lambda text: DESKTOP_NOTICE(text, "官网窗口还开着") if DESKTOP_NOTICE else None,
+                held_back=lambda text: DESKTOP_NOTICE(text, "官网窗口还开着", None) if DESKTOP_NOTICE else None,
             )
         return TOKEN_MAINTENANCE
 
@@ -3553,6 +3556,7 @@ ORGANIZER = Organizer(
 
 
 WALLPAPER = Wallpaper(ROOT / "state" / "wallpaper")
+CLIPBOARD = Clipboard(ROOT / "state" / "clipboard")
 
 
 def release_reader() -> None:
@@ -3794,7 +3798,8 @@ def show_reminder(reminder: dict[str, Any]) -> bool:
     if DESKTOP_NOTICE is None:
         return False
     text = reminder["text"] or reminder["title"]
-    DESKTOP_NOTICE(f"{due_text(reminder)}\n{text[:150]}", f"提醒：{reminder['title'][:40]}")
+    place = {"service": reminder.get("service", ""), "day": reminder["day"], "entry": reminder["id"]}
+    DESKTOP_NOTICE(f"{due_text(reminder)}\n{text[:150]}", f"提醒：{reminder['title'][:40]}", place)
     return True
 
 
@@ -3803,6 +3808,7 @@ def announce_articles(articles: list[dict[str, Any]]) -> None:
     settings = get_blog_manager().settings()
     now = datetime.now()
     wanted = []
+    authors = set()
     for article in articles:
         service = article["service"]
         names = {group: plain_name(name) for group, name in member_names(service).items()}
@@ -3814,9 +3820,16 @@ def announce_articles(articles: list[dict[str, Any]]) -> None:
         author = groups[0] if groups and article["kind"] == "blog" else 0
         if LIBRARY.reader.may_notify(f"{service}:{author}", now):
             wanted.append(article)
+            authors.add(author)
     if wanted and DESKTOP_NOTICE:
         title, text = news_line(wanted)
-        DESKTOP_NOTICE(text, title)
+        newest = wanted[-1]
+        place = {"service": newest["service"], "kind": newest["kind"]}
+        if len(wanted) == 1:
+            place["article"] = newest["entry_id"]
+        if len(authors) == 1:
+            place["group"] = authors.pop()
+        DESKTOP_NOTICE(text, title, place)
 
 
 def try_rss_server(body: dict[str, Any]) -> dict[str, Any]:
@@ -3931,7 +3944,8 @@ class BirthdayNotice:
                 if not LIBRARY.reader.may_notify(f"{service}:{item['group_id']}", datetime.now()):
                     continue
                 if LIBRARY.reader.first(f"birthday:{item['day']}:{service}:{item['group_id']}"):
-                    DESKTOP_NOTICE(f"今天是{item['name']}的生日，记得说一声生日快乐！", "生日快乐")
+                    place = {"service": service, "group": item["group_id"]}
+                    DESKTOP_NOTICE(f"今天是{item['name']}的生日，记得说一声生日快乐！", "生日快乐", place)
 
 
 BIRTHDAYS = BirthdayNotice()
@@ -3994,17 +4008,28 @@ def set_library_favorite(body: dict[str, Any]) -> dict[str, Any]:
     return {"favorite": marked, "keeping": keeping}
 
 
-def photo_for_wallpaper(body: dict[str, Any]) -> bytes:
+def next_place() -> dict[str, Any] | None:
+    """Where the window is to go after a click on a notification; told only once."""
+    global NEXT_PLACE
+    place, NEXT_PLACE = NEXT_PLACE, None
+    return place
+
+
+def chosen_media(body: dict[str, Any]) -> Path | tuple[bytes, str]:
+    """The original file of a message or of an article."""
     if body.get("article"):
-        found = get_blog_manager().picture(str(body["article"]), int(body.get("number", 1)) - 1, original=True)
-    else:
-        found = ORGANIZER.media(
-            str(body.get("service_id", "")),
-            int(body.get("group_id", 0)),
-            int(body.get("message_id", 0)),
-            "file",
-            original=True,
-        )
+        return get_blog_manager().picture(str(body["article"]), int(body.get("number", 1)) - 1, original=True)
+    return ORGANIZER.media(
+        str(body.get("service_id", "")),
+        int(body.get("group_id", 0)),
+        int(body.get("message_id", 0)),
+        "file",
+        original=True,
+    )
+
+
+def photo_for_wallpaper(body: dict[str, Any]) -> bytes:
+    found = chosen_media(body)
     return found.read_bytes() if isinstance(found, Path) else found[0]
 
 
@@ -4197,7 +4222,8 @@ def qq_command(body: dict[str, Any]) -> list[dict[str, str]]:
             str(body.get("scene") or ""),
         )
         if is_new and DESKTOP_NOTICE:
-            DESKTOP_NOTICE("有 QQ 会话想接收新消息，请到“设置 → 转发 → QQ”里允许。", "QQ 机器人")
+            place = {"page": "settings", "tab": "forward"}
+            DESKTOP_NOTICE("有 QQ 会话想接收新消息，请到“设置 → 转发 → QQ”里允许。", "QQ 机器人", place)
         answer = {
             "pending": "已收到。请在电脑上打开程序，到“设置 → 转发 → QQ”里允许，之后新消息会发到这里。",
             "on": "这里已经订阅，新消息会自动发过来。",
@@ -4478,6 +4504,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_backup(parse_qs(parsed.query))
             elif parsed.path == "/api/app/wallpaper":
                 self._json(HTTPStatus.OK, WALLPAPER.status())
+            elif parsed.path == "/api/app/place":
+                self._json(HTTPStatus.OK, {"place": next_place()})
             elif parsed.path == "/api/library/avatar":
                 params = parse_qs(parsed.query)
                 self._send_file(
@@ -5036,6 +5064,9 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(HTTPStatus.OK, WALLPAPER.restore())
                 else:
                     self._json(HTTPStatus.OK, WALLPAPER.show(photo_for_wallpaper(body)))
+            elif parsed.path == "/api/app/copy":
+                name = CLIPBOARD.copy(chosen_media(body), str(body.get("name") or ""))
+                self._json(HTTPStatus.OK, {"name": name})
             elif parsed.path == "/api/app/show":
                 if SHOW_WINDOW is None:
                     self._error(HTTPStatus.CONFLICT, "当前没有桌面窗口")

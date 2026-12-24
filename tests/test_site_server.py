@@ -52,7 +52,7 @@ class SiteCase(ArticleCase):
             "REMINDERS": self.reminders,
             "MEETS": self.meets,
             "LIBRARY": self.library,
-            "DESKTOP_NOTICE": lambda text, title: self.notices.append((title, text)),
+            "DESKTOP_NOTICE": self.take_notice,
             "member_names": lambda service: NAMES[service],
             "SESSION": server.SessionState(),
             "SCHEDULE": OfficialSchedule(self.root / "state" / "schedule.json", self.no_connection),
@@ -65,6 +65,10 @@ class SiteCase(ArticleCase):
             article(12, title="グッズ", days=1, category="goods"),
         ]
         self.manager.check(self.manager.settings())
+
+    def take_notice(self, text, title, place):
+        self.notices.append((title, text))
+        self.place = place
 
     def no_connection(self, address):
         raise OSError("offline")
@@ -291,8 +295,10 @@ class NoticeTests(SiteCase):
     def test_one_notification_for_everything_new(self):
         self.announce(1, 2, 11)
         self.assertEqual(len(self.notices), 1)
+        self.assertEqual(self.place, {"service": "nogizaka", "kind": "news"})
         self.announce(1)
         self.assertIn("久保史緒里", " ".join(self.notices[1]))
+        self.assertEqual(self.place, {"service": "nogizaka", "kind": "blog", "article": "blog-1", "group": 5})
 
     def test_a_silent_member_is_silent_here_too(self):
         self.library.reader.flag("muted", "nogizaka:5", True)
@@ -311,8 +317,9 @@ class NoticeTests(SiteCase):
 
     def test_a_reminder_says_when_it_is(self):
         self.assertTrue(server.show_reminder(
-            {"id": "x", "title": "抽选", "text": "受付", "day": self.day, "time": "23:59", "at": 0}
+            {"id": "x", "service": "nogizaka", "title": "抽选", "text": "受付", "day": self.day, "time": "23:59", "at": 0}
         ))
+        self.assertEqual(self.place, {"service": "nogizaka", "day": self.day, "entry": "x"})
         self.assertIn("23:59", self.notices[0][1])
 
 

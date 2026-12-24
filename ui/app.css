@@ -685,6 +685,13 @@ input[type="checkbox"]:checked::after {
 .to-unread { position: absolute; z-index: 2; left: 50%; top: 18px; display: flex; align-items: center; gap: 6px; transform: translateX(-50%); padding: 7px 18px 7px 12px; border-radius: 18px; background: var(--raised); color: var(--accent-dark); font-size: 13px; font-weight: 600; box-shadow: 0 6px 20px rgb(43 36 48 / .18); animation: fade-in .3s; }
 .to-unread:hover { background: var(--tint); }
 .to-unread svg { width: 16px; height: 16px; }
+.next-unread { display: flex; align-items: center; gap: 10px; width: fit-content; margin: 26px auto 4px; padding: 7px 14px 7px 8px; border: 1px solid var(--line); border-radius: 26px; background: var(--raised); color: var(--ink); text-align: left; animation: fade-in .3s; }
+button.next-unread:hover { border-color: var(--accent); background: var(--tint); }
+.next-unread .avatar { width: 34px; height: 34px; }
+.next-unread b { display: block; font-size: 13px; }
+.next-unread small { color: var(--accent-dark); font-size: 12px; }
+.next-unread svg { width: 16px; height: 16px; color: var(--muted); }
+.next-unread.done { gap: 6px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 13px; }
 .to-latest { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); padding: 7px 18px; border-radius: 18px; background: var(--fill); color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 6px 18px rgb(43 36 48 / .22); }
 
 .sound-bar { display: grid; grid-template-columns: 40px minmax(120px, 220px) auto; gap: 12px; align-items: center; padding: 12px 18px 12px 12px; }

@@ -546,6 +546,20 @@ class OrganizerEndpointTests(PhotoCase):
             self.assertEqual(self.json("/api/app/wallpaper", {"restore": True}), {})
         self.assertEqual(shown, [PHOTO])
 
+    def test_the_original_is_copied_although_only_the_small_one_is_kept(self):
+        self.cache(photo="small", ids=[1])
+        copied = []
+        board = SimpleNamespace(copy=lambda found, name: copied.append((found[0], name)) or "x.jpg")
+        body = {"service_id": "nogizaka", "group_id": 1, "message_id": 1, "name": "成员1-2026-12-01-1"}
+        with patch.object(server, "CLIPBOARD", board):
+            self.assertEqual(self.json("/api/app/copy", body), {"name": "x.jpg"})
+        self.assertEqual(copied, [(PHOTO, "成员1-2026-12-01-1")])
+
+    def test_the_window_learns_only_once_where_to_go(self):
+        with patch.object(server, "NEXT_PLACE", {"page": "home"}):
+            self.assertEqual(self.json("/api/app/place"), {"place": {"page": "home"}})
+            self.assertEqual(self.json("/api/app/place"), {"place": None})
+
     def test_the_newest_message_for_qq_may_be_a_compact_one(self):
         with patch.object(server, "QQ_BOT", SimpleNamespace(send_media=True)):
             parts = server.newest_for_qq("成员1")

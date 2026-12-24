@@ -70,6 +70,27 @@ class TimelineTests(unittest.TestCase):
         self.assertIn("draw.seconds", self.review)
 
 
+class NextPlaceTests(unittest.TestCase):
+    timeline = TimelineTests.timeline
+
+    def test_reading_goes_on_with_the_next_member(self):
+        self.assertIn("offerNext()", function_body(APP, "drawTimeline"))
+        self.assertIn("hasNewer", function_body(self.timeline, "offerNext"))
+        self.assertIn('"ArrowDown"', function_body(APP, "connectKeys"))
+
+    def test_every_kind_of_notification_leads_somewhere(self):
+        body = function_body(APP, "followNotice")
+        told = (ROOT / "server.py").read_text(encoding="utf-8") + (ROOT / "background.py").read_text(encoding="utf-8")
+        for name in ("page", "tab", "service", "kind", "article", "day", "entry", "group", "message"):
+            self.assertIn(f"place.{name}", body)
+            self.assertIn(f'"{name}": ', told + '"article": ')
+        self.assertIn("window.followNotice", (ROOT / "main_window.py").read_text(encoding="utf-8"))
+        self.assertIn("await followNotice()", function_body(APP, "start"))
+
+    def test_files_are_only_copied_where_that_works(self):
+        self.assertIn("app.wallpaper.supported && {", function_body(APP, "mediaMenu"))
+
+
 class QqPageTests(unittest.TestCase):
     def test_every_element_the_script_uses_is_on_the_page(self):
         script = (ROOT / "ui" / "qq.js").read_text(encoding="utf-8")

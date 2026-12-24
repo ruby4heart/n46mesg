@@ -209,12 +209,13 @@ class BirthdayTests(unittest.TestCase):
         today = [{"name": name, "day": "2026-12-23", "in_days": wait, "group_id": group}
                  for name, wait, group in (("甲", 0, 5), ("乙", 0, 0), ("丙", 3, 6), ("丁", 0, 9))]
         with patch.object(server, "LIBRARY", SimpleNamespace(reader=reader)), \
-                patch.object(server, "DESKTOP_NOTICE", lambda text, title: notices.append(text)), \
+                patch.object(server, "DESKTOP_NOTICE", lambda text, title, place: notices.append((text, place))), \
                 patch.object(server, "birthdays_of", lambda service: today if service == "nogizaka" else []):
             server.BirthdayNotice.look()
             server.BirthdayNotice.look()
         self.assertEqual(len(notices), 1)
-        self.assertIn("甲", notices[0])
+        self.assertEqual(notices[0][1], {"service": "nogizaka", "group": 5})
+        self.assertIn("甲", notices[0][0])
 
 
 class ConnectTests(unittest.TestCase):

@@ -472,7 +472,7 @@ class MessageLibrary:
                             "service_id": service_id,
                             "group_id": group["id"],
                             "name": str(group["name"]),
-                            "avatar_url": f"/api/media?url={thumbnail}",
+                            "avatar_url": f"/api/media?url={thumbnail}" if thumbnail else "",
                             "count": 0,
                             "counts": dict.fromkeys(KINDS, 0),
                             "unread": 0,

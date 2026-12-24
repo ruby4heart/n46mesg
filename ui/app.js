@@ -243,9 +243,10 @@ function shadeButtons() {
   document.body.classList.toggle("on-dark", onArt || Boolean(app.viewer) || guide.open || story.open);
 }
 
-const worldMembers = () => app.members
-  .filter((member) => member.service_id === app.world)
+const membersOf = (world) => app.members
+  .filter((member) => member.service_id === world)
   .sort((a, b) => Number(b.pinned) - Number(a.pinned));
+const worldMembers = () => membersOf(app.world);
 
 /* ---------- library state ---------- */
 
@@ -519,6 +520,7 @@ function renderMembers() {
   const unread = members.reduce((sum, member) => sum + member.unread, 0);
   $("unreadBadge").hidden = !unread;
   $("unreadBadge").textContent = unread > 99 ? "99+" : String(unread);
+  offerNext();
 }
 
 /* ---------- timeline ---------- */
@@ -534,14 +536,15 @@ function closeChat() {
   $("timeline").replaceChildren();
 }
 
-async function openChat(member, messageId = 0) {
+/* `goingOn`: one member after the other, each from the first unread message. */
+async function openChat(member, messageId = 0, goingOn = false) {
   if (!member) return;
   if (app.viewer) closeViewer();
   stopPicking();
   localStorage.setItem(`${LAST_MEMBER_STORAGE}-${member.service_id}`, String(member.group_id));
   app.chat = {
     member, query: "", messages: [], senders: {}, hasOlder: false, hasNewer: false,
-    loading: false, found: messageId, unread: member.unread, firstUnread: member.first_unread
+    loading: false, found: messageId, unread: member.unread, firstUnread: member.first_unread, goingOn
   };
   $("chatSearch").value = "";
   $("findBar").hidden = true;
@@ -557,7 +560,9 @@ async function openChat(member, messageId = 0) {
   renderMembers();
   drawFetching();
   void drawRuler();
-  await loadTimeline(messageId ? { around: messageId } : {});
+  const from = messageId || (goingOn && member.first_unread);
+  await loadTimeline(from ? { around: from } : {});
+  if (goingOn) letterOf(from)?.scrollIntoView({ block: "start" });
   offerUnread();
 }
 
@@ -701,6 +706,7 @@ function drawTimeline() {
   nodes.push(...chat.messages.map((message) => letterNode(message, chat)));
   timeline.replaceChildren(...nodes);
   $("toLatest").hidden = !chat.hasNewer;
+  offerNext();
 }
 
 /* Who sent it: in a group chat that is one of several people. */
@@ -1158,12 +1164,29 @@ async function setWallpaper(values) {
   }
 }
 
-const wallpaperOf = (message) => () => void setWallpaper(message.article ? { article: message.article, number: message.number } : {
+const mediaPlace = (message) => (message.article ? { article: message.article, number: message.number } : {
   service_id: message.service_id, group_id: message.group_id, message_id: message.id
 });
+const wallpaperOf = (message) => () => void setWallpaper(mediaPlace(message));
+
+const MEDIA_NAMES = { photo: "照片", video: "视频", audio: "语音" };
+const mediaName = (message) => `${memberName(message)?.name || message.author || "message"}-${tokyo(message.published_at)?.day || ""}-${message.number || message.id}`;
+
+/* As a file, so that a messenger or a folder takes it as well. */
+async function copyMedia(message) {
+  const slow = window.setTimeout(() => toast("正在从官网取原文件…"), 500);
+  try {
+    await post("/api/app/copy", { ...mediaPlace(message), name: mediaName(message) });
+    toast(`已复制${MEDIA_NAMES[message.type]}，可以粘贴到聊天窗口或文件夹里`);
+  } catch (error) {
+    toast(error.message, "error");
+  } finally {
+    window.clearTimeout(slow);
+  }
+}
 
 function saveMedia(message) {
-  const name = `${memberName(message)?.name || message.author || "message"}-${tokyo(message.published_at)?.day || ""}-${message.number || message.id}`;
+  const name = mediaName(message);
   if (message.article) {
     saveFile(siteUrl("picture", { id: message.article, n: message.number, original: 1 }), `${name}.jpg`);
     return;
@@ -1250,9 +1273,13 @@ function drawAlbum(album) {
 /* ---------- menus ---------- */
 
 function mediaMenu(message) {
-  const label = { photo: "保存照片", video: "保存视频", audio: "保存语音" }[message.type];
-  if (!label || !message.file_url) return [];
-  return [{ label: `${label}…`, run: () => saveMedia(message) }, ...(message.article ? [] : keepMenu(message))];
+  const name = MEDIA_NAMES[message.type];
+  if (!name || !message.file_url) return [];
+  return [
+    app.wallpaper.supported && { label: `复制${name}`, key: app.viewer ? "Ctrl+C" : "", run: () => void copyMedia(message) },
+    { label: `保存${name}…`, run: () => saveMedia(message) },
+    ...(message.article ? [] : keepMenu(message))
+  ];
 }
 
 function letterMenu(message) {
@@ -1392,6 +1419,26 @@ function movesWindow(event) {
   return event.clientX < area.getBoundingClientRect().left + area.clientLeft + area.clientWidth;
 }
 
+/* Called by the program when its window comes back after a click on a
+   notification; it has kept what that was about. */
+async function followNotice() {
+  if (!app.loaded) return; /* asked again at the end of the start */
+  const { place } = await localApi("/api/app/place").catch(() => ({}));
+  if (!place) return;
+  if (story.open) closeStory();
+  if (place.page) { goTo(place.page, place.tab); return; }
+  if (place.service !== app.world) setWorld(place.service);
+  if (place.article) visitArticle({ service: place.service, kind: place.kind, entry_id: place.article });
+  else if (place.kind) {
+    if (place.kind === "news") site.view = "list";
+    goTo(place.kind);
+  } else if (place.day) openPlan(place.day, place.entry);
+  else {
+    await refreshLibrary().catch(() => {});
+    await openChat(worldMembers().find((member) => member.group_id === place.group), place.message);
+  }
+}
+
 /* Called by the program once a download has been written. */
 function fileSaved(name) {
   toast(`已保存 ${name}`, "", { label: "打开所在文件夹", run: () => void window.pywebview.api.show_saved_file() });
@@ -1437,6 +1484,8 @@ function connectKeys() {
     if (!event.ctrlKey || event.altKey || event.shiftKey) return;
     const page = PAGE_KEYS[Number(event.key) - 1];
     if (page) goTo(page);
+    else if (event.key === "ArrowDown" && !event.target.matches?.("input, textarea")) void readNext();
+    else if (event.key.toLowerCase() === "c" && app.viewer && app.wallpaper.supported && !String(window.getSelection())) void copyMedia(app.viewer.items[app.viewer.index]);
     else if (event.key === ",") goTo("settings");
     else if (event.key.toLowerCase() === "k") openFinder();
     else if (event.key.toLowerCase() === "f" && !app.viewer) {
@@ -1573,6 +1622,7 @@ async function start() {
   renderReceiving();
   goTo(app.page); /* the first page, or the one chosen while this was going on */
   if (needsGuide()) openGuide();
+  await followNotice();
   $("splash").classList.add("done");
   window.setInterval(() => {
     void refreshLibrary().then(() => refreshSite()).catch(() => {});

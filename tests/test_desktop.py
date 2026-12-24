@@ -45,11 +45,12 @@ class FakeWindow:
                 for name in (
                     "initialized", "before_show", "closing", "minimized", "maximized", "restored",
                 )
-            }
+            },
+            loaded=threading.Event(),
         )
 
     def __getattr__(self, name):
-        return lambda: self.calls.append(name)
+        return lambda *args: self.calls.append(name)
 
 
 class FakeWebview:
@@ -118,6 +119,11 @@ class MainWindowTests(unittest.TestCase):
         self.app.show()
         self.assertEqual(self.window.calls, ["show", "show", "restore"])
 
+    def test_page_is_told_to_look_where_it_has_to_go(self):
+        self.window.events.loaded.set()
+        self.app.show()
+        self.assertEqual(self.window.calls, ["show", "evaluate_js"])
+
     def test_page_draws_no_window_buttons_when_the_system_frame_stays(self):
         with patch.object(main_window.os, "name", "posix"):
             self.window.events.before_show.fire()
@@ -185,6 +191,31 @@ class BackgroundAppTests(unittest.TestCase):
                 ("佐倉 ひより", "2 条新消息：早上好，你"),
             ],
         )
+
+    def test_click_on_a_notification_leads_to_what_it_is_about(self):
+        self.app.tray = FakeTray()
+        reader = SimpleNamespace(may_notify=lambda key, now: True)
+        library = SimpleNamespace(reader=reader, avatar=lambda service, group: Path(f"{service}-{group}.jpg"))
+        with (
+            patch.object(server, "LIBRARY", library),
+            patch.object(server, "NEXT_PLACE", None),
+            patch.object(background.time, "monotonic", side_effect=[100.0, 160.0, 163.0, 200.0, 201.0]),
+        ):
+            messages = [{"id": 7, "text": "a"}, {"id": 8, "text": "b"}]
+            self.app.announce("nogizaka", {"id": 1, "name": "x"}, messages)
+            self.assertEqual(self.app.tray.face, Path("nogizaka-1.jpg"))
+            self.app.follow_notice()
+            self.assertEqual(server.next_place(), {"service": "nogizaka", "group": 1, "message": 7})
+            self.assertEqual(self.app.window.calls, ["show"])
+            # Two at once: nobody knows which of them is on the screen.
+            self.app.announce("nogizaka", {"id": 1, "name": "x"}, messages)
+            self.app.announce("nogizaka", {"id": 2, "name": "y"}, messages)
+            self.app.follow_notice()
+            self.assertEqual(server.next_place(), {"page": "home"})
+            self.app.ask_to_sign_in("z")
+            self.assertIsNone(self.app.tray.face)
+            self.app.follow_notice()
+            self.assertEqual(server.next_place(), {"page": "settings", "tab": "account"})
 
     def test_failed_notification_does_not_reach_the_watcher(self):
         self.app.tray = FakeTray()
