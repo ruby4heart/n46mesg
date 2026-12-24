@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.parse import quote, urlparse
 
+from backdrops import Backdrops
 from history import History, japan_day
 from memories import (
     Favorites, favorite_key, footprint, highlights, latest_at_night, same_days, spread, today,
@@ -229,6 +230,7 @@ class ReaderState:
     def __init__(self, path: Path) -> None:
         self.path = path
         self.lock = threading.RLock()
+        self._later: tuple[Any, dict[str, set[int]]] = None, {}
 
     def _load(self) -> dict[str, Any]:
         try:
@@ -297,6 +299,35 @@ class ReaderState:
             others = [other for other in self.flagged(name) if other != key]
             self._set(**{name: [*others, key] if wanted else others})
 
+    def later(self, group: str) -> set[int]:
+        """The messages of a member that the user wants to come back to."""
+        try:
+            status = self.path.stat()
+        except OSError:
+            return set()
+        stamp = (status.st_mtime_ns, status.st_size, status.st_ino)
+        if stamp != self._later[0]:  # asked for every message that is shown
+            found: dict[str, set[int]] = {}
+            for key in self.flagged("later"):
+                member, _, message = key.rpartition(":")
+                if message.isdigit():
+                    found.setdefault(member, set()).add(int(message))
+            self._later = stamp, found
+        return self._later[1].get(group, set())
+
+    def forget_later(self, group: str) -> None:
+        with self.lock:
+            others = [key for key in self.flagged("later") if not key.startswith(f"{group}:")]
+            self._set(later=others)
+
+    @property
+    def backdrops(self) -> dict[str, dict[str, Any]]:
+        saved = self._load().get("backdrops")
+        return {key: look for key, look in saved.items() if isinstance(look, dict)} if isinstance(saved, dict) else {}
+
+    def set_backdrops(self, looks: dict[str, dict[str, Any]]) -> None:
+        self._set(backdrops=looks)
+
     @property
     def beginnings(self) -> dict[str, str]:
         """The day the user chose as the first one with a member, by the member's key."""
@@ -339,6 +370,7 @@ class MessageLibrary:
         self.download_root = download_root
         self.reader = ReaderState(state_path)
         self.favorites = Favorites(state_path.with_name("favorites.json"))
+        self.backdrops = Backdrops(self.reader, download_root / "backdrops")
         self.fetch = fetch
         self.lock = threading.RLock()
         self.groups: dict[Path, GroupArchive] = {}
@@ -488,6 +520,7 @@ class MessageLibrary:
             "silent": bool(message.get("is_silent")),
             "favorite": favorite_key(archive.service_id, archive.group_id, message["id"])
             in self.favorites,
+            "later": message["id"] in self.reader.later(archive.key),
         }
 
     def _avatar_url(self, service_id: str, group_id: int, member_id: Any = None) -> str:
@@ -505,12 +538,15 @@ class MessageLibrary:
             for archive in self._archives():
                 info = archive.read_optional("group.json", {})
                 mark = str(marks.get(archive.key, fallback))
-                unread = first_unread = 0
+                # What came since, and what the user marked to come back to.
+                kept = self.reader.later(archive.key)
+                later = [message["id"] for message in archive.messages if message["id"] in kept] if kept else []
+                fresh = []
                 for message in reversed(archive.messages):
                     if message_sort_key(message)[0] <= mark:
                         break
-                    unread += 1
-                    first_unread = message["id"]
+                    fresh.append(message["id"])
+                unread = [*later, *(item for item in reversed(fresh) if item not in kept)]
                 latest = archive.messages[-1] if archive.messages else None
                 members.append(
                     {
@@ -520,8 +556,10 @@ class MessageLibrary:
                         "avatar_url": self._avatar_url(archive.service_id, archive.group_id),
                         "count": len(archive.messages),
                         "counts": archive.counts,
-                        "unread": unread,
-                        "first_unread": first_unread,
+                        "unread": len(unread),
+                        "later": len(later),
+                        "first_unread": unread[0] if unread else 0,
+                        "first_later": later[0] if later else 0,
                         "latest": self._payload(archive, latest) if latest else None,
                         "first_day": japan_day(message_sort_key(archive.messages[0])[0]) if latest else "",
                     }
@@ -544,7 +582,9 @@ class MessageLibrary:
                             "count": 0,
                             "counts": dict.fromkeys(KINDS, 0),
                             "unread": 0,
+                            "later": 0,
                             "first_unread": 0,
+                            "first_later": 0,
                             "latest": None,
                             "first_day": "",
                         }
@@ -556,6 +596,7 @@ class MessageLibrary:
                 key = f"{member['service_id']}:{member['group_id']}"
                 member["pinned"], member["muted"] = key in pinned, key in muted
                 member["chosen_day"] = beginnings.get(key, "")
+                member["backdrop"] = self.backdrops.of(key)
             return {
                 "members": members,
                 "connected": [service for service, groups in live_groups.items() if groups],
@@ -814,9 +855,18 @@ class MessageLibrary:
 
     # -- changes -----------------------------------------------------------
 
-    def mark_read(self, service_id: str, group_id: int) -> None:
+    def set_later(self, service_id: str, group_id: int, message_id: int, wanted: bool) -> None:
+        service = get_service_profile(service_id).service_id
+        if wanted:
+            self.find(service, group_id, message_id)
+        self.reader.flag("later", favorite_key(service, group_id, message_id), wanted)
+
+    def mark_read(self, service_id: str, group_id: int, *, everything: bool = False) -> None:
+        """Up to the newest one; what was marked for later stays, unless everything is meant."""
         with self.lock:
             archive = self._archive(service_id, group_id)
+            if everything:
+                self.reader.forget_later(archive.key)
             if archive.messages:
                 self.reader.mark_read(archive.key, message_sort_key(archive.messages[-1])[0])
 

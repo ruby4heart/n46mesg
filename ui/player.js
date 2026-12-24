@@ -43,6 +43,7 @@ function playCurrent() {
   document.body.classList.add("with-player");
   $("playerLines").dataset.shown = "";
   drawPlayer();
+  laterDone(message);
   void listenAhead();
   audio.play().catch((error) => {
     if (error.name !== "AbortError") toast("这条语音无法播放，可能需要登录后联网读取", "error");

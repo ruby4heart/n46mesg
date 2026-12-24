@@ -460,12 +460,12 @@ async function renderHome() {
     thenBlock()
   ]);
   if (world !== app.world) return;
-  const unread = members.reduce((sum, member) => sum + member.unread, 0);
+  const unread = members.reduce((sum, member) => sum + member.unread - member.later, 0);
   const photoCount = members.reduce((sum, member) => sum + member.counts.photo, 0);
   const today = tokyo(Date.now());
   const pictures = photos.messages.reverse().filter(previewOf);
   app.photos = pictures;
-  const fresh = members.filter((member) => member.unread);
+  const fresh = members.filter((member) => member.unread > member.later);
   const receiving = Boolean(app.watch?.settings?.enabled);
   const button = (label, run) => h("button", { type: "button", class: "btn", onclick: run }, label);
   const born = birthdaysWithin(0, 0);
@@ -541,6 +541,7 @@ function renderMembers() {
 
 function closeChat() {
   stopPicking();
+  closeBackdrop();
   app.chat = null;
   $("chatHead").hidden = true;
   $("selectBar").hidden = true;
@@ -558,8 +559,10 @@ async function openChat(member, messageId = 0, goingOn = false) {
   localStorage.setItem(`${LAST_MEMBER_STORAGE}-${member.service_id}`, String(member.group_id));
   app.chat = {
     member, query: "", messages: [], senders: {}, hasOlder: false, hasNewer: false,
-    loading: false, found: messageId, unread: member.unread, firstUnread: member.first_unread, goingOn
+    loading: false, found: messageId, unread: member.unread, fresh: member.unread - member.later, firstUnread: member.first_unread, goingOn
   };
+  closeBackdrop();
+  dressChat();
   $("chatSearch").value = "";
   $("findBar").hidden = true;
   $("chatFind").setAttribute("aria-pressed", "false");
@@ -703,12 +706,43 @@ function markChatRead() {
   ));
 }
 
-function markRead(member) {
-  if (!member?.unread) return;
-  member.unread = 0;
+/* What the user marked to come back to stays, unless everything is meant. */
+function markRead(member, everything = false) {
+  if (!member || member.unread <= (everything ? 0 : member.later)) return;
+  if (everything) member.later = member.first_later = 0;
+  member.unread = member.later;
+  member.first_unread = member.first_later;
   renderMembers();
-  void post("/api/library/read", { service_id: member.service_id, group_id: member.group_id }).catch(() => {});
+  void post("/api/library/read", { service_id: member.service_id, group_id: member.group_id, everything }).catch(() => {});
+  if (everything && sameMember(member, app.chat?.member)) {
+    for (const message of app.chat.messages) message.later = false;
+    $("timeline").querySelectorAll(".later-mark").forEach((mark) => mark.remove());
+  }
 }
+
+async function setLater(message, later) {
+  const show = (value) => {
+    for (const copy of [message, ...copiesOf(message.id)]) copy.later = value;
+    document.querySelectorAll(`.letter[data-message="${message.id}"] .msg-meta`).forEach((place) => {
+      place.querySelector(".later-mark")?.remove();
+      if (value) place.append(laterMark(message));
+    });
+  };
+  show(later);
+  try {
+    await post("/api/library/later", { service_id: message.service_id, group_id: message.group_id, message_id: message.id, later });
+    await refreshLibrary();
+  } catch (error) {
+    show(!later);
+    toast(error.message, "error");
+  }
+}
+
+const laterMark = (message) => h("button", {
+  type: "button", class: "later-mark", title: "标为已读", onclick: (event) => { event.stopPropagation(); void setLater(message, false); }
+}, "未读");
+/* Heard or seen now, which is what it was marked for. */
+const laterDone = (message) => { if (message?.later) void setLater(message, false); };
 
 function drawTimeline() {
   const chat = app.chat;
@@ -821,7 +855,8 @@ function letterNode(message, view) {
       h("div", { class: "msg-head" },
         h("div", { class: "msg-meta" },
           h("span", { class: "msg-name", lang: "ja" }, name),
-          h("time", { class: "msg-time" }, messageTime(message.published_at))),
+          h("time", { class: "msg-time" }, messageTime(message.published_at)),
+          message.later ? laterMark(message) : null),
         heart, dots),
       bubble.childNodes.length ? bubble : null));
   node.addEventListener("click", () => { if (app.picking) pick(message, node); });
@@ -988,6 +1023,7 @@ function soundBar(url) {
 function messageAudio(message) {
   const audio = h("audio", { src: message.file_url, preload: message.cached ? "metadata" : "none" });
   const { button, seek, time } = transport(audio);
+  audio.addEventListener("play", () => laterDone(message));
   button.className = "audio-play";
   time.className = "audio-time";
   const bar = h("div", { class: "audio-player" }, seek, button, time);
@@ -1085,6 +1121,7 @@ function openViewer(items, index) {
   window.clearTimeout(app.viewer?.timer);
   app.viewer = { items, index, focus: app.viewer?.focus || document.activeElement, slides: app.viewer?.slides || false, timer: 0 };
   const message = items[index];
+  laterDone(message);
   const member = memberName(message);
   const node = message.type === "photo" ? h("img", { src: message.file_url, alt: "" })
     : message.type === "video" ? film(message) : soundBar(message.file_url);
@@ -1306,6 +1343,7 @@ function letterMenu(message) {
   return [
     message.type === "audio" && { label: "从这条开始连播", run: () => void playVoices(message) },
     favoriteMenu(message),
+    { label: message.later ? "标为已读" : "标为未读", run: () => void setLater(message, !message.later) },
     "-",
     original && { label: "复制原文", run: () => void copyText(original) },
     translation && { label: "复制译文", run: () => void copyText(translation) },
@@ -1314,6 +1352,7 @@ function letterMenu(message) {
     ...subtitleMenu(message),
     "-",
     ...mediaMenu(message),
+    message.type === "photo" && { label: "做聊天背景…", run: () => void openBackdrop(memberName(message), message) },
     { label: "做成图片", run: () => sendToStudio([message]) },
     app.page !== "messages" ? { label: "在消息里查看", run: () => void openChat(memberName(message), message.id) } : { label: "挑几条做成图片", run: () => { startPicking(); app.picked.set(message.id, message); drawTimeline(); renderPicked(); } }
   ];
@@ -1322,7 +1361,7 @@ function letterMenu(message) {
 function memberMenu(member) {
   return [
     { label: "打开", run: () => void openChat(member) },
-    { label: "标为已读", disabled: !member.unread, run: () => { markRead(member); if (app.page === "home") void renderHome(); } },
+    { label: "标为已读", disabled: !member.unread, run: () => { markRead(member, true); if (app.page === "home") void renderHome(); } },
     "-",
     { label: "置顶", checked: member.pinned, run: () => void flagMember(member, "pinned") },
     { label: "不弹出通知", checked: member.muted, run: () => void flagMember(member, "muted") },
@@ -1343,6 +1382,7 @@ function chatMenu() {
     { label: "挑几条做成图片", checked: app.picking, run: () => (app.picking ? stopPicking() : startPicking()) },
     { label: "写信草稿…", run: () => void writeLetter(member) },
     ...mailChoice(),
+    { label: "聊天背景…", run: () => void openBackdrop(member) },
     "-",
     ...memberMenu(member).slice(3)
   ];
@@ -1357,6 +1397,7 @@ function describeTarget(target) {
     return [
       { ...favoriteMenu(message), key: "F" }, ...mediaMenu(message),
       message.type === "photo" && { label: "做壁纸…", run: () => void openPoster({ message }) },
+      message.type === "photo" && !message.article && { label: "做聊天背景…", run: () => void openBackdrop(memberName(message), message) },
       supported && message.type === "photo" && { label: "直接设为桌面壁纸", run: wallpaperOf(message) },
       changed && { label: "换回原来的壁纸", run: () => void setWallpaper({ restore: true }) },
       "-", ...subtitleMenu(message), "-",
@@ -1612,6 +1653,7 @@ function connectEvents() {
   connectMeets();
   connectCue();
   connectLight();
+  connectBackdrop();
   connectSubtitles();
   connectFinder();
   connectSite();

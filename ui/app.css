@@ -682,6 +682,42 @@ input[type="checkbox"]:checked::after {
 .picking .letter > * { pointer-events: none; }
 .select-bar { display: flex; align-items: center; gap: 10px; padding: 12px 24px; border-top: 1px solid var(--line); background: var(--raised); }
 .select-bar span { margin-right: auto; font-weight: 600; }
+/* Also not on the Message site: what the user wants to come back to. */
+.later-mark { flex: none; padding: 0 9px; border-radius: 9px; background: var(--unread); color: #fff; font-family: "Bundled Noto Sans SC", sans-serif; font-size: 11px; line-height: 18px; }
+.later-mark:hover { filter: brightness(1.08); }
+/* A picture behind the messages, if the user wants one; the page lies over it like a veil. */
+.reading.pictured {
+  --paper: #fff; --msg-soft: color-mix(in srgb, var(--paper) var(--bubbles, 88%), transparent);
+  --msg-name: #fff; --msg-time: rgb(255 255 255 / .92); --over: 0 0 5px rgb(0 0 0 / .55), 0 1px 2px rgb(0 0 0 / .4);
+  background: var(--backdrop, none) 50% var(--place, 35%) / cover no-repeat;
+}
+[data-look="dark"] .reading.pictured { --paper: #241d2b; }
+[data-look="dark"] [data-world="hinatazaka"] .reading.pictured { --paper: #1c262d; }
+.reading.pictured.on-light { --msg-name: #2b2430; --msg-time: #453d4a; --over: 0 0 5px rgb(255 255 255 / .8), 0 0 2px rgb(255 255 255 / .7); }
+.pictured .timeline { background: color-mix(in srgb, var(--page) var(--veil, 25%), transparent); }
+.pictured :is(.msg-meta, .mail-head, .timeline-note, .next-unread.done) { color: var(--msg-name); text-shadow: var(--over); }
+.pictured .msg-time { color: var(--msg-time); }
+.pictured .later-mark { text-shadow: none; }
+.pictured .letter :is(.dots, .heart:not(.on)) { color: var(--msg-time); text-shadow: var(--over); }
+.pictured .letter .heart:not(.on) svg { filter: drop-shadow(0 0 2px rgb(0 0 0 / .4)); }
+.pictured .mail-sheet { --sheet: color-mix(in srgb, var(--tint) var(--bubbles, 88%), transparent); background: var(--sheet); }
+.pictured .mail-sheet::after { border-top-color: var(--sheet); }
+
+.backdrop { position: absolute; z-index: 4; right: 16px; bottom: 16px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto auto; gap: 14px; width: 296px; max-height: calc(100% - 32px); padding: 16px 18px 18px; border-radius: 18px; background: var(--raised); box-shadow: 0 16px 50px rgb(43 36 48 / .3); animation: fade-in .25s; }
+.backdrop[hidden] { display: none; }
+.backdrop:focus { outline: none; }
+.backdrop header { display: flex; align-items: flex-start; justify-content: space-between; margin: -2px -8px 0 0; }
+.backdrop header small { color: var(--accent-dark); font-family: var(--font-ja); font-size: 12px; }
+.backdrop h2 { font-size: 17px; line-height: 1.3; }
+.backdrop .photo-row { grid-template-columns: repeat(4, 1fr); grid-auto-rows: max-content; gap: 7px; min-height: 77px; max-height: 236px; margin: -4px; padding: 4px; overflow-y: auto; transition: opacity .2s; }
+.backdrop .photo-row .photo-own { font-size: 11px; }
+.backdrop.busy .photo-row { opacity: .5; }
+.backdrop fieldset { display: grid; gap: 8px; border: 0; transition: opacity .2s; }
+.backdrop fieldset:disabled { opacity: .4; }
+.backdrop fieldset label { display: grid; grid-template-columns: 76px 1fr; align-items: center; font-size: 13px; }
+.backdrop fieldset input { width: 100%; min-height: 0; padding: 0; accent-color: var(--accent); }
+.backdrop .actions { display: flex; justify-content: flex-end; gap: 8px; }
+
 /* All months at the right edge, there while scrolling or below the pointer. */
 .time-ruler { position: absolute; z-index: 2; top: 28px; right: 9px; bottom: 28px; width: 18px; outline: 0; cursor: ns-resize; opacity: 0; touch-action: none; transition: opacity .25s; }
 .time-ruler:is(.awake, .dragging, :hover, :focus-visible) { opacity: 1; }

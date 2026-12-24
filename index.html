@@ -157,11 +157,23 @@
           <button type="button" class="icon-button" id="findClose" title="关闭搜索" aria-label="关闭搜索"><svg><use href="#i-close"/></svg></button>
         </div>
         <div class="fetch-strip" id="fetchStrip" role="status" hidden></div>
-        <div class="reading">
+        <div class="reading" id="reading">
           <div class="timeline" id="timeline" tabindex="0" aria-label="消息时间线"></div>
           <div class="time-ruler" id="timeRuler" role="slider" tabindex="0" aria-label="跳到某个时间" aria-orientation="vertical" hidden></div>
           <button type="button" class="to-unread" id="toUnread" hidden></button>
           <button type="button" class="to-latest" id="toLatest" hidden>回到最新消息</button>
+          <aside class="backdrop" id="backdrop" aria-label="聊天背景" tabindex="-1" hidden>
+            <header><div><small id="backdropName" lang="ja"></small><h2>聊天背景</h2></div>
+              <button type="button" class="icon-button" id="backdropClose" title="关闭（Esc）" aria-label="关闭"><svg><use href="#i-close"/></svg></button></header>
+            <div class="photo-row" id="backdropPictures"></div>
+            <form id="backdropForm"><fieldset id="backdropSliders">
+              <label><span>上下位置</span><input type="range" name="place" min="0" max="100"></label>
+              <label><span>背景淡一些</span><input type="range" name="veil" min="0" max="90"></label>
+              <label><span>气泡透明</span><input type="range" name="bubbles" min="0" max="60"></label>
+            </fieldset></form>
+            <label class="checkline"><input type="checkbox" id="backdropAll"><span>所有成员都用这张</span></label>
+            <div class="actions"><button type="button" class="btn secondary" id="backdropCancel">取消</button><button type="button" class="btn" id="backdropKeep">保存</button></div>
+          </aside>
         </div>
         <div class="select-bar" id="selectBar" hidden>
           <span id="selectCount">点选要做成图片的消息</span>
@@ -1001,6 +1013,7 @@
   <script src="/ui/memories.js"></script>
   <script src="/ui/review.js"></script>
   <script src="/ui/pictures.js"></script>
+  <script src="/ui/backdrop.js"></script>
   <script src="/ui/meets.js"></script>
   <script src="/ui/cue.js"></script>
   <script src="/ui/player.js"></script>

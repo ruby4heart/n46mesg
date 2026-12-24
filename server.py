@@ -4777,6 +4777,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, meets_of(parse_qs(parsed.query).get("service", [""])[0]))
             elif parsed.path == "/api/meets/picture":
                 self._send_file(MEETS.picture(parse_qs(parsed.query).get("id", [""])[0]), max_age=31536000)
+            elif parsed.path == "/api/library/backdrop":
+                self._send_file(LIBRARY.backdrops.picture(parse_qs(parsed.query).get("id", [""])[0]), max_age=31536000)
             elif parsed.path == "/api/meets/people":
                 service = get_service_profile(parse_qs(parsed.query).get("service", [""])[0]).service_id
                 self._json(HTTPStatus.OK, {"people": PORTRAITS.people(service)})
@@ -4900,7 +4902,23 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == "/api/session/select":
                 self._json(HTTPStatus.OK, select_session(str(body.get("service_id", ""))))
             elif parsed.path == "/api/library/read":
-                LIBRARY.mark_read(str(body.get("service_id", "")), int(body.get("group_id", 0)))
+                LIBRARY.mark_read(
+                    str(body.get("service_id", "")), int(body.get("group_id", 0)),
+                    everything=body.get("everything") is True,
+                )
+                self._json(HTTPStatus.OK, {"ok": True})
+            elif parsed.path == "/api/library/later":
+                LIBRARY.set_later(
+                    str(body.get("service_id", "")), int(body.get("group_id", 0)),
+                    int(body.get("message_id", 0)), body.get("later") is True,
+                )
+                self._json(HTTPStatus.OK, {"ok": True})
+            elif parsed.path == "/api/library/backdrop":
+                service = get_service_profile(str(body.get("service_id", "")))
+                LIBRARY.backdrops.choose(
+                    f"{service.service_id}:{int(body.get('group_id', 0))}", body,
+                    everybody=body.get("everybody") is True,
+                )
                 self._json(HTTPStatus.OK, {"ok": True})
             elif parsed.path == "/api/letter/translate":
                 self._json(HTTPStatus.OK, translate_letter(body))

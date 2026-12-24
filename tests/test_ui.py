@@ -2,6 +2,7 @@ import re
 import unittest
 from pathlib import Path
 
+import backdrops
 from blog_rss import HINATAZAKA_NAMES, MEMBER_PROFILES
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,7 +53,7 @@ class TimelineTests(unittest.TestCase):
             self.assertIn(f'"{path}"', server)
 
     def test_what_lies_over_the_messages_is_not_part_of_them(self):
-        reading = re.search(r'<div class="reading">.*?</div>\s*<button.*?</div>', PAGE, re.DOTALL)[0]
+        reading = re.search(r'<div class="reading" id="reading">.*?</div>\s*<button.*?</div>', PAGE, re.DOTALL)[0]
         self.assertRegex(reading, r'id="timeline"[^>]*></div>')
         for name in ("timeRuler", "toUnread", "toLatest"):
             self.assertIn(f'id="{name}"', reading)
@@ -297,6 +298,14 @@ class ManagementPanelTests(unittest.TestCase):
         self.assertEqual(used - set(ids), set())
         icons = set(re.findall(r'(?:icon|toolButton)\("(\w+)"', APP))
         self.assertEqual({f"i-{name}" for name in icons} - set(ids), set())
+
+    def test_a_backdrop_begins_as_the_program_would_show_it(self):
+        script = (ROOT / "ui" / "backdrop.js").read_text(encoding="utf-8")
+        usual = dict(re.findall(r"(\w+): (\d+)", re.search(r"BACKDROP_USUAL = \{(.*?)\}", script)[1]))
+        self.assertEqual({name: int(value) for name, value in usual.items()}, {name: backdrops.SETTINGS[name][2] for name in usual})
+        self.assertEqual(set(usual), set(backdrops.SETTINGS) - {"light"})
+        for name in usual:
+            self.assertRegex(PAGE, rf'type="range" name="{name}"')
 
     def test_the_penlight_of_every_member(self):
         script = (ROOT / "ui" / "penlight.js").read_text(encoding="utf-8")

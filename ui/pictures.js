@@ -7,14 +7,16 @@ const MOST_LETTERS = 900_000; /* of a picture on its way to the program */
 
 const pictureUrl = (id) => `/api/meets/picture?id=${id}`;
 
-async function keepPicture(canvas) {
+function jpegOf(canvas) {
   let data = "";
   for (const quality of [.88, .78, .65, .5]) {
     data = canvas.toDataURL("image/jpeg", quality);
     if (data.length < MOST_LETTERS) break;
   }
-  return (await post("/api/meets/picture", { data })).id;
+  return data;
 }
+
+const keepPicture = async (canvas) => (await post("/api/meets/picture", { data: jpegOf(canvas) })).id;
 
 function drawnOn(width, height, draw) {
   const canvas = h("canvas", { width: Math.round(width), height: Math.round(height) });

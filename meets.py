@@ -239,6 +239,25 @@ def merged(here: dict[str, Any], there: dict[str, Any]) -> dict[str, Any]:
 COMING = ("id", "member", "day", "event", "part", "tickets", "photo", "stage", "time", "paid", "result_at", "pay_by")
 
 
+def keep_jpeg(directory: Path, address: str) -> str:
+    """Saves a picture as the page wrote it, "data:image/jpeg;base64,…"; gives back its id."""
+    from PIL import Image
+
+    try:
+        data = base64.b64decode(address.partition("data:image/jpeg;base64,")[2], validate=True)
+        with Image.open(io.BytesIO(data), formats=["JPEG"]) as picture:
+            picture.verify()
+    except (ValueError, OSError, SyntaxError) as exc:
+        raise DownloadError("这张图片读不出来，请换一张") from exc
+    picture_id = hashlib.sha256(data).hexdigest()[:20]
+    path = directory / f"{picture_id}.jpg"
+    directory.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_bytes(data)
+    temporary.replace(path)
+    return picture_id
+
+
 class Meets:
     def __init__(
         self, path: Path, pictures: Path, now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
@@ -295,23 +314,8 @@ class Meets:
     # ---------- pictures of the user's own choice ----------
 
     def keep_picture(self, address: str) -> str:
-        """Takes the picture as the page wrote it, "data:image/jpeg;base64,…"."""
-        from PIL import Image
-
-        try:
-            data = base64.b64decode(address.partition("data:image/jpeg;base64,")[2], validate=True)
-            with Image.open(io.BytesIO(data), formats=["JPEG"]) as picture:
-                picture.verify()
-        except (ValueError, OSError, SyntaxError) as exc:
-            raise DownloadError("这张图片读不出来，请换一张") from exc
-        picture_id = hashlib.sha256(data).hexdigest()[:20]
-        path = self.pictures / f"{picture_id}.jpg"
         with self.lock:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            temporary = path.with_name(path.name + ".tmp")
-            temporary.write_bytes(data)
-            temporary.replace(path)
-        return picture_id
+            return keep_jpeg(self.pictures, address)
 
     def picture(self, picture_id: str) -> Path:
         if not PICTURE_ID.fullmatch(picture_id):

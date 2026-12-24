@@ -162,7 +162,7 @@ function offerUnread() {
   const first = chat && letterOf(chat.firstUnread);
   const above = first ? first.getBoundingClientRect().top < $("timeline").getBoundingClientRect().top : Boolean(chat?.firstUnread);
   $("toUnread").hidden = !chat || chat.found || !above;
-  if (!$("toUnread").hidden) $("toUnread").replaceChildren(icon("up"), `${number(chat.unread)} 条新消息，从第一条看起`);
+  if (!$("toUnread").hidden) $("toUnread").replaceChildren(icon("up"), chat.fresh === chat.unread ? `${number(chat.unread)} 条新消息，从第一条看起` : chat.fresh ? `${number(chat.unread)} 条未读，从第一条看起` : `${number(chat.unread)} 条标为未读，去看看`);
 }
 
 async function readUnread() {
@@ -179,7 +179,7 @@ function nextUnread() {
   const own = worldMembers();
   const here = own.findIndex((member) => sameMember(member, app.chat?.member));
   return [...own.slice(here + 1), ...own.slice(0, Math.max(0, here)), ...membersOf(WORLDS[app.world].other)]
-    .find((member) => member.unread && member.count);
+    .find((member) => member.unread > member.later && member.count);
 }
 
 /* Below the last message, where the reading of this member ends. */
@@ -189,7 +189,7 @@ function offerNext() {
   const before = timeline.querySelector(".next-unread");
   const ended = chat?.messages.length && !chat.query && !chat.hasNewer;
   const member = ended && nextUnread();
-  const wanted = member ? `${member.service_id}:${member.group_id}:${member.unread}` : ended && chat.goingOn ? "done" : "";
+  const wanted = member ? `${member.service_id}:${member.group_id}:${member.unread - member.later}` : ended && chat.goingOn ? "done" : "";
   if ((before?.dataset.wanted || "") === wanted) return;
   const atEnd = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 80;
   before?.remove();
@@ -197,7 +197,7 @@ function offerNext() {
   timeline.append(member
     ? h("button", { type: "button", class: "next-unread", "data-wanted": wanted, title: "接着看下一位（Ctrl+↓）", onclick: () => void readNext() },
       avatar(member.avatar_url, member.name),
-      h("span", {}, h("b", { lang: "ja" }, member.name), h("small", {}, member.service_id === app.world ? null : `${WORLDS[member.service_id].name} · `, `${number(member.unread)} 条未读`)),
+      h("span", {}, h("b", { lang: "ja" }, member.name), h("small", {}, member.service_id === app.world ? null : `${WORLDS[member.service_id].name} · `, `${number(member.unread - member.later)} 条未读`)),
       icon("next"))
     : h("p", { class: "next-unread done", "data-wanted": wanted }, icon("check"), "未读都看完了"));
   if (atEnd) timeline.scrollTop = timeline.scrollHeight;

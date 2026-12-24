@@ -99,8 +99,8 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(self.new.saved(f"{GROUP}/spoken.json"), {"1": [{"text": "a"}], "2": [{"text": "这里的"}]})
 
     def test_marks_and_favorites_of_both_are_kept(self):
-        self.old.put("state/reader.json", {"read": {"nogizaka:5": "2026-03-05", "nogizaka:6": "2026-01-01"}, "pinned": ["nogizaka:5"], "beginnings": {"nogizaka:5": "2024-01-01", "nogizaka:7": "2024-02-02"}})
-        self.new.put("state/reader.json", {"read": {"nogizaka:5": "2026-03-01", "nogizaka:6": "2026-02-01"}, "pinned": ["nogizaka:7"], "beginnings": {"nogizaka:7": "2025-02-02"}, "quiet_hours": ["23:00", "07:00"]})
+        self.old.put("state/reader.json", {"read": {"nogizaka:5": "2026-03-05", "nogizaka:6": "2026-01-01"}, "pinned": ["nogizaka:5"], "later": ["nogizaka:5:1"], "backdrops": {"*": {"veil": 1}, "nogizaka:5": {"veil": 2}}, "beginnings": {"nogizaka:5": "2024-01-01", "nogizaka:7": "2024-02-02"}})
+        self.new.put("state/reader.json", {"read": {"nogizaka:5": "2026-03-01", "nogizaka:6": "2026-02-01"}, "pinned": ["nogizaka:7"], "backdrops": {"*": {"veil": 3}}, "beginnings": {"nogizaka:7": "2025-02-02"}, "quiet_hours": ["23:00", "07:00"]})
         self.old.put("state/favorites.json", {"nogizaka:5:1": "2026-03-04"})
         self.new.put("state/favorites.json", {"nogizaka:5:2": "2026-03-05"})
         self.move()
@@ -108,6 +108,8 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(reader["read"], {"nogizaka:5": "2026-03-05", "nogizaka:6": "2026-02-01"})
         self.assertEqual(reader["pinned"], ["nogizaka:7", "nogizaka:5"])
         self.assertEqual(reader["beginnings"], {"nogizaka:5": "2024-01-01", "nogizaka:7": "2025-02-02"})
+        self.assertEqual(reader["later"], ["nogizaka:5:1"])
+        self.assertEqual(reader["backdrops"], {"*": {"veil": 3}, "nogizaka:5": {"veil": 2}})
         self.assertEqual(reader["quiet_hours"], ["23:00", "07:00"])
         self.assertEqual(set(self.new.saved("state/favorites.json")), {"nogizaka:5:1", "nogizaka:5:2"})
 

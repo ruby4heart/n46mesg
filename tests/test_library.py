@@ -1,3 +1,5 @@
+import base64
+import io
 import json
 import os
 import tempfile
@@ -9,6 +11,8 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+
+from PIL import Image
 
 import server
 from library import MessageLibrary
@@ -259,6 +263,82 @@ class MessageLibraryTests(LibraryCase):
         self.assertEqual(self.library.avatar("nogizaka", 1), path)
 
 
+class LaterTests(LibraryCase):
+    def member(self):
+        return self.library.overview({})["members"][0]
+
+    def test_a_message_marked_for_later_stays_unread(self):
+        archive = self.archive()
+        for number, ago in ((11, 5), (12, 4), (13, 3)):
+            self.save(archive, number, moment(hours=ago))
+        self.library.mark_read("nogizaka", 1)
+        self.library.set_later("nogizaka", 1, 12, True)
+        found = self.member()
+        self.assertEqual([found[name] for name in ("unread", "later", "first_unread", "first_later")], [1, 1, 12, 12])
+        self.assertEqual([item["later"] for item in self.library.messages(service_id="nogizaka", group_id=1)["messages"]], [False, True, False])
+
+        # New ones are counted once, and reading them leaves the mark alone.
+        self.save(archive, 14, moment(minutes=5))
+        self.save(archive, 15, moment(minutes=4))
+        self.library.set_later("nogizaka", 1, 15, True)
+        found = self.member()
+        self.assertEqual([found[name] for name in ("unread", "later", "first_unread")], [3, 2, 12])
+        self.library.mark_read("nogizaka", 1)
+        self.assertEqual([self.member()[name] for name in ("unread", "later")], [2, 2])
+
+        self.library.set_later("nogizaka", 1, 15, False)
+        self.assertEqual(self.member()["unread"], 1)
+        self.library.mark_read("nogizaka", 1, everything=True)
+        self.assertEqual([self.member()[name] for name in ("unread", "later", "first_unread")], [0, 0, 0])
+
+    def test_only_messages_that_are_here(self):
+        self.save(self.archive(), 11, moment(hours=5))
+        with self.assertRaises(DownloadError):
+            self.library.set_later("nogizaka", 1, 99, True)
+
+
+class BackdropTests(LibraryCase):
+    def picture(self, colour="white"):
+        data = io.BytesIO()
+        Image.new("RGB", (30, 20), colour).save(data, "JPEG")
+        return "data:image/jpeg;base64," + base64.b64encode(data.getvalue()).decode()
+
+    def kept(self):
+        return sorted(path.stem for path in (self.root / "backdrops").iterdir())
+
+    def test_one_for_a_member_and_one_for_everybody(self):
+        backdrops = self.library.backdrops
+        self.assertIsNone(backdrops.of("nogizaka:1"))
+        backdrops.choose("nogizaka:1", {"picture": self.picture(), "veil": 400, "bubbles": 5, "light": "x"})
+        own = backdrops.of("nogizaka:1")
+        self.assertEqual([own[name] for name in ("veil", "bubbles", "place", "light", "everybody")], [90, 40, 35, 50, False])
+        self.assertTrue(backdrops.picture(own["picture"]).is_file())
+        self.assertIsNone(backdrops.of("nogizaka:2"))
+
+        backdrops.choose("nogizaka:2", {"picture": self.picture("black")}, everybody=True)
+        self.assertTrue(backdrops.of("hinatazaka:9")["everybody"])
+        self.assertEqual(backdrops.of("nogizaka:1"), own)
+        self.assertEqual(len(self.kept()), 2)
+
+        # Changed without choosing the picture again.
+        backdrops.choose("nogizaka:1", own | {"veil": 60})
+        self.assertEqual(backdrops.of("nogizaka:1"), own | {"veil": 60})
+
+        # None for this member although there is one for everybody.
+        backdrops.choose("nogizaka:1", {})
+        self.assertIsNone(backdrops.of("nogizaka:1"))
+        self.assertEqual(self.kept(), [backdrops.of("nogizaka:2")["picture"]])
+        backdrops.choose("nogizaka:2", {}, everybody=True)
+        self.assertIsNone(backdrops.of("hinatazaka:9"))
+        self.assertEqual(self.kept(), [])
+
+    def test_nothing_strange_is_kept(self):
+        for picture in ("data:image/jpeg;base64,AAAA", "../reader", "0" * 20):
+            with self.subTest(picture=picture), self.assertRaises(DownloadError):
+                self.library.backdrops.choose("nogizaka:1", {"picture": picture})
+        self.assertIsNone(self.library.backdrops.of("nogizaka:1"))
+
+
 class LibraryEndpointTests(LibraryCase):
     def setUp(self):
         super().setUp()
@@ -436,6 +516,21 @@ class LibraryEndpointTests(LibraryCase):
             "service_id": "nogizaka", "group_id": 1, "first": "2026-04-01", "last": "9999",
             "ids": [], "photo": "small", "audio": False, "video": False,
         })
+
+    def test_marking_for_later_and_a_backdrop(self):
+        self.save(self.archive(), 11, moment(hours=5))
+        place = {"service_id": "nogizaka", "group_id": 1}
+        self.json("/api/library/later", {**place, "message_id": 11, "later": True})
+        data = io.BytesIO()
+        Image.new("RGB", (30, 20)).save(data, "JPEG")
+        picture = "data:image/jpeg;base64," + base64.b64encode(data.getvalue()).decode()
+        self.json("/api/library/backdrop", {**place, "picture": picture, "veil": 10})
+        [member] = self.json("/api/library")["members"]
+        self.assertEqual((member["later"], member["backdrop"]["veil"]), (1, 10))
+        response, body = self.request(f"/api/library/backdrop?id={member['backdrop']['picture']}")
+        self.assertEqual((response.headers["Content-Type"], body), ("image/jpeg", data.getvalue()))
+        self.json("/api/library/read", {**place, "everything": True})
+        self.assertEqual(self.json("/api/library")["members"][0]["later"], 0)
 
 
 class ReceivingSwitchTests(unittest.TestCase):

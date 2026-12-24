@@ -307,8 +307,9 @@ def merged_reader(here: dict[str, Any], there: dict[str, Any]) -> dict[str, Any]
     for key, moment in (here.get("read") or {}).items():
         marks[key] = max(str(moment), str(marks.get(key, "")))
     beginnings = (there.get("beginnings") or {}) | (here.get("beginnings") or {})
-    merged = there | here | {"read": marks, "beginnings": beginnings}
-    for name in ("pinned", "muted", "seen"):
+    backdrops = (there.get("backdrops") or {}) | (here.get("backdrops") or {})
+    merged = there | here | {"read": marks, "beginnings": beginnings, "backdrops": backdrops}
+    for name in ("pinned", "muted", "later", "seen"):
         merged[name] = list(dict.fromkeys([*(here.get(name) or []), *(there.get(name) or [])]))
     return merged
 
