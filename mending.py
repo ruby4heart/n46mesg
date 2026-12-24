@@ -36,6 +36,17 @@ NAMES = {
 }
 
 
+alone = True  # False while another copy of the program is using the files
+
+
+def _say(text: str) -> None:
+    """A note for the log; that it cannot be written down must not stop anything."""
+    try:
+        print(text)
+    except (OSError, ValueError):
+        pass
+
+
 def _files(root: Path) -> Iterator[Path]:
     yield root / "config.local.json"
     for kind in ("*.json", "*.sqlite3"):
@@ -68,6 +79,8 @@ def _set_aside(path: Path, folder: Path) -> None:
 
 def mend(root: Path) -> list[str]:
     """The parts of the program that had to be put right, by the names the user knows."""
+    if not alone:
+        return []
     mended = []
     for path in _files(root):
         try:
@@ -77,10 +90,10 @@ def mend(root: Path) -> list[str]:
             _set_aside(path, root / "state" / "damaged")
             if kept.is_file() and is_sound(kept):
                 shutil.copyfile(kept, path)
-            print(f"{path.name} 已损坏，{'换回了备份' if path.is_file() else '重新开始'}")
+            _say(f"{path.name} 已损坏，{'换回了备份' if path.is_file() else '重新开始'}")
             mended.append(NAMES.get(path.name, ""))
         except OSError as exc:
-            print(f"无法修复 {path.name}：{exc}")
+            _say(f"无法修复 {path.name}：{exc}")
     return sorted({name for name in mended if name}) or (["一些记录"] if mended else [])
 
 
@@ -107,7 +120,7 @@ def keep(root: Path) -> int:
             fresh.replace(copy)
             count += 1
         except (OSError, sqlite3.Error) as exc:
-            print(f"无法备份 {path.name}：{exc}")
+            _say(f"无法备份 {path.name}：{exc}")
     return count
 
 
@@ -139,4 +152,4 @@ class Keeper:
                 try:
                     keep(self.root)
                 except OSError as exc:
-                    print(f"无法保留设置的备份：{exc}")
+                    _say(f"无法保留设置的备份：{exc}")

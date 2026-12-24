@@ -28,6 +28,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):  # an output that cannot represent Chinese must not stop the start
+            stream.reconfigure(errors="backslashreplace")
     # Each process loads only its own half of the program.
     if args.window:
         import main_window
@@ -41,6 +44,14 @@ def main() -> int:
 
     if not data_ready.go_on(args.port, start_hidden=args.minimized or args.watch):
         return 0
+    import desktop_common
+    import mending
+    from app_paths import DEFAULT_PORT
+
+    # Loading the background process repairs damaged files.  It has to be able to say so,
+    # and it must keep its hands off the files of a copy that is already running.
+    desktop_common.redirect_output()
+    mending.alone = not desktop_common.port_taken(args.port or DEFAULT_PORT)
     import background
 
     return background.run(args.port, start_hidden=args.minimized or args.watch)

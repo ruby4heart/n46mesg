@@ -1,4 +1,5 @@
 import io
+import socket
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ import background
 import desktop
 import desktop_common
 import main_window
+import mending
 import server
 
 
@@ -424,6 +426,27 @@ class StartTests(unittest.TestCase):
         self.assertTrue(args.watch)
 
 
+    def test_files_are_repaired_only_when_no_other_copy_uses_them(self):
+        with socket.socket() as other:
+            other.bind(("127.0.0.1", 0))
+            other.listen()
+            port = other.getsockname()[1]
+            self.assertTrue(desktop_common.port_taken(port))
+            narrow = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+            with (
+                patch.object(desktop.sys, "argv", ["desktop.py", "--port", str(port)]),
+                patch.object(desktop.sys, "stdout", narrow),
+                patch.object(desktop_common, "redirect_output") as redirect,
+                patch.object(mending, "alone", True),
+                patch("data_ready.go_on", side_effect=lambda *_, **__: print("没有搬成") or True),
+                patch.object(background, "run", return_value=0) as run,
+            ):
+                self.assertEqual(desktop.main(), 0)
+                self.assertFalse(mending.alone)
+            redirect.assert_called_once_with()
+            run.assert_called_once_with(port, start_hidden=False)
+
+
 class SingleInstanceTests(unittest.TestCase):
     def test_second_launch_talks_to_the_first(self):
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
@@ -536,6 +559,9 @@ class LogTests(unittest.TestCase):
                 self.assertIs(desktop_common.sys.stdout, narrow)
                 with patch.object(desktop_common.sys, "frozen", True, create=True):
                     desktop_common.redirect_output()
+                    log = desktop_common.sys.stdout
+                    desktop_common.redirect_output()  # the background process asks once more
+                    self.assertIs(desktop_common.sys.stdout, log)
                 print("已启动")
                 desktop_common.sys.stdout.close()
             log = (root / "state" / "sakamichimsg.log").read_text(encoding="utf-8")

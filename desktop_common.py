@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -29,14 +30,26 @@ def redirect_output(*, rotate: bool = True) -> None:
     if sys.stdout is not None and not getattr(sys, "frozen", False):
         return
     log_path = DATA_ROOT / "state" / "sakamichimsg.log"
+    if getattr(sys.stdout, "name", None) == str(log_path):
+        return  # already done
     log_path.parent.mkdir(parents=True, exist_ok=True)
     if rotate and log_path.is_file() and log_path.stat().st_size > LOG_LIMIT:
         try:
             log_path.replace(log_path.with_suffix(".old.log"))
         except OSError:
             pass  # still open elsewhere
-    stream = log_path.open("a", encoding="utf-8", buffering=1)
+    stream = open(str(log_path), "a", encoding="utf-8", buffering=1)
     sys.stdout = sys.stderr = stream
+
+
+def port_taken(port: int) -> bool:
+    """At once, while asking a port where nobody listens takes Windows two seconds."""
+    with socket.socket() as probe:
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError:
+            return True
+    return False
 
 
 def ask_running_copy(url: str, path: str, data: bytes | None = None) -> dict[str, Any]:

@@ -35,6 +35,18 @@ class MendingTests(unittest.TestCase):
         self.assertEqual(mending.mend(self.root), [])
         self.assertEqual(before, {path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()})
 
+    def test_the_files_of_a_running_copy_are_left_alone(self):
+        self.config.write_bytes(b"\0" * 300)
+        with patch.object(mending, "alone", False):
+            self.assertEqual(mending.mend(self.root), [])
+        self.assertEqual(self.config.read_bytes(), b"\0" * 300)
+
+    def test_a_log_that_cannot_be_written_stops_nothing(self):
+        self.config.write_bytes(b"\0" * 300)
+        narrow = UnicodeEncodeError("charmap", "已损坏", 0, 3, "character maps to <undefined>")
+        with patch("builtins.print", side_effect=narrow):
+            self.assertEqual(mending.mend(self.root), ["设置"])
+
     def test_a_damaged_file_makes_way_for_its_copy(self):
         mending.keep(self.root)
         self.config.write_bytes(b"\0" * 300)
