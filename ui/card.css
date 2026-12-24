@@ -59,14 +59,14 @@ button.card-row:hover { background: var(--tint); }
 
 /* ---------- the picture maker ---------- */
 
-.poster { position: fixed; width: min(1080px, 95vw); height: min(680px, 92vh); padding: 0; border: 0; border-radius: 20px; background: var(--raised); color: var(--ink); box-shadow: 0 30px 90px rgb(43 36 48 / .42); overflow: hidden; }
+.poster { position: fixed; width: min(1080px, 95vw); height: min(680px, 92vh); padding: 0; border: 0; border-radius: 20px; background: linear-gradient(90deg, var(--shell) 50%, var(--raised) 50%); color: var(--ink); box-shadow: 0 30px 90px rgb(43 36 48 / .42); overflow: hidden; }
 .poster::backdrop { background: rgb(43 30 50 / .55); }
 .poster[open] { display: grid; grid-template-columns: minmax(0, 1fr) 306px; animation: card-in .32s cubic-bezier(.2, .8, .3, 1); }
 .poster-stage { display: grid; place-items: center; min-width: 0; padding: 30px; background: linear-gradient(160deg, var(--shell), var(--shell-top)); }
 .poster-stage canvas { border-radius: 8px; box-shadow: 0 16px 44px rgb(0 0 0 / .4); cursor: grab; touch-action: none; }
 .poster-stage canvas:active { cursor: grabbing; }
 .poster-stage[data-size="phone"] canvas { border-radius: 22px; outline: 5px solid rgb(0 0 0 / .55); }
-.poster-side { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 16px; min-height: 0; padding: 22px 22px 20px; }
+.poster-side { background: var(--raised); display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 16px; min-height: 0; padding: 22px 22px 20px; }
 .poster-side h2 { font-size: 18px; font-weight: 700; }
 .poster-side h2 small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; font-weight: 400; }
 .poster-options { display: grid; gap: 10px; }

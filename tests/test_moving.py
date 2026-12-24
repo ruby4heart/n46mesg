@@ -105,6 +105,11 @@ class DestinationTests(Place):
         put(self.new / "desktop.ini")
         self.assertEqual(self.where(self.new), self.new)
 
+    def test_a_whole_disk_gets_a_folder_even_when_it_is_empty(self):
+        disk = Path(self.disk.anchor)
+        with patch.object(moving, "_content", return_value=[]):
+            self.assertEqual(self.where(disk), disk / "sakamichimsg")
+
     def test_a_folder_with_other_things_gets_one_of_its_own_inside(self):
         put(self.disk / "D" / "照片.jpg")
         self.assertEqual(self.where(self.disk / "D"), self.disk / "D" / "sakamichimsg")

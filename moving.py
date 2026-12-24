@@ -121,7 +121,8 @@ def destination(chosen: Path, root: Path) -> Path:
     program = program_folder()
     if not same(chosen, usual_root()) and (_is_program(chosen) or _inside(chosen, program)):
         raise DownloadError("这是程序自己的文件夹，换新版本时可能被整个删掉。请选别的位置")
-    if not _content(chosen) or _is_ours(chosen) or old_data.holds_data(chosen):
+    whole_disk = chosen.parent == chosen  # an empty one too: things put there later would lie among the data
+    if (not _content(chosen) and not whole_disk) or _is_ours(chosen) or old_data.holds_data(chosen):
         return chosen
     for name in (APP_NAME, f"{APP_NAME}-data"):
         inside = chosen / name
