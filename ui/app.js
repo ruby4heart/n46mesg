@@ -1376,6 +1376,8 @@ function letterMenu(message) {
     original && { label: "复制原文", run: () => void copyText(original) },
     translation && { label: "复制译文", run: () => void copyText(translation) },
     original && !translation && { label: "翻译这条", run: () => void translateMessage(message) },
+    original && (translation || !app.watch?.settings?.translation?.api_key_configured)
+      && { label: translation ? "改译文…" : "自己写译文…", run: () => void correctTranslation(message) },
     "-",
     ...subtitleMenu(message),
     "-",

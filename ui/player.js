@@ -5,8 +5,11 @@
 const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 const SPEED_STORAGE = "sakamichimsg-voice-speed";
 const QUEUE_PAGE = 200;
+const SLEEP_MINUTES = [15, 30, 60];
+const FADE_SECONDS = 10;
 
-const player = { audio: null, queue: [], index: -1, scope: null, more: false };
+/* "until" is when it falls silent by itself: a moment, or "end" for the end of this voice. */
+const player = { audio: null, queue: [], index: -1, scope: null, more: false, until: null };
 
 /* This voice and the ones after it.  In a chat those are the newer ones; the
    album shows the newest first and is played in that order.  Without a group it
@@ -38,6 +41,7 @@ function playCurrent() {
   const message = player.queue[player.index];
   const { audio } = player;
   audio.src = message.file_url;
+  audio.loop = false;
   audio.playbackRate = Number(localStorage.getItem(SPEED_STORAGE)) || 1;
   $("player").hidden = false;
   document.body.classList.add("with-player");
@@ -75,7 +79,7 @@ function drawPlayer() {
   $("playerTime").textContent = when;
   $("playerPrevious").disabled = player.index <= 0;
   $("playerNext").disabled = player.index >= player.queue.length - 1 && !player.more;
-  $("playerSpeed").textContent = `${player.audio.playbackRate}×`;
+  drawPlayerWay();
   drawPlayerLines();
   document.querySelectorAll(".tile.sound").forEach((tile) => {
     tile.classList.toggle("playing", tile.dataset.message === String(message.id));
@@ -87,10 +91,57 @@ function drawPlayer() {
   });
 }
 
+function drawPlayerWay() {
+  const { audio, until } = player;
+  const left = until === "end" ? "听完就停" : until ? `${Math.max(1, Math.ceil((until - Date.now()) / 60000))} 分钟` : "";
+  const text = [`${audio.playbackRate}×`, audio.loop ? "反复" : "", left].filter(Boolean).join(" · ");
+  if ($("playerSpeed").textContent !== text) $("playerSpeed").textContent = text;
+}
+
+function stopLater(until) {
+  Object.assign(player, { until });
+  player.audio.volume = 1;
+  drawPlayerWay();
+}
+
+/* For falling asleep: it grows quiet first, and then stops. */
+function sleepySound() {
+  if (!player.until || player.until === "end") return;
+  const left = (player.until - Date.now()) / 1000;
+  if (left <= 0) {
+    player.audio.pause();
+    stopLater(null);
+  } else {
+    player.audio.volume = Math.min(1, left / FADE_SECONDS);
+    drawPlayerWay();
+  }
+}
+
+function playerWays() {
+  const { audio, until } = player;
+  return [
+    ...SPEEDS.map((speed) => ({
+      label: speed === 1 ? "正常速度" : `${speed} 倍`, checked: audio.playbackRate === speed,
+      run: () => {
+        localStorage.setItem(SPEED_STORAGE, String(speed));
+        audio.playbackRate = speed;
+        drawPlayer();
+      }
+    })),
+    "-",
+    { label: "反复听这条", checked: audio.loop, run: () => { audio.loop = !audio.loop; drawPlayerWay(); } },
+    "-",
+    { label: "听完这条就停", checked: until === "end", run: () => { audio.loop = false; stopLater("end"); } },
+    ...SLEEP_MINUTES.map((minutes) => ({ label: `${minutes} 分钟后停`, run: () => stopLater(Date.now() + minutes * 60000) })),
+    until && { label: "取消定时", run: () => stopLater(null) }
+  ];
+}
+
 function closePlayer() {
   player.audio.pause();
   player.audio.removeAttribute("src");
-  Object.assign(player, { queue: [], index: -1, scope: null, more: false });
+  player.audio.volume = 1;
+  Object.assign(player, { queue: [], index: -1, scope: null, more: false, until: null });
   $("player").hidden = true;
   document.querySelectorAll(".tile.playing").forEach((tile) => tile.classList.remove("playing"));
   document.body.classList.remove("with-player", "with-lines");
@@ -105,7 +156,8 @@ function connectPlayer() {
   $("playerSeek").replaceWith(seek);
   $("playerClock").replaceWith(time);
   const step = (direction) => () => void stepVoice(direction).catch((error) => toast(error.message, "error"));
-  audio.addEventListener("ended", step(1));
+  audio.addEventListener("ended", () => (player.until === "end" ? stopLater(null) : step(1)()));
+  audio.addEventListener("timeupdate", sleepySound);
   $("playerPrevious").addEventListener("click", step(-1));
   $("playerNext").addEventListener("click", step(1));
   $("playerClose").addEventListener("click", closePlayer);
@@ -117,14 +169,7 @@ function connectPlayer() {
   $("playerSpeed").addEventListener("click", (event) => {
     event.stopPropagation();
     const place = event.currentTarget.getBoundingClientRect();
-    openMenu(SPEEDS.map((speed) => ({
-      label: speed === 1 ? "正常速度" : `${speed} 倍`, checked: audio.playbackRate === speed,
-      run: () => {
-        localStorage.setItem(SPEED_STORAGE, String(speed));
-        audio.playbackRate = speed;
-        drawPlayer();
-      }
-    })), place.left, place.top - 6);
+    openMenu(playerWays(), place.left, place.top - 6);
   });
   navigator.mediaSession?.setActionHandler("previoustrack", step(-1));
   navigator.mediaSession?.setActionHandler("nexttrack", step(1));

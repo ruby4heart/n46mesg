@@ -884,11 +884,14 @@ class MessageLibrary:
         message_id: int,
         translator: Callable[[str], str],
     ) -> str:
-        archive, message = self.find(service_id, group_id, message_id)
+        _, message = self.find(service_id, group_id, message_id)
         original = str(message.get("text") or "").strip()
         if not original:
             raise DownloadError("这条消息没有文字")
-        translation = translator(original)
+        return self.keep_translation(service_id, group_id, message_id, translator(original))
+
+    def keep_translation(self, service_id: str, group_id: int, message_id: int, translation: str) -> str:
+        archive, message = self.find(service_id, group_id, message_id)
         path = archive.root / "metadata" / f"{message_id}.json"
         if path.is_file():
             atomic_write_json(path, load_json(path) | {"translation_zh": translation})

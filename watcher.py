@@ -32,6 +32,7 @@ from nogizaka_downloader import (
     token_expiry,
     visible_groups,
 )
+import wording
 from secure_store import DPAPI_SECRET_MARKER, TokenStoreError, TokenVault
 from reporting import (
     DailyReportStore,
@@ -829,7 +830,8 @@ class TranslationClient:
         prompt = (
             "把下面的日文偶像消息翻译成自然简体中文。保留语气、称呼、表情符号和换行。"
             "人名和昵称、歌名、团体名、节目名、演唱会名等专有名词保留日文原文，不要音译、意译或换成别人的名字。"
-            "不要补充解释。只返回 JSON：{\"translation_zh\":\"中文译文\"}\n\n"
+            "不要补充解释。" + wording.BOOK.rule(original)
+            + "只返回 JSON：{\"translation_zh\":\"中文译文\"}\n\n"
             + original
         )
         translation = str(self._ask(prompt).get("translation_zh", "")).strip()
@@ -843,7 +845,8 @@ class TranslationClient:
             f"下面是粉丝写给日本偶像{name}的中文信。翻译成自然的日语：用亲切而有礼貌的です・ます体，"
             "保留称呼、表情符号和换行，不要添加原文没有的内容。"
             "再把日语译文逐句译回中文，让不懂日语的人可以核对意思。"
-            '只返回 JSON：{"letter_ja":"日语信","meaning_zh":"译回中文"}\n\n' + text
+            + wording.BOOK.rule(text, into_japanese=True)
+            + '只返回 JSON：{"letter_ja":"日语信","meaning_zh":"译回中文"}\n\n' + text
         )
         letter = {key: str(answer.get(key) or "").strip() for key in ("letter_ja", "meaning_zh")}
         if not letter["letter_ja"]:
@@ -856,7 +859,8 @@ class TranslationClient:
         result = self._ask(
             f"下面是{what}翻译成自然简体中文，保留语气和称呼。"
             "每一行单独翻译，行数和顺序必须和原来一样，不要补充解释。"
-            "只返回 JSON：{\"lines\":[\"第一行译文\",\"第二行译文\"]}\n\n"
+            + wording.BOOK.rule("\n".join(lines))
+            + "只返回 JSON：{\"lines\":[\"第一行译文\",\"第二行译文\"]}\n\n"
             + json.dumps(lines, ensure_ascii=False)
         ).get("lines")
         if not isinstance(result, list) or len(result) != len(lines):
@@ -873,7 +877,8 @@ class TranslationClient:
             "助词按实际发音写（は写成わ、へ写成え、を写成お），不要漏掉任何词；"
             "zh 是这一行的简体中文意思，人名保留原文。"
             "行数和顺序必须和原来一样，不要补充解释。"
-            '只返回 JSON：{"lines":[{"ja":"…","kana":"…","zh":"…"}]}\n\n' + json.dumps(lines, ensure_ascii=False)
+            + wording.BOOK.rule("\n".join(lines), into_japanese=True)
+            + '只返回 JSON：{"lines":[{"ja":"…","kana":"…","zh":"…"}]}\n\n' + json.dumps(lines, ensure_ascii=False)
         ).get("lines")
         if not isinstance(result, list) or len(result) != len(lines) or not all(isinstance(line, dict) for line in result):
             raise DownloadError("翻译 API 返回的行数不一样，可以再试一次")

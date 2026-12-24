@@ -334,9 +334,24 @@ class ManagementPanelTests(unittest.TestCase):
                 self.assertNotIn(name, used, f"{script.name} and {used.get(name)}")
                 used[name] = script.name
 
+    def test_every_function_that_is_called_exists(self):
+        # A button that calls something else does nothing at all, and nobody hears of it.
+        browser = set("""ArrayBuffer Blob ClipboardItem DataView Date Error Event FileReader Image IntersectionObserver
+            Map MediaMetadata MutationObserver OfflineAudioContext Promise ResizeObserver Set String URL URLSearchParams
+            encodeURIComponent fetch getComputedStyle parseFloat requestAnimationFrame setTimeout""".split())
+        words = {"get", "not", "brightness", "inset", "IMAGE_"}  # in texts and styles
+        code = "\n".join(script.read_text(encoding="utf-8") for script in sorted((ROOT / "ui").glob("*.js")))
+        defined = set(re.findall(r"(?:function\*?|const|let|class)\s+([A-Za-z_$][\w$]*)", code))
+        bare = re.sub(r"/\*.*?\*/", "", code, flags=re.DOTALL)
+        bare = re.sub(r'"(?:\\.|[^"\\\n])*"', '""', bare)
+        defined |= set(re.findall(r"[({,\[]\s*([A-Za-z_$][\w$]*)(?=\s*(?:=[^=>]|[,)}\]:]))", bare))
+        defined |= set(re.findall(r"([A-Za-z_$][\w$]*)\s*=>", bare))
+        called = set(re.findall(r"(?<![.\w$?])([A-Za-z_$][\w$]*)\(", bare))
+        self.assertEqual(called - defined - browser - words, set())
+
     def test_the_newer_scripts_only_use_what_exists(self):
         server = (ROOT / "server.py").read_text(encoding="utf-8")
-        for name in ("splash", "folder", "card", "poster"):
+        for name in ("splash", "folder", "card", "poster", "news", "wording", "player"):
             source = (ROOT / "ui" / f"{name}.js").read_text(encoding="utf-8")
             for used in set(re.findall(r'(?:\$|getElementById)\("(\w+)"\)', source)) - {"cardSince"}:
                 self.assertIn(f'id="{used}"', PAGE)

@@ -37,6 +37,7 @@ from urllib.request import Request, getproxies, urlopen
 import autostart
 import backup
 import mending
+import wording
 from app_paths import DATA_ROOT, DEFAULT_PORT, RESOURCE_ROOT, program_folder, usual_root
 from birthdays import next_birthdays
 from browser_login import BrowserLoginError
@@ -4547,6 +4548,18 @@ def translate_library_message(service_id: str, group_id: int, message_id: int) -
     return LIBRARY.translate(service_id, group_id, message_id, message_translator().translate)
 
 
+def correct_translation(body: dict[str, Any]) -> str:
+    """What the user wrote is kept in place of what the service said."""
+    text = str(body.get("text") or "").strip()
+    if not text:
+        raise DownloadError("译文还是空的")
+    if len(text) > 20_000:
+        raise DownloadError("译文太长了")
+    return LIBRARY.keep_translation(
+        str(body.get("service_id", "")), int(body.get("group_id", 0)), int(body.get("message_id", 0)), text
+    )
+
+
 def listen_to_message(service_id: str, group_id: int, message_id: int, sound: bytes) -> list[dict[str, Any]]:
     """Write down what is said in a voice message or a video."""
     LIBRARY.find(service_id, group_id, message_id)
@@ -4761,6 +4774,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, version_news())
             elif parsed.path == "/api/old-data":
                 self._json(HTTPStatus.OK, OLD_DATA.status())
+            elif parsed.path == "/api/wording":
+                self._json(HTTPStatus.OK, {"words": wording.BOOK.words()})
             elif parsed.path == "/api/photo-folder":
                 measure = bool(parse_qs(parsed.query).get("measure"))
                 self._json(HTTPStatus.OK, PHOTO_FOLDER.status(measure=measure))
@@ -4997,6 +5012,10 @@ class Handler(BaseHTTPRequestHandler):
                     int(body.get("message_id", 0)),
                 )
                 self._json(HTTPStatus.OK, {"translation_zh": translation})
+            elif parsed.path == "/api/library/translation":
+                self._json(HTTPStatus.OK, {"translation_zh": correct_translation(body)})
+            elif parsed.path == "/api/wording":
+                self._json(HTTPStatus.OK, {"words": wording.BOOK.change(body)})
             elif parsed.path == "/api/library/subtitles":
                 lines = change_subtitles(
                     str(body.get("service_id", "")), int(body.get("group_id", 0)),

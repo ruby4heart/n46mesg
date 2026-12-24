@@ -673,6 +673,14 @@
             </div>
             <p class="hint">关着的也可以在读的时候单独翻译。</p>
           </section>
+          <section class="group" id="wordGroup">
+            <header><h2>固定译法</h2></header>
+            <div class="rows">
+              <div class="setting"><span class="setting-name">昵称、应援词、口头禅<small>按这里写的来译，消息、博客、字幕都会用到</small></span><span id="wordForm"></span></div>
+              <div class="words" id="words" hidden></div>
+            </div>
+            <p class="hint">人名平时保留日文，想看中文的也写在这里。单独一条译得不好，在消息的“···”里选“改译文…”。</p>
+          </section>
           <section class="group">
             <header><h2>语音字幕</h2></header>
             <div class="rows">
@@ -893,7 +901,7 @@
       <i id="playerSeek"></i>
       <i id="playerClock"></i>
       <button type="button" class="icon-button" id="playerSubtitles" title="字幕" aria-label="字幕" aria-pressed="false"><svg><use href="#i-subtitles"/></svg></button>
-      <button type="button" class="player-speed" id="playerSpeed" title="播放速度" aria-haspopup="menu"></button>
+      <button type="button" class="player-speed" id="playerSpeed" title="速度、反复和睡前定时" aria-haspopup="menu"></button>
       <button type="button" class="icon-button" id="playerClose" title="结束播放" aria-label="结束播放"><svg><use href="#i-close"/></svg></button>
     </div>
   </main>
@@ -1053,6 +1061,7 @@
   <script src="/ui/way.js"></script>
   <script src="/ui/site.js"></script>
   <script src="/ui/collect.js"></script>
+  <script src="/ui/wording.js"></script>
   <script src="/ui/front.js"></script>
   <script src="/ui/schedule.js"></script>
   <script src="/ui/app.js"></script>

@@ -37,7 +37,7 @@ DATABASES = {
     "blog-rss.sqlite3": ("blog_entries", "blog_deliveries"),
     "telegram-deliveries.sqlite3": ("deliveries",),
 }
-LISTS = ("reader.json", "favorites.json", "reminders.json", "meets.json")
+LISTS = ("reader.json", "favorites.json", "wording.json", "reminders.json", "meets.json")
 # Where a config holds something that only belongs to one computer.
 SECRETS = (
     ("watch", "translation", "api_key"),
@@ -416,8 +416,10 @@ def add_lists(
         return both[::-1] if source_leads else both
 
     atomic_write_json(state / "reader.json", merged_reader(*sides("reader.json", {})))
-    right, other = sides("favorites.json", {})
-    atomic_write_json(state / "favorites.json", other | right)
+    for name in ("favorites.json", "wording.json"):
+        right, other = sides(name, {})
+        if right or other:
+            atomic_write_json(state / name, other | right)
     right, other = sides("reminders.json", [])
     reminders = {item["id"]: item for item in [*other, *right] if isinstance(item, dict) and item.get("id")}
     atomic_write_json(state / "reminders.json", list(reminders.values()))

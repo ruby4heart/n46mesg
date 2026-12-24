@@ -29,6 +29,7 @@ NAMES = {
     "favorites.json": "收藏",
     "meets.json": "咪咕力 repo",
     "reminders.json": "提醒",
+    "wording.json": "固定译法",
     "blog-rss.sqlite3": "博客和新闻",
     "qq-bot.sqlite3": "QQ 机器人",
     "watch-state.json": "接收进度",

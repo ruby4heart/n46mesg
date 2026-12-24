@@ -15,6 +15,7 @@ from urllib.request import Request, urlopen
 from PIL import Image
 
 import server
+from history import History
 from library import MessageLibrary
 from nogizaka_downloader import Archive, DownloadError
 
@@ -252,6 +253,20 @@ class MessageLibraryTests(LibraryCase):
         self.save(archive, 1, moment(hours=1), text="こんばんは")  # edited, so outdated
         saved = json.loads((archive.metadata_dir / "1.json").read_text(encoding="utf-8"))
         self.assertNotIn("translation_zh", saved)
+
+    def test_a_corrected_translation_is_kept_wherever_the_message_is(self):
+        archive = self.archive()
+        self.save(archive, 1, moment(hours=1), text="おはよう")
+        History(archive.root).add([
+            {"id": 2, "type": "text", "text": "おやすみ", "published_at": "2024-05-01T00:00:00Z", "updated_at": "2024-05-01T00:00:00Z"}
+        ])
+        for number in (1, 2):
+            self.library.translate("nogizaka", 1, number, lambda text: "机器写的")
+            self.library.keep_translation("nogizaka", 1, number, "自己写的")
+            _, message = self.library.find("nogizaka", 1, number)
+            self.assertEqual(message["translation_zh"], "自己写的")
+        with self.assertRaises(DownloadError):
+            self.library.keep_translation("nogizaka", 1, 3, "没有这条")
 
     def test_profile_pictures_outlive_their_signed_address(self):
         archive = self.archive()

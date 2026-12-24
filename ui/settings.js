@@ -311,7 +311,7 @@ function drawTranslation() {
   const ready = Boolean(saved.api_key_configured);
   $("translateMessages").checked = ready && saved.enabled;
   $("translateMessages").disabled = !ready;
-  $("translateChoices").hidden = !ready;
+  $("translateChoices").hidden = $("wordGroup").hidden = !ready;
   $("forgetKeyBtn").disabled = !ready && !localStorage.getItem(getActiveProvider().keyStorage);
   const same = saved.provider === getActiveProviderId();
   els.openaiKey.placeholder = ready && same ? "已保存，留空就不改" : "sk-...";
@@ -618,6 +618,7 @@ async function refreshSettings() {
   renderQq(qq);
   renderReceiving();
   drawTranslation();
+  await refreshWords();
   drawRunning();
   drawSettingsList();
   await refreshPlaces();
@@ -682,6 +683,7 @@ function connectSettings() {
     void saveTranslation({ enabled: $("translateMessages").checked }).then(() => toast("已保存")).catch((error) => toast(error.message, "error"));
   });
   on("forgetKeyBtn", () => void forgetTranslation());
+  $("wordForm").replaceChildren(wordFields("添加").row);
 
   on("forwardTo", (event) => { if (event.target.dataset.to) showForward(event.target.dataset.to); });
   $("telegramBotToken").value = localStorage.getItem(TELEGRAM_BOT_TOKEN_STORAGE) || "";

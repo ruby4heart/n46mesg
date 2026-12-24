@@ -23,6 +23,7 @@ from urllib.parse import quote, urljoin, urlparse
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 
+import wording
 from history import JAPAN
 from site_sources import (
     DEFAULT_SERVER,
@@ -703,6 +704,7 @@ class BlogTranslator:
         ]
         system = (
             MESSAGE_STYLE_TRANSLATION_RULES
+            + wording.BOOK.rule("\n".join(f"{item['title']}\n{item['body']}" for item in compact))
             + "[IMAGE_1] 等图片占位符必须原样保留并单独成行。\n"
             "member 必须从输入原样复制，不得翻译或改写。\n"
             '只输出 JSON：{"posts":[{"id":"...","member":"...","titleZh":"...","bodyZh":"..."}]}。'
