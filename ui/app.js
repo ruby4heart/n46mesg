@@ -1622,7 +1622,8 @@ async function start() {
   }
   renderReceiving();
   goTo(app.page); /* the first page, or the one chosen while this was going on */
-  if (needsGuide()) openGuide();
+  const back = await meetOldData().catch(() => false);
+  if (!back && needsGuide()) openGuide();
   await followNotice();
   $("splash").classList.add("done");
   window.setInterval(() => {

@@ -20,7 +20,8 @@ import time
 import webbrowser
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from http import HTTPStatus
@@ -33,7 +34,7 @@ from urllib.request import Request, getproxies, urlopen
 
 import autostart
 import backup
-from app_paths import DATA_ROOT, RESOURCE_ROOT
+from app_paths import DATA_ROOT, RESOURCE_ROOT, program_folder
 from birthdays import next_birthdays
 from browser_login import BrowserLoginError
 from clipboard import Clipboard
@@ -57,6 +58,7 @@ from nogizaka_downloader import (
 )
 from organizer import Organizer
 from names import plain_name
+from old_data import OldData
 from official_schedule import OfficialSchedule, calendar_file, is_told
 from meets import Meets, is_meeting, short_event, split_talk
 from portraits import Portraits
@@ -113,7 +115,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.12.1"
+APP_VERSION = "1.13.0"
 DOWNLOAD_ROOT = ROOT / "downloads"
 LOCAL_CONFIG_PATH = ROOT / "config.local.json"
 TOKEN_VAULT = TokenVault(ROOT / "state" / "message-tokens.dpapi.json")
@@ -3952,6 +3954,17 @@ BIRTHDAYS = BirthdayNotice()
 BACKUP_LOCK = threading.Lock()
 
 
+@contextmanager
+def lists_held() -> Iterator[None]:
+    """Nothing else changes what the user has read, marked and noted."""
+    with LIBRARY.reader.lock, LIBRARY.favorites.lock, REMINDERS.lock, MEETS.lock, CONFIG_WRITE_LOCK:
+        yield
+        LIBRARY.favorites.forget()
+
+
+OLD_DATA = OldData(ROOT, program_folder(), lists_held)
+
+
 def backup_config(there: dict[str, Any]) -> list[str]:
     """Take over the settings of a backup; gives back what has to be connected again."""
     with CONFIG_WRITE_LOCK:
@@ -4498,6 +4511,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
             elif parsed.path == "/api/app/startup":
                 self._json(HTTPStatus.OK, startup_status())
+            elif parsed.path == "/api/old-data":
+                self._json(HTTPStatus.OK, OLD_DATA.status())
             elif parsed.path == "/api/backup":
                 self._json(HTTPStatus.OK, backup.size(ROOT))
             elif parsed.path == "/api/backup/file":
@@ -5068,6 +5083,19 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == "/api/app/copy":
                 name = CLIPBOARD.copy(chosen_media(body), str(body.get("name") or ""))
                 self._json(HTTPStatus.OK, {"name": name})
+            elif parsed.path == "/api/old-data/search":
+                if folder := str(body.get("folder") or ""):
+                    OLD_DATA.choose(Path(folder))
+                else:
+                    OLD_DATA.search(thorough=True)
+                self._json(HTTPStatus.OK, OLD_DATA.status())
+            elif parsed.path == "/api/old-data/bring":
+                get_blog_manager()  # makes sure that its tables exist
+                OLD_DATA.bring([str(place) for place in body.get("places") or []])
+                self._json(HTTPStatus.OK, OLD_DATA.status())
+            elif parsed.path == "/api/old-data/leave":
+                OLD_DATA.leave()
+                self._json(HTTPStatus.OK, OLD_DATA.status())
             elif parsed.path == "/api/app/show":
                 if SHOW_WINDOW is None:
                     self._error(HTTPStatus.CONFLICT, "当前没有桌面窗口")

@@ -75,6 +75,12 @@ def is_enabled() -> bool:
     return bool(_read(RUN_KEY, APP_NAME)) and not _switched_off("Run", APP_NAME)
 
 
+def registered() -> str:
+    """The program that starts with Windows now, whichever copy that is."""
+    entry = _read(RUN_KEY, APP_NAME) if supported() else None
+    return entry.split('"')[1] if isinstance(entry, str) and entry.count('"') >= 2 else ""
+
+
 def set_enabled(enabled: bool) -> None:
     if not supported():
         raise OSError("只有 Windows 支持开机自动启动")
@@ -98,9 +104,8 @@ def repair(*, take_over: bool = False) -> None:
         if _old_link().exists() and not _switched_off("StartupFolder", OLD_LINK):
             set_enabled(True)
             return
-        registered = _read(RUN_KEY, APP_NAME)
-        if isinstance(registered, str) and registered.count('"') >= 2:
-            if take_over or not Path(registered.split('"')[1]).exists():
+        if program := registered():
+            if take_over or not Path(program).exists():
                 _write_command()
     except OSError as exc:
         print(f"无法更新开机启动项：{exc}")

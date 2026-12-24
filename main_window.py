@@ -68,6 +68,10 @@ class DesktopApi:
         if os.name == "nt":
             os.startfile(DATA_ROOT)
 
+    def choose_folder(self) -> str:
+        chosen = self._app.window.create_file_dialog(self._app.webview.FileDialog.FOLDER)
+        return str(chosen[0]) if chosen else ""
+
     def show_saved_file(self) -> None:
         if os.name == "nt" and self._app.saved_file:
             # Explorer only understands this exact form, with quotes around the path.

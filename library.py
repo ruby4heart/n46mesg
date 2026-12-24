@@ -330,6 +330,31 @@ class MessageLibrary:
                     seen.add(int(match[1]))
                     yield service, int(match[1]), Path(entry.path)
 
+    def holdings(self) -> dict[str, Any]:
+        """How many messages there are and from whom, without reading all of them."""
+        count, members, newest = 0, [], ""
+        for service_id, group_id, root in self._directories():
+            history = History(root)
+            found = {message["id"]: message for month in history.stamps() for message in history.read(month)}
+            try:
+                single = {entry.name[:-5] for entry in os.scandir(root / "metadata") if entry.name.endswith(".json")}
+            except OSError:
+                single = set()
+            single = {int(name) for name in single if name.isdigit()} - found.keys()
+            if not found and not single:
+                continue
+            count += len(found) + len(single)
+            members.append(self.names(service_id).get(group_id) or f"成员 {group_id}")
+            moments = [str(message.get("published_at") or "") for message in found.values()]
+            if single:
+                try:
+                    latest = load_json(root / "metadata" / f"{max(single)}.json")
+                    moments.append(str(latest.get("published_at") or ""))
+                except (OSError, ValueError, AttributeError):
+                    pass
+            newest = max([newest, *moments])
+        return {"messages": count, "members": members, "newest": newest}
+
     def names(self, service_id: str) -> dict[int, str]:
         """The members with local messages, without reading these."""
         found = {}

@@ -13,6 +13,7 @@ SITE = (ROOT / "ui" / "site.js").read_text(encoding="utf-8")
 WIDGETS = (ROOT / "ui" / "widgets.js").read_text(encoding="utf-8")
 SETTINGS = (ROOT / "ui" / "settings.js").read_text(encoding="utf-8")
 GUIDE = (ROOT / "ui" / "guide.js").read_text(encoding="utf-8")
+OLD_DATA = (ROOT / "ui" / "olddata.js").read_text(encoding="utf-8")
 STYLE = (ROOT / "ui" / "app.css").read_text(encoding="utf-8")
 
 
@@ -299,7 +300,7 @@ class ManagementPanelTests(unittest.TestCase):
             self.assertEqual(sorted(re.findall(r'data-tab="(\w+)"', buttons)), sorted(panels))
 
     def test_nothing_falls_back_to_browser_dialogs(self):
-        for source in (TOOLS, APP, DAYS, WIDGETS, SITE, SETTINGS, GUIDE):
+        for source in (TOOLS, APP, DAYS, WIDGETS, SITE, SETTINGS, GUIDE, OLD_DATA):
             self.assertNotRegex(source, r"(?<![\w.])(?:window\.)?(?:alert|confirm|prompt)\(")
 
     def test_no_control_opens_a_popup_drawn_by_the_browser(self):
@@ -309,7 +310,7 @@ class ManagementPanelTests(unittest.TestCase):
             self.assertNotIn("<datalist", page)
 
     def test_archived_text_is_never_inserted_as_markup(self):
-        self.assertNotIn("innerHTML", APP + DAYS + WIDGETS + SITE + SETTINGS + GUIDE)
+        self.assertNotIn("innerHTML", APP + DAYS + WIDGETS + SITE + SETTINGS + GUIDE + OLD_DATA)
 
 
 class BlogRssUiTests(unittest.TestCase):

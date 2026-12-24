@@ -498,13 +498,17 @@ class SingleInstanceTests(unittest.TestCase):
         calls.start.assert_called_once()
         calls.repair.assert_called_once_with(take_over=False)
 
-    def test_new_folder_without_messages_is_pointed_out(self):
-        with tempfile.TemporaryDirectory() as directory:
-            config = Path(directory) / "config.local.json"
-            with patch.object(server, "LOCAL_CONFIG_PATH", config):
-                self.assertIn("还没有你的消息", background.older_copy_text("1.10.0"))
-                config.write_text("{}")
-                self.assertNotIn("还没有你的消息", background.older_copy_text("1.10.0"))
+    def test_quitting_the_older_version_is_said_to_lose_nothing(self):
+        self.assertIn("新版会自己找到", background.older_copy_text("1.10.0"))
+
+    def test_another_copy_takes_over_after_old_data_was_brought(self):
+        with patch.object(background, "WindowProcess") as window:
+            app = background.BackgroundApp("http://127.0.0.1:1/")
+            for is_open, wanted in ((True, []), (False, ["--minimized"])):
+                window.return_value.is_open = is_open
+                app.start_again()
+                self.assertEqual(app.again, wanted)
+            self.assertTrue(app.stopped.is_set())
 
     def test_occupied_port_is_reported(self):
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
@@ -539,24 +543,20 @@ class LogTests(unittest.TestCase):
 
 
 class DataLocationTests(unittest.TestCase):
-    def test_only_the_portable_program_keeps_data_beside_the_exe(self):
+    def test_every_copy_uses_the_same_folder(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             with (
-                patch.dict(
-                    "os.environ",
-                    {"LOCALAPPDATA": str(root / "local"), "SAKAMICHIMSG_HOME": ""},
-                ),
+                patch.dict("os.environ", {"LOCALAPPDATA": str(root / "local"), "SAKAMICHIMSG_HOME": ""}),
                 patch.object(app_paths.sys, "frozen", True, create=True),
-                patch.object(app_paths.sys, "executable", str(root / "sakamichimsg.exe")),
             ):
-                self.assertEqual(app_paths.data_root(), root)
-                with patch.object(app_paths, "_is_writable", return_value=False):
-                    self.assertEqual(app_paths.data_root(), root / "local" / "sakamichimsg")
-                (root / app_paths.UNINSTALLER).touch()
-                self.assertEqual(app_paths.data_root(), root / "local" / "sakamichimsg")
-                (root / "state").mkdir()
-                self.assertEqual(app_paths.data_root(), root)
+                for folder in ("1.12.1", "1.13.0"):
+                    (root / folder / "state").mkdir(parents=True)
+                    with patch.object(app_paths.sys, "executable", str(root / folder / "sakamichimsg.exe")):
+                        self.assertEqual(app_paths.data_root(), root / "local" / "sakamichimsg")
+                        self.assertEqual(app_paths.program_folder(), root / folder)
+                with patch.dict("os.environ", {"SAKAMICHIMSG_HOME": str(root / "chosen")}):
+                    self.assertEqual(app_paths.data_root(), root / "chosen")
 
 
 if __name__ == "__main__":

@@ -21,8 +21,9 @@ from typing import Any, Callable
 from urllib.request import ProxyHandler, Request, build_opener
 
 import autostart
+import old_data
 import server
-from app_paths import APP_NAME
+from app_paths import APP_NAME, DATA_ROOT
 from desktop_common import ICON_PATH, SHOW_AGAIN, ask_to_retry, redirect_output, show_error
 from library import fill_nickname
 
@@ -93,16 +94,11 @@ def is_older(version: str, than: str) -> bool:
 
 def older_copy_text(version: str) -> str:
     """What to do about an older version, whose window would open instead of this one."""
-    text = (
+    return (
         f"旧版 {version} 还在后台运行，要先退出它，才能打开 {server.APP_VERSION}。\n\n"
-        "请右键屏幕右下角的托盘图标（可能收在“^”里），选“退出”，然后点“重试”。"
+        "请右键屏幕右下角的托盘图标（可能收在“^”里），选“退出”，然后点“重试”。\n\n"
+        "以前的消息和设置不会丢，新版会自己找到它们。"
     )
-    if not server.LOCAL_CONFIG_PATH.exists():  # never connected from here
-        text += (
-            "\n\n新版的位置还没有你的消息和设置。想接着用原来的，新版要放在旧版的文件夹里："
-            "免安装版把全部文件复制过去覆盖，安装版在安装时选那个文件夹。"
-        )
-    return text
 
 
 def notification_text(messages: list[dict[str, Any]]) -> str:
@@ -135,11 +131,14 @@ class WindowProcess:
         self.lock = threading.Lock()
         self.process: subprocess.Popen[bytes] | None = None
 
+    @staticmethod
+    def program() -> list[str]:
+        if getattr(sys, "frozen", False):
+            return [sys.executable]
+        return [sys.executable, str(Path(__file__).with_name("desktop.py"))]
+
     def command(self) -> list[str]:
-        program = [sys.executable]
-        if not getattr(sys, "frozen", False):
-            program.append(str(Path(__file__).with_name("desktop.py")))
-        return [*program, "--window", self.url]
+        return [*self.program(), "--window", self.url]
 
     @property
     def is_open(self) -> bool:
@@ -196,6 +195,8 @@ class BackgroundApp:
         self.window = WindowProcess(url, self._on_window_closed)
         self.tray: Any = None
         self.stopped = threading.Event()
+        # What the next copy is started with, if this one makes way for it.
+        self.again: list[str] | None = None
         # Where a click on the last notification leads.
         self.place: dict[str, Any] | None = None
         self.noticed_at = -NOTICES_APART
@@ -304,6 +305,16 @@ class BackgroundApp:
         server.NEXT_PLACE = self.place
         self.show()
 
+    def tell_about_old_data(self) -> None:
+        """While the window is open, the page tells it."""
+        if not self.window.is_open:
+            self.notify("找到了以前版本的消息和设置，点这里带过来。", place=HOME)
+
+    def start_again(self) -> None:
+        """Everything that was read from the data at the start is out of date."""
+        self.again = [] if self.window.is_open else ["--minimized"]
+        self.quit()
+
     def quit(self) -> None:
         self.stopped.set()
         if self.tray is not None:
@@ -326,6 +337,7 @@ def run(port: int | None, *, start_hidden: bool) -> int:
     redirect_output()
     give_way(start_hidden)
     autostart.repair(take_over=replaces_older)
+    old_data.settle(DATA_ROOT)
     try:
         service.start(watch=True)
     except server.ServiceStartError as exc:
@@ -339,10 +351,17 @@ def run(port: int | None, *, start_hidden: bool) -> int:
     watcher.sign_in_needed = app.ask_to_sign_in
     articles = server.get_blog_manager()
     articles.new_articles = server.announce_articles
+    server.OLD_DATA.start_again, server.OLD_DATA.found = app.start_again, app.tell_about_old_data
+    if getattr(sys, "frozen", False):
+        server.OLD_DATA.begin()
     try:
         app.run(start_hidden=start_hidden)
     finally:
         server.SHOW_WINDOW = server.DESKTOP_NOTICE = None
         watcher.new_messages = watcher.sign_in_needed = articles.new_articles = None
         service.stop()
+    if app.again is not None:
+        # Otherwise the new process takes itself for a part of this one.
+        fresh = os.environ | {"PYINSTALLER_RESET_ENVIRONMENT": "1"}
+        subprocess.Popen([*app.window.program(), *app.again], env=fresh)
     return 0

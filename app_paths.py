@@ -4,21 +4,10 @@ from __future__ import annotations
 
 import os
 import sys
-import tempfile
 from pathlib import Path
 
 
 APP_NAME = "sakamichimsg"
-UNINSTALLER = "uninstall.exe"  # written by packaging/installer.nsi
-
-
-def _is_writable(directory: Path) -> bool:
-    # os.access() ignores Windows ACLs, so try a real write.
-    try:
-        with tempfile.TemporaryFile(dir=directory):
-            return True
-    except OSError:
-        return False
 
 
 def resource_root() -> Path:
@@ -30,21 +19,21 @@ def resource_root() -> Path:
 def data_root() -> Path:
     """Directory holding config.local.json, state/ and downloads/.
 
-    The portable program keeps its data beside the executable, where earlier
-    versions kept it.  The installed one, recognised by its uninstaller, uses
-    the local application data, which updates and uninstalling leave alone.
+    One place for every copy of the program, wherever it was unpacked.  Up to
+    version 1.12.1 the portable one kept its data beside the executable, so
+    that each new folder started empty; old_data.py finds what is there.
     """
     override = os.environ.get("SAKAMICHIMSG_HOME", "").strip()
     if override:
         return Path(override).expanduser().resolve()
     if not getattr(sys, "frozen", False):
         return Path(__file__).resolve().parent
-    portable = Path(sys.executable).resolve().parent
-    # Installing over a portable copy must not make its data disappear.
-    installed = (portable / UNINSTALLER).exists() and not (portable / "state").is_dir()
-    if not installed and _is_writable(portable):
-        return portable
     return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / APP_NAME
+
+
+def program_folder() -> Path:
+    """Where the program itself is, and where earlier versions kept their data."""
+    return Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
 
 RESOURCE_ROOT = resource_root()

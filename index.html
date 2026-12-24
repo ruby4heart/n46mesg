@@ -766,8 +766,12 @@
                 <span class="setting-name">备份<small id="backupState">消息、收藏和设置存成一个文件，不包括登录和 API Key</small></span>
                 <span class="with-unit"><button class="btn secondary" id="backupRestore" type="button">从备份恢复</button><button class="btn" id="backupSave" type="button">备份</button></span>
               </div>
+              <div class="setting">
+                <span class="setting-name">以前的数据<small>换了文件夹、消息不见了时，从旧版那里带过来</small></span>
+                <button class="btn secondary" id="findOldData" type="button">查找</button>
+              </div>
               <div class="setting" id="folderSetting" hidden>
-                <span class="setting-name">保存位置<small>所有内容都只在这台电脑上</small></span>
+                <span class="setting-name">保存位置<small id="dataFolder">所有内容都只在这台电脑上</small></span>
                 <button class="btn secondary" id="openDataFolder" type="button">打开文件夹</button>
               </div>
             </div>
@@ -850,6 +854,7 @@
   <script src="/ui/tools.js"></script>
   <script src="/ui/settings.js"></script>
   <script src="/ui/guide.js"></script>
+  <script src="/ui/olddata.js"></script>
   <script src="/ui/qq.js"></script>
   <script src="/ui/days.js"></script>
   <script src="/ui/timeline.js"></script>

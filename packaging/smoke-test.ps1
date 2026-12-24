@@ -90,6 +90,45 @@ if ($reported) { $reported | Out-String | Write-Host; throw "The program reporte
 
 # The window has to go away with the background, even if that crashed.
 Wait-Until { (Get-Running).Count -eq 0 } 20 "The window stayed without its background"
+
+# What a portable copy of an earlier version has left in its own folder is found and brought here.
+$old = Join-Path $env:USERPROFILE "Downloads\sakamichimsg-old\sakamichimsg"
+$null = New-Item -ItemType Directory (Split-Path $old)
+# The web view lets go of its files a little later.
+Wait-Until { try { Move-Item $data $old -ErrorAction Stop; $true } catch { $false } } 30 "The data folder is still in use"
+Remove-Item (Join-Path $old "state\old-data.json") -ErrorAction SilentlyContinue  # there once it has looked
+$member = Join-Path $old "downloads\nogizaka\group-901"
+$null = New-Item -ItemType Directory (Join-Path $member "metadata"), (Join-Path $member "media")
+[IO.File]::WriteAllText((Join-Path $member "group.json"), '{"id": 901, "name": "Test"}')
+[IO.File]::WriteAllText((Join-Path $member "metadata\1.json"), '{"id": 1, "type": "picture", "text": "hello", "published_at": "2026-01-02T03:04:05Z"}')
+[IO.File]::WriteAllText((Join-Path $member "media\1_file.jpg"), "picture")
+$profileMark = Join-Path $old "state\webview\EBWebView\Default\Local Storage\brought.txt"
+[IO.File]::WriteAllText($profileMark, "the look and the nickname")
+$site = "http://127.0.0.1:5173"
+function Get-Old { try { Invoke-RestMethod "$site/api/old-data" } catch { $null } }
+$first = Start-Process $exe -PassThru
+try {
+    Wait-Until { (Get-Old).offered -gt 0 } 90 "The data of the earlier version was not found"
+    $found = (Get-Old).places | Where-Object wanted
+    Write-Host "Found: $($found | ConvertTo-Json -Compress)"
+    Wait-Until { (Get-Running).Count -ge 2 } 30 "The window did not open"
+    $null = Invoke-RestMethod "$site/api/old-data/bring" -Method Post -ContentType "application/json" -Body (@{ places = @($found.id) } | ConvertTo-Json)
+    Wait-Until { $first.Refresh(); $first.HasExited } 90 "The program did not make way for a new start"
+    Wait-Until { try { (Invoke-RestMethod "$site/api/library").members.count -eq 1 } catch { $false } } 60 "The messages did not arrive"
+    Wait-Until { (Get-Running).Count -ge 2 -and ((Get-Running) | Where-Object MainWindowTitle) } 60 "The window did not come back"
+    if (-not (Test-Path (Join-Path $data "state\webview\EBWebView\Default\Local Storage\brought.txt"))) { throw "The profile of the window was not brought" }
+    if (-not (Test-Path (Join-Path $member "metadata\1.json"))) { throw "The old folder was changed" }
+    $links = @(fsutil hardlink list (Join-Path $data "downloads\nogizaka\group-901\media\1_file.jpg"))
+    if ($links.Count -ne 2) { throw "The picture takes up its room twice: $links" }
+    Start-Sleep -Seconds 5
+} finally {
+    if (Test-Path $log) { Get-Content -Encoding utf8 $log | Write-Host }
+    Get-Running | Stop-Process -Force -ErrorAction SilentlyContinue
+}
+$reported = Select-String "WebView2 initialization failed|Traceback|无法|没有带过来" $log -Encoding utf8 -Context 0, 12
+if ($reported) { $reported | Out-String | Write-Host; throw "Bringing the old data reported a problem" }
+Wait-Until { (Get-Running).Count -eq 0 } 20 "The program did not end"
+Remove-Item -Recurse -Force (Split-Path $old)
 $speech = New-Item -ItemType Directory (Join-Path $data "speech")
 Set-Content (Join-Path $speech "model.onnx") "downloaded"
 Start-Process (Join-Path $program "uninstall.exe") "/S" -Wait

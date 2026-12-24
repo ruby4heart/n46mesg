@@ -736,6 +736,7 @@ function connectSettings() {
     press($("appearance"), "look", chosenLook());
   });
   on("nickname", () => setNickname($("nickname").value), "input");
+  on("findOldData", () => void busy($("findOldData"), searchOldData));
   on("backupSave", () => void busy($("backupSave"), saveBackup));
   on("backupRestore", () => $("backupFile").click());
   on("backupFile", () => {
