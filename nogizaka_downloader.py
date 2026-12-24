@@ -373,6 +373,14 @@ class ApiClient:
         messages = decoded.get("messages") if isinstance(decoded, dict) else None
         return [item for item in messages or [] if isinstance(item, dict)]
 
+    def letters(self, count: int, **since: str) -> list[dict[str, Any]]:
+        """What the user has written to the member, the latest first."""
+        query = urlencode({"count": count, **since})
+        decoded = self._get_json(f"{self.service.api_base}/groups/{self.config.group_id}/letters?{query}", "寄出的信")
+        if isinstance(decoded, dict):
+            decoded = decoded.get("letters")
+        return [item for item in decoded or [] if isinstance(item, dict)]
+
     def groups(self, organization_id: int = 1) -> list[dict[str, Any]]:
         url = (
             f"{self.service.api_base}/groups?"

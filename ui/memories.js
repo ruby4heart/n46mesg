@@ -387,14 +387,16 @@ function drawFootprint(data) {
 async function drawPortraits(box, member) {
   const { found } = await localApi(`/api/blog/portraits?${new URLSearchParams({ member: member.name })}`);
   if (!found || !box.isConnected) return;
+  const look = (id, ...inside) => h("button", { type: "button", "aria-label": "放大看", onclick: () => void openLooks(member.name, id) }, inside);
   const year = memories.year;
   const photos = found.photos.map((photo, index, all) => ({ ...photo, until: all[index + 1]?.since || "" }))
     .filter(({ since, until }) => !year || since.slice(0, 4) <= year && (!until || until.slice(0, 4) >= year));
   if (!photos.length) return;
   box.replaceChildren(
-    h("header", {}, h("h3", {}, "公式照"), h("p", {}, photos.length > 1 ? `换过 ${photos.length - 1} 次` : "从现在起，每次更换都会记在这里")),
+    h("header", {}, h("h3", {}, "公式照"), h("p", {}, photos.length > 1 ? `换过 ${photos.length - 1} 次` : "从现在起，每次更换都会记在这里"),
+      h("button", { type: "button", class: "link", onclick: () => void openLooks(member.name) }, "看历代公式照")),
     h("div", { class: "portraits" }, photos.map(({ id, since }, index) => h("figure", {},
-      h("img", { src: `/api/blog/portrait?${new URLSearchParams({ service: found.service, id })}`, alt: "", loading: "lazy" }),
+      look(id, h("img", { src: `/api/blog/portrait?${new URLSearchParams({ service: found.service, id })}`, alt: "", loading: "lazy" })),
       h("figcaption", {}, index === photos.length - 1 && !year ? h("b", {}, "现在") : null, `${since.slice(0, 7).replace("-", ".")} 起`)))));
   box.hidden = false;
   box.querySelector(".portraits").scrollLeft = 1e6;

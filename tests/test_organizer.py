@@ -88,7 +88,7 @@ class Site:
             return {"messages": page, "queried_at": "2024-07-01T00:00:00Z"}
 
         return SimpleNamespace(
-            groups=groups, timeline=timeline, past_messages=past_messages, download=self.download,
+            groups=groups, timeline=timeline, past_messages=past_messages, download=self.download, letters=lambda count: [],
             members=lambda: [{"id": 7, "name": f"成员{group_id}"}], config=SimpleNamespace(count=3),
         )
 

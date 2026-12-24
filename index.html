@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/ui/app.css">
   <link rel="stylesheet" href="/ui/splash.css">
   <link rel="stylesheet" href="/ui/card.css">
+  <link rel="stylesheet" href="/ui/looks.css">
 </head>
 <body data-world="nogizaka" data-page="home" spellcheck="false">
   <svg class="sprite" aria-hidden="true">
@@ -902,6 +903,26 @@
     </div>
     <button type="button" class="icon-button card-close" id="cardClose" title="关闭（Esc）" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
   </dialog>
+  <dialog class="looks" id="looks" aria-labelledby="looksName" tabindex="-1">
+    <div class="looks-left">
+      <div class="looks-stage" id="looksStage"></div>
+      <button type="button" class="icon-button looks-step before" id="looksEarlier" title="更早（←）" aria-label="更早"><svg><use href="#i-back"/></svg></button>
+      <button type="button" class="icon-button looks-step after" id="looksLater" title="更晚（→）" aria-label="更晚"><svg><use href="#i-next"/></svg></button>
+    </div>
+    <div class="looks-side">
+      <header>
+        <small id="looksGroup"></small>
+        <button type="button" class="looks-who" id="looksWho" title="看别的成员"><b id="looksName" lang="ja"></b><svg><use href="#i-next"/></svg></button>
+        <span class="looks-kana" id="looksKana" lang="ja"></span>
+        <p class="looks-now"><b id="looksWhen"></b><span id="looksCount"></span></p>
+      </header>
+      <div class="looks-photos" id="looksPhotos"><div class="looks-strip" id="looksStrip"></div></div>
+      <div class="looks-people" id="looksPeople" hidden><label class="search"><svg><use href="#i-search"/></svg><input type="search" id="looksFind" placeholder="找名字，毕业的成员也在" aria-label="找名字"></label><div id="looksNames"></div></div>
+      <div class="looks-more" id="looksMore"></div>
+      <div class="actions"><button type="button" class="btn" id="looksSave">保存这张</button><button type="button" class="btn secondary" id="looksSheet">全部做成一张图</button></div>
+    </div>
+    <button type="button" class="icon-button card-close" id="looksClose" title="关闭（Esc）" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
+  </dialog>
   <dialog class="poster" id="poster" aria-labelledby="posterTitle" tabindex="-1">
     <div class="poster-stage" id="posterStage"><canvas id="posterCanvas" tabindex="0" aria-label="壁纸预览，拖动照片调整位置，滚轮缩放"></canvas></div>
     <div class="poster-side">
@@ -936,11 +957,13 @@
   <script src="/ui/olddata.js"></script>
   <script src="/ui/folder.js"></script>
   <script src="/ui/card.js"></script>
+  <script src="/ui/portraits.js"></script>
   <script src="/ui/poster.js"></script>
   <script src="/ui/qq.js"></script>
   <script src="/ui/days.js"></script>
   <script src="/ui/timeline.js"></script>
   <script src="/ui/letter.js"></script>
+  <script src="/ui/mail.js"></script>
   <script src="/ui/memories.js"></script>
   <script src="/ui/review.js"></script>
   <script src="/ui/pictures.js"></script>

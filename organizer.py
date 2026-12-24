@@ -20,6 +20,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
+import letters
 from history import READING, History, day_end, day_start, japan_day
 from library import MessageLibrary
 from memories import favorite_key
@@ -429,6 +430,7 @@ class Organizer:
         self._introduce(service_id, group, history.root)
         self._progress(job, group, "")
         self._read_before(job, service_id, group, history, again=again)
+        self._read_letters(job, service_id, group, history.root)
         known = str(history.state().get("cursor") or "")
         start = BEGINNING if again or not known else max(
             BEGINNING, format_timestamp(parse_timestamp(known) - OVERLAP), key=parse_timestamp
@@ -458,6 +460,15 @@ class Organizer:
             messages = []
         self._count(job, "saved", self._keep(service_id, history, messages))
         history.save_state(subscribed=began)
+
+    def _read_letters(self, job: dict[str, Any], service_id: str, group: dict[str, Any], root: Path) -> None:
+        """What the user wrote to the member; the messages do not depend on it."""
+        try:
+            self._patiently(
+                job, service_id, int(group["id"]), lambda client: letters.collect(client, root), patience=()
+            )
+        except DownloadError as exc:
+            print(f"没有读到寄给{group['name']}的信：{exc}")
 
     def _introduce(self, service_id: str, group: dict[str, Any], root: Path) -> None:
         """Name and picture, without which the member would only be a number."""
@@ -518,6 +529,7 @@ class Organizer:
         history = History(self._root(service_id, int(group["id"])))
         self._introduce(service_id, group, history.root)
         self._read_before(job, service_id, group, history, again=True)
+        self._read_letters(job, service_id, group, history.root)
         start = format_timestamp(day_start(first))
         if not [page for page in self._read(job, service_id, group, history, start) if page.is_cut]:
             self._complete_since(history, first)

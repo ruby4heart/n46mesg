@@ -6,17 +6,20 @@ the program collects the photos, each with the time it was in use:
 * Hinatazaka gives every new photo an address of its own, and the old ones stay
   on its server.  assets/portraits.json lists the addresses known so far.
 * Nogizaka puts a new photo in place of the old one.  What has been replaced is
-  only found in the web archive, if a copy was made at that time.
+  only found in the web archive, if a copy was made at that time.  Until January
+  2022 the photos of its old site were at an address made of the member's name.
 * From now on the program looks once a day and keeps every photo itself.
 """
 
 from __future__ import annotations
 
+import hashlib
 import html
 import io
 import json
 import re
 import threading
+import time
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from email.message import Message
@@ -24,6 +27,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Callable
 from urllib.error import HTTPError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from app_paths import RESOURCE_ROOT
@@ -46,6 +50,10 @@ PROFILES = {
 }
 GENERATION = re.compile(r"\s*([一二三四五六七八九1-9])期生\s*")
 ARCHIVE = "https://web.archive.org/web/{0:%Y%m%d%H%M%S}id_/{1}"
+# Every copy the archive has of one address, with a digest of what was there.
+COPIES = "https://web.archive.org/cdx/search/cdx?"
+OLD_SITE = "img.nogizaka46.com/www/member/img/{0}_prof.jpg"
+BETWEEN_COPIES = 2.5  # seconds; the archive shuts out whoever asks for too much at once
 KNOWN = "assets/portraits.json"
 ADDRESS = re.compile(r"(?:nogizaka46\.com/images/46|hinatazaka46\.com/images/14)/([0-9a-f]{3})/([0-9a-f]{29})\b")
 LOOK_AGAIN = timedelta(days=1)
@@ -166,6 +174,55 @@ def choose(photos: list[Photo], when: datetime) -> tuple[Photo, bool]:
     return photos[best], not distance(best)
 
 
+# "さいとう あすか" was saitouasuka there: every kana as it is typed, long vowels included.
+_KANA = dict(zip(
+    "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん"
+    "がぎぐげござじずぜぞだぢづでどばびぶべぼぱぴぷぺぽ",
+    "a i u e o ka ki ku ke ko sa shi su se so ta chi tsu te to na ni nu ne no ha hi fu he ho ma mi mu me mo "
+    "ya yu yo ra ri ru re ro wa wo n ga gi gu ge go za ji zu ze zo da ji zu de do ba bi bu be bo pa pi pu pe po".split(),
+))
+_OWN_SPELLING = {"くりすてぃー": "christie"}
+
+
+def old_site_name(kana: str) -> str:
+    """What the old site of Nogizaka called a member in its addresses, "" if that cannot be told."""
+    word = "".join(chr(ord(sign) - 0x60) if "ァ" <= sign <= "ヶ" else sign for sign in kana if not sign.isspace())
+    for special, spelled in _OWN_SPELLING.items():
+        word = word.replace(special, spelled)
+    out, twice = "", False
+    for index, sign in enumerate(word):
+        if sign in "ゃゅょ":
+            out = (out[:-1] if out.endswith(("shi", "chi", "ji")) else f"{out[:-1]}y") + "auo"["ゃゅょ".index(sign)]
+        elif sign == "っ":
+            twice = True
+        elif sign in _KANA or sign.isascii():
+            letters = _KANA.get(sign, sign)
+            out, twice = out + (letters[0] if twice else "") + letters, False
+        else:
+            return ""
+    return out
+
+
+def _look_of(data: bytes) -> bytes:
+    from PIL import Image
+
+    with Image.open(io.BytesIO(data)) as picture:
+        return picture.convert("L").resize((12, 15)).tobytes()
+
+
+def _height(data: bytes) -> int:
+    from PIL import Image
+
+    with Image.open(io.BytesIO(data)) as picture:
+        return picture.height
+
+
+def same_picture(one: bytes, other: bytes) -> bool:
+    """The same photo is saved anew now and then, a little larger or smaller."""
+    pairs = list(zip(_look_of(one), _look_of(other)))
+    return sum(abs(first - second) for first, second in pairs) / len(pairs) < 3
+
+
 def _small(data: bytes) -> bytes:
     from PIL import Image, ImageOps
 
@@ -201,11 +258,15 @@ class Portraits:
         self.lock = threading.RLock()
         self.pauses: dict[str, datetime] = {}  # what did not answer, and when to ask again
         self.checking: dict[str, threading.Lock] = {}  # one for each member
+        self.traces: dict[str, dict[str, Any]] = {}  # looking for all old photos of a member
+        self.rest = BETWEEN_COPIES
         with (RESOURCE_ROOT / KNOWN).open(encoding="utf-8") as file:
-            self.known = {
-                plain_name(name): [Photo(key, moment(since), moment(seen)) for since, seen, key in rows]
-                for name, rows in json.load(file).items()
-            }
+            table = json.load(file)
+        self.known_names = {plain_name(name): name for name in table}
+        self.known = {
+            plain_name(name): [Photo(key, moment(since), moment(seen)) for since, seen, key in rows]
+            for name, rows in table.items()
+        }
 
     # ---------- what is known ----------
 
@@ -359,6 +420,101 @@ class Portraits:
                 self._note(member, replace(older[-1], seen=max(older[-1].seen, photo.seen)) if older else photo)
             self._write(service, index)
 
+    # ---------- everything the archive has of one member ----------
+
+    def _addresses(self, name: str, person: dict[str, Any]) -> list[str]:
+        """Where the photo of a member of Nogizaka was over the years."""
+        old = old_site_name(str(person.get("kana") or ""))
+        key = str(person.get("key") or "")
+        return [
+            *([OLD_SITE.format(old)] if old else []),
+            *([PICTURES["nogizaka"].format(key[:3], key[3:])] if key else []),
+        ]
+
+    def trace(self, name: str) -> dict[str, Any]:
+        """Start to look for every photo Nogizaka has replaced; the answer is how far it is."""
+        name = plain_name(name)
+        with self.lock:
+            running = self.traces.get(name)
+            if running and running["state"] == "running":
+                return running
+            state = self.traces[name] = {"state": "running", "done": 0, "total": 0, "found": 0}
+        threading.Thread(target=self._trace, args=(name, state), name="sakamichimsg-portraits", daemon=True).start()
+        return state
+
+    def _trace(self, name: str, state: dict[str, Any]) -> None:
+        try:
+            person = self.look("nogizaka")["members"].get(name)
+            if not person:
+                raise ValueError("官网的名单里没有这位成员")
+            copies = [
+                (moment_of, address, digest, last)
+                for address in self._addresses(name, person)
+                for digest, (moment_of, last) in self._copies(address).items()
+            ]
+            known = {row.get("digest") for row in person["photos"]}
+            copies = sorted(copy for copy in copies if copy[2] not in known)
+            state["total"] = len(copies)
+            for first, address, digest, last in copies:
+                state["found"] += self._take_copy(name, address, digest, first, last)
+                state["done"] += 1
+            with self.lock:
+                index = self._index("nogizaka")
+                index["members"][name]["traced"] = self.now().isoformat()
+                self._write("nogizaka", index)
+            state["state"] = "done"
+        except (OSError, ValueError) as exc:
+            words = str(exc) if type(exc) is ValueError and str(exc)[:1] > "\u3000" else ""
+            state.update(state="failed", trouble=words or "网页存档（web.archive.org）现在连不上，过一会儿再试")
+
+    def _copies(self, address: str) -> dict[str, tuple[datetime, datetime]]:
+        """When each picture was at this address, by its digest: the first and the last copy."""
+        question = {"url": address, "output": "json", "fl": "timestamp,digest", "filter": "statuscode:200", "limit": "3000"}
+        rows = json.loads(self.fetcher(COPIES + urlencode(question), timeout=60)[0] or b"[]")
+        found: dict[str, tuple[datetime, datetime]] = {}
+        for stamp, digest in rows[1:]:
+            when = datetime.strptime(stamp, "%Y%m%d%H%M%S").replace(tzinfo=UTC)
+            first, last = found.get(digest, (when, when))
+            found[digest] = (min(first, when), max(last, when))
+        return found
+
+    def _take_copy(self, name: str, address: str, digest: str, first: datetime, last: datetime) -> bool:
+        """Keep one picture of the archive; False if it is one that is here already."""
+        time.sleep(self.rest)
+        try:
+            data, headers = self.fetcher(ARCHIVE.format(first, address), timeout=40)
+            small = _small(data)
+        except HTTPError as exc:
+            if exc.code == 404:
+                return False
+            raise
+        except (SyntaxError, ValueError):  # something else than a picture was kept
+            return False
+        begun = min(moment(headers["X-Archive-Orig-Last-Modified"]) or first, first)
+        key = key_of(address) or hashlib.md5(digest.encode("ascii"), usedforsecurity=False).hexdigest()
+        with self.lock:
+            index = self._index("nogizaka")
+            member = index["members"][name]
+            rows = member.setdefault("photos", [])
+            for row in rows:
+                path = self._file("nogizaka", Photo(row["key"], moment(row["since"]), first).id)
+                if path.is_file() and same_picture(path.read_bytes(), small):
+                    # Seen once more, at another address or in another size.
+                    row["seen"] = max(moment(row["seen"]), last).isoformat()
+                    row.setdefault("digest", digest)
+                    if _height(small) > _height(path.read_bytes()):
+                        path.write_bytes(small)
+                    self._write("nogizaka", index)
+                    return False
+            # Not from before the last time its predecessor was seen.
+            before = [moment(row["seen"]) for row in rows if moment(row["seen"]) <= first]
+            photo = Photo(key, max([begun, *before]), last)
+            self._save("nogizaka", photo.id, data)
+            if self._note(member, photo):
+                rows[-1]["digest"] = digest
+            self._write("nogizaka", index)
+            return True
+
     # ---------- questions ----------
 
     def of(self, member: str, published: str, link: str = "", *, search: bool = False) -> dict[str, Any] | None:
@@ -397,15 +553,24 @@ class Portraits:
                 "photos": [
                     {"id": photo.id, "since": japan_day(photo.since.isoformat())} for photo in photos
                 ],
+                # What else there may be to find, and how far the search for it is.
+                "traceable": service == "nogizaka" and bool(person.get("name")),
+                "traced": japan_day(str(person.get("traced") or "")), "trace": self.traces.get(name),
             }
         return None
 
     def people(self, service: str) -> list[dict[str, Any]]:
         """Everybody in the list of the site; those who left come last."""
+        members = self.look(service)["members"]
         found = [
             {"name": person["name"], "kana": person.get("kana", ""), "active": bool(person.get("active"))}
-            for person in self.look(service)["members"].values() if person.get("name")
+            for person in members.values() if person.get("name")
         ]
+        if service == "hinatazaka":  # its list only has those of today
+            found += [
+                {"name": name, "kana": "", "active": False}
+                for plain, name in self.known_names.items() if not members.get(plain, {}).get("name")
+            ]
         return sorted(found, key=lambda person: (not person["active"], person["kana"]))
 
     def file(self, service: str, photo_id: str) -> Path | None:

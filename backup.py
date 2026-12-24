@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Callable, Iterable
 
+import letters
 from history import SUFFIX, History
 from library import SPOKEN
 from meets import merged as merged_meets
@@ -50,11 +51,12 @@ GROUP_FILE = re.compile(r"downloads/(nogizaka|hinatazaka)/group-\d+/")
 GROUP_MEDIA = re.compile(r"downloads/(?:nogizaka|hinatazaka)/group-\d+/media/")
 BLOG_PICTURE = re.compile(r"downloads/blog/.+\.(?:png|jpe?g|webp|gif)", re.IGNORECASE)
 PORTRAIT_INDEX = re.compile(r"downloads/portraits/[a-z]+\.json")
+LETTERS = re.compile(r"downloads/(?:nogizaka|hinatazaka)/group-\d+/letters\.json")
 SUBTITLES = re.compile(rf"downloads/(?:nogizaka|hinatazaka)/group-\d+/{re.escape(SPOKEN)}")
 SMALL_PICTURE = 400_000  # bytes; what the program makes smaller itself stays below
 UNFINISHED = (".part", ".tmp", ".damaged")
 # Always replaced as a whole and never changed, so that two folders can share them.
-SHARED = re.compile(r"downloads/(?:[a-z]+/)?group-\d+/(?:media|metadata|small)/|speech/")
+SHARED = re.compile(r"downloads/(?:[a-z]+/)?group-\d+/(?:media|metadata|small|letters)/|speech/")
 # The first versions had no folder for each site.
 FIRST_LAYOUT = re.compile(r"downloads/(?=group-\d+/)")
 
@@ -363,6 +365,8 @@ def _add_file(root: Path, source: PackedSource | FolderSource, name: str, added:
     elif PORTRAIT_INDEX.fullmatch(name) and target.is_file():
         both = merged_index(_saved(target, {}), json.loads(source.read(name)))
         atomic_write_json(target, both)
+    elif LETTERS.fullmatch(name) and target.is_file():
+        atomic_write_json(target, letters.merged(_saved(target, {}), json.loads(source.read(name))))
     elif SUBTITLES.fullmatch(name) and target.is_file():
         atomic_write_json(target, json.loads(source.read(name)) | _saved(target, {}))
     elif not target.exists():

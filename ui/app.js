@@ -560,6 +560,7 @@ async function openChat(member, messageId = 0, goingOn = false) {
   renderMembers();
   drawFetching();
   void drawRuler();
+  void readMail(app.chat);
   const from = messageId || (goingOn && member.first_unread);
   await loadTimeline(from ? { around: from } : {});
   if (goingOn) letterOf(from)?.scrollIntoView({ block: "start" });
@@ -704,7 +705,7 @@ function drawTimeline() {
   } else if (!chat.hasOlder) {
     nodes.push(h("p", { class: "timeline-note" }, chat.query ? "以上是全部结果" : "本机保存的最早一条"));
   }
-  nodes.push(...chat.messages.map((message) => letterNode(message, chat)));
+  nodes.push(...withMail(chat, (message) => letterNode(message, chat)));
   timeline.replaceChildren(...nodes);
   $("toLatest").hidden = !chat.hasNewer;
   offerNext();
@@ -1075,7 +1076,8 @@ function openViewer(items, index) {
     : message.type === "video" ? film(message) : soundBar(message.file_url);
   showInStage(node);
   drawHeart($("viewerHeart"), message.favorite);
-  $("viewerWallpaper").hidden = message.type !== "photo";
+  $("viewerHeart").hidden = Boolean(message.sent);
+  $("viewerWallpaper").hidden = message.type !== "photo" || Boolean(message.sent);
   $("viewerSlides").disabled = items.length < 2;
   $("viewerLocate").hidden = Boolean(message.article);
   $("viewerCaption").replaceChildren(
@@ -1187,6 +1189,7 @@ async function copyMedia(message) {
 }
 
 function saveMedia(message) {
+  if (message.sent) return saveMail(message.sent);
   const name = mediaName(message);
   if (message.article) {
     saveFile(siteUrl("picture", { id: message.article, n: message.number, original: 1 }), `${name}.jpg`);
@@ -1324,6 +1327,7 @@ function chatMenu() {
     { label: "按日期查找", run: () => openDaysOf(member, tokyo(messages.at(-1)?.published_at || Date.now()).day) },
     { label: "挑几条做成图片", checked: app.picking, run: () => (app.picking ? stopPicking() : startPicking()) },
     { label: "写信草稿…", run: () => void writeLetter(member) },
+    ...mailChoice(),
     "-",
     ...memberMenu(member).slice(3)
   ];
@@ -1334,6 +1338,7 @@ function describeTarget(target) {
   if (app.viewer) {
     const message = app.viewer.items[app.viewer.index];
     const { supported, can_restore: changed } = app.wallpaper;
+    if (message.sent) return [{ label: "保存图片", run: () => saveMail(message.sent) }, "-", { label: "关闭", key: "Esc", run: leaveViewer }];
     return [
       { ...favoriteMenu(message), key: "F" }, ...mediaMenu(message),
       message.type === "photo" && { label: "做壁纸…", run: () => void openPoster({ message }) },
@@ -1358,6 +1363,8 @@ function describeTarget(target) {
   }
   const shelf = target.closest(".page-blog, .page-news")?.dataset.page;
   if (shelf) return target.closest(".reader.open") ? articleMenu(site[shelf].article) : shelfMenu(site[shelf]);
+  const sent = target.closest("[data-mail]");
+  if (sent && !app.picking) return mailMenu(sent.dataset.mail);
   const letter = target.closest(".letter[data-message]");
   if (letter && !app.picking) return letterMenu(messageOf(letter.dataset.message));
   const tile = target.closest(".tile[data-message]");
@@ -1480,7 +1487,7 @@ function connectKeys() {
       if (event.target.matches?.("input")) return;
       if (event.key === "ArrowLeft") stepViewer(-1);
       else if (event.key === "ArrowRight") stepViewer(1);
-      else if (event.key.toLowerCase() === "f") void toggleFavorite(app.viewer.items[app.viewer.index]);
+      else if (event.key.toLowerCase() === "f" && !$("viewerHeart").hidden) void toggleFavorite(app.viewer.items[app.viewer.index]);
       else if (event.key === " " && !event.target.closest?.("button")) setSlides(!app.viewer.slides);
       else return;
       event.preventDefault();
@@ -1592,6 +1599,7 @@ function connectEvents() {
   connectSettings();
   connectPlaces();
   connectCard();
+  connectLooks();
   connectPoster();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) markChatRead(); });
 }

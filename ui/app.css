@@ -639,6 +639,18 @@ input[type="checkbox"]:checked::after {
 @keyframes beat { 40% { transform: scale(1.28); } }
 .letter .dots { height: 22px; padding: 0 4px; border-radius: 6px; }
 .letter .dots:hover { background: var(--msg-soft); color: var(--msg-ink); }
+/* What the user wrote: smaller and on the other side, the messages stay as they are. */
+.mail { width: min(514px, 100%); margin: 0 auto 42px; font-family: var(--official-preview-font-stack); zoom: 1.15; }
+.mail:last-child { margin-bottom: 0; }
+.mail-head { display: flex; justify-content: flex-end; gap: 12px; color: var(--msg-time); font-size: 13px; line-height: 1.6; }
+.mail-sheet { position: relative; display: grid; gap: 12px; width: fit-content; max-width: 316px; margin: 4px 0 0 auto; padding: 12px; border-radius: 4px; background: var(--tint); color: var(--ink); font-size: 13px; line-height: 23px; }
+.mail-sheet::after { position: absolute; top: 0; right: -10px; border-top: 10px solid var(--tint); border-right: 10px solid transparent; content: ""; }
+.mail-sheet.plain { padding: 14px 20px 15px; }
+.mail-sheet button { display: block; justify-self: center; }
+.mail-sheet img { display: block; min-width: 150px; max-width: 100%; min-height: 150px; max-height: 250px; border-radius: 3px; background: var(--none); object-fit: contain; }
+.mail-sheet p { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 9; -webkit-box-orient: vertical; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mail-sheet:not(.plain) p { padding: 0 6px 2px; -webkit-line-clamp: 4; }
+.picking .mail { opacity: .45; pointer-events: none; }
 .letter.found .bubble { box-shadow: 0 0 0 2px var(--accent); }
 .letter p + p { margin-top: 23px; }
 .letter .bubble.audio { width: auto; height: auto; }

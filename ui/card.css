@@ -18,6 +18,10 @@
 .card-photo::before { background: linear-gradient(90deg, var(--shell), var(--slope-near)); opacity: .5; clip-path: polygon(0 58%, 100% 0, 100% 100%, 0 100%); }
 .card-photo::after { background: linear-gradient(90deg, var(--shell-top), var(--shell)); opacity: .62; clip-path: polygon(0 88%, 100% 48%, 100% 100%, 0 100%); }
 
+.card-looks { position: absolute; z-index: 2; left: 16px; bottom: 16px; display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 0 12px 0 9px; border-radius: 15px; background: rgb(255 255 255 / .9); color: #4c3d57; font-size: 12px; font-weight: 500; animation: fade-in .4s .2s backwards; }
+.card-looks:hover { background: #fff; }
+.card-looks svg { width: 15px; height: 15px; }
+
 .card-words { display: flex; flex-direction: column; gap: 18px; min-width: 0; padding: 30px 30px 24px 14px; }
 .card-who { display: grid; gap: 2px; padding-right: 34px; }
 .card-who small { color: var(--accent); font-size: 12px; font-weight: 600; letter-spacing: .08em; }

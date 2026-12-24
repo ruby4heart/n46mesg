@@ -41,6 +41,7 @@ from browser_login import BrowserLoginError
 from clipboard import Clipboard
 from connections import open_url
 from history import JAPAN, japan_day
+from letters import LetterBox
 from library import MessageLibrary, fill_nickname, message_kind
 from nogizaka_downloader import (
     SERVICE_PROFILES,
@@ -3555,6 +3556,14 @@ ORGANIZER = Organizer(
 )
 
 
+def letters_client(service_id: str, group_id: int) -> ApiClient | None:
+    token = SESSION.account(service_id)[0]
+    return ApiClient(make_config(token, group_id, None, service_id)) if token else None
+
+
+LETTERS = LetterBox(archive_root, letters_client)
+
+
 WALLPAPER = Wallpaper(ROOT / "state" / "wallpaper")
 CLIPBOARD = Clipboard(ROOT / "state" / "clipboard")
 
@@ -4507,6 +4516,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, SESSION.status())
             elif parsed.path == "/api/library":
                 self._json(HTTPStatus.OK, library_overview())
+            elif parsed.path in {"/api/library/letters", "/api/library/letter"}:
+                params = parse_qs(parsed.query)
+                service_id = get_service_profile(params.get("service", [""])[0]).service_id
+                group_id = int(params.get("group", ["0"])[0])
+                if parsed.path == "/api/library/letter":
+                    self._send_file(LETTERS.file(service_id, group_id, int(params.get("id", ["0"])[0])), max_age=86400)
+                    return
+                ask = LETTERS.look if params.get("fresh") else LETTERS.kept
+                self._json(HTTPStatus.OK, {"letters": ask(service_id, group_id)})
             elif parsed.path == "/api/library/messages":
                 self._json(HTTPStatus.OK, library_messages(parse_qs(parsed.query)))
             elif parsed.path == "/api/library/calendar":
@@ -4859,6 +4877,8 @@ class Handler(BaseHTTPRequestHandler):
                 entry_id = str(body.get("id") or "")
                 get_blog_manager().translate(entry_id)
                 self._json(HTTPStatus.OK, site_article(entry_id))
+            elif parsed.path == "/api/blog/portraits/trace":
+                self._json(HTTPStatus.OK, {"trace": PORTRAITS.trace(str(body.get("member") or ""))})
             elif parsed.path == "/api/site/older":
                 service = service_of(site_source(f"{body.get('service')}:blog"))
                 self._json(HTTPStatus.OK, get_blog_manager().fetch_older(service, str(body.get("name") or "")))

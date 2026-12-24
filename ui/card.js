@@ -43,7 +43,8 @@ async function showProfile(member, mine) {
   if (!mine()) return;
   photo.className = "card-portrait";
   photo.alt = "";
-  $("cardPhoto").append(photo);
+  $("cardPhoto").append(photo, h("button", { type: "button", class: "card-looks", onclick: () => void openLooks(member.name) },
+    icon("history"), found.photos.length > 1 ? `历代公式照 ${found.photos.length} 张` : "历代公式照"));
 }
 
 async function showNewest(member, mine) {

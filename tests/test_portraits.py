@@ -5,13 +5,15 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from email.message import Message
 from pathlib import Path
+from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlsplit
 
 from PIL import Image
 
 import portraits
 from backup import read_in, write
-from portraits import Portraits, key_of, read_list
+from portraits import Portraits, key_of, old_site_name, read_list, same_picture
 
 
 OLD, NEW = "0a1" + "b" * 29, "0a2" + "c" * 29
@@ -56,6 +58,7 @@ class Site:
     def __init__(self):
         self.now = datetime(2026, 11, 1, 3, tzinfo=UTC)
         self.pages = {}
+        self.copies = {}
         self.asked = []
         self.offline = False
 
@@ -69,6 +72,9 @@ class Site:
         self.asked.append(url)
         if self.offline:
             raise URLError("offline")
+        if url.startswith(portraits.COPIES):
+            copies = self.copies.get(parse_qs(urlsplit(url).query)["url"][0], [])
+            return json.dumps([["timestamp", "digest"], *copies] if copies else []).encode(), Message()
         found = next((page for address, page in self.pages.items() if url == address), None)
         if not found:
             raise HTTPError(url, 404, "not found", Message(), None)
@@ -210,6 +216,84 @@ class PortraitTests(unittest.TestCase):
         for day in ("2025-05-01", "2025-05-02", "2025-05-01"):
             self.ask(published=f"{day}T00:00:00Z", search=True)
         self.assertEqual(sum("archive" in url for url in self.site.asked), 1)
+
+    def drawing(self, number, size=(200, 250)):
+        """Pictures that are not alike, as solid colours nearly are."""
+        image = Image.new("L", (12, 15))
+        image.putdata([(number * 37 + index * (number + 3) * 11) % 256 for index in range(180)])
+        buffer = io.BytesIO()
+        image.resize(size, Image.Resampling.NEAREST).convert("RGB").save(buffer, "JPEG", quality=95)
+        return buffer.getvalue()
+
+    def trace(self, name="池田 瑛紗"):
+        self.portraits.rest = 0
+        state = self.portraits.trace(name)
+        until = monotonic() + 10
+        while state["state"] == "running" and monotonic() < until:
+            sleep(0.01)
+        return state
+
+    def test_everything_the_archive_has_of_a_member(self):
+        old, now = "img.nogizaka46.com/www/member/img/iketateresa_prof.jpg".replace("iketa", "ikeda"), f"{NOGIZAKA}{OLD[:3]}/{OLD[3:]}.jpg"
+        self.site.pages[now] = (self.drawing(4, (790, 1000)), datetime(2026, 10, 25, 9, tzinfo=UTC), {})
+        self.site.copies = {
+            old: [["20120930031341", "AAA"], ["20130601000000", "AAA"], ["20150426150217", "BBB"], ["20210617155659", "CCC"]],
+            now: [["20220301000000", "DDD"], ["20230101000000", "EEE"], ["20261101000000", "FFF"]],
+        }
+        for stamp, address, number, size, changed in (
+            ("20120930031341", old, 1, (200, 250), "Tue, 01 May 2012 00:00:00 GMT"),
+            ("20150426150217", old, 2, (200, 250), None),
+            ("20210617155659", old, 3, (200, 250), "Mon, 01 Mar 2021 00:00:00 GMT"),
+            ("20220301000000", now, 3, (790, 1000), None),  # the same one, larger, on the new site
+            ("20230101000000", now, 5, (790, 1000), "Sat, 01 Jan 2011 00:00:00 GMT"),  # which cannot be
+            ("20261101000000", now, 4, (790, 1000), None),  # the one of today
+        ):
+            when = datetime.strptime(stamp, "%Y%m%d%H%M%S").replace(tzinfo=UTC)
+            self.site.put(portraits.ARCHIVE.format(when, address), self.drawing(number, size), **({"X_Archive_Orig_Last_Modified": changed} if changed else {}))
+        self.assertEqual((self.ask()["traceable"], self.ask()["traced"], self.ask()["trace"]), (True, "", None))
+        state = self.trace()
+        self.assertEqual(state, {"state": "done", "done": 6, "total": 6, "found": 4})
+        found = self.ask()
+        self.assertEqual([photo["since"] for photo in found["photos"]], ["2012-05-01", "2015-04-27", "2021-03-01", "2022-03-01", "2026-10-25"])
+        self.assertEqual(found["traced"], "2026-11-01")
+        with Image.open(self.portraits.file("nogizaka", found["photos"][2]["id"])) as photo:
+            self.assertEqual(photo.height, portraits.EDGE)  # the larger of the two copies
+        for photo in found["photos"]:
+            self.assertTrue(self.portraits.file("nogizaka", photo["id"]).is_file())
+        self.assertEqual(self.ask(published="2013-01-01T00:00:00Z")["chosen"][-8:], "20120501")
+        self.assertEqual(self.ask(published="2021-12-01T00:00:00Z")["chosen"][-8:], "20210301")
+        # Once more only asks for what is new.
+        asked = len(self.site.asked)
+        self.assertEqual(self.trace()["found"], 0)
+        self.assertLessEqual(len(self.site.asked) - asked, 3 + 2)
+
+    def test_archive_that_is_out_of_reach_says_so(self):
+        self.ask()
+        self.site.offline = True
+        state = self.trace()
+        self.assertEqual(state["state"], "failed")
+        self.assertIn("web.archive.org", state["trouble"])
+        self.assertEqual(self.ask()["traced"], "")
+        self.assertEqual(self.trace("谁也不是")["trouble"], "官网的名单里没有这位成员")
+
+    def test_names_of_the_old_site(self):
+        for kana, wanted in (
+            ("さいとう あすか", "saitouasuka"), ("おおぞの ももこ", "oozonomomoko"), ("しんうち まい", "shinuchimai"),
+            ("よしだ あやのクリスティー", "yoshidaayanochristie"), ("いとう じゅんな", "itoujunna"), ("せいみや レイ", "seimiyarei"),
+            ("ほった まっちゃ", "hottamatcha".replace("tch", "cch")), ("", ""), ("乃木坂", ""),
+        ):
+            self.assertEqual(old_site_name(kana), wanted)
+
+    def test_the_same_photo_in_another_size(self):
+        self.assertTrue(same_picture(self.drawing(1), self.drawing(1, (790, 1000))))
+        self.assertFalse(same_picture(self.drawing(1), self.drawing(2)))
+
+    def test_people_who_left_before_are_known_by_name(self):
+        self.portraits.known_names = {"佐佐木久美": "佐々木久美", "金村美玖": "金村美玖"}
+        self.assertEqual(
+            [(person["name"], person["active"]) for person in self.portraits.people("hinatazaka")],
+            [("金村 美玖", True), ("佐々木久美", False)],
+        )
 
     def test_backup_takes_the_photos_along(self):
         self.portraits.keep_all()
