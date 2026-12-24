@@ -132,6 +132,12 @@ def article_text(entry: dict[str, Any]) -> str:
     return str(entry.get("contentTextMarked") or entry.get("contentText") or "")
 
 
+def _spaces(entry: dict[str, Any]) -> list[int]:
+    """How many empty lines come before each paragraph and picture of article_text()."""
+    blocks = entry.get("contentBlocks") or []
+    return [block["gap"] for block in blocks] if all("gap" in block for block in blocks) else []
+
+
 def _search_text(source: str, entry: dict[str, Any], translation: dict[str, Any]) -> str:
     """Everything the user may look for, as plain_name() writes it."""
     parts = (
@@ -230,14 +236,19 @@ class ArticleStore:
         if row:
             known = _json(row["entry_json"], dict)
             # A server that cannot read the article itself only sends the title.
-            if article_text(entry) and (article_text(entry), title) != (article_text(known), known.get("title")):
+            if article_text(entry) and any(
+                of(entry) != of(known) for of in (article_text, _spaces, lambda one: one.get("title"))
+            ):
                 entry = entry | {"id": row["entry_id"]}
+                translation = _json(row["translation_json"], dict)
+                if translation.get("of") == _version(known) and _letters(entry) == _letters(known):
+                    translation["of"] = _version(entry)  # nothing to translate again
                 db.execute(
-                    "UPDATE blog_entries SET last_seen_at=?, entry_json=?, title=?, search=?,"
+                    "UPDATE blog_entries SET last_seen_at=?, entry_json=?, translation_json=?, title=?, search=?,"
                     " category=?, dates_json=? WHERE entry_id=?",
                     (
-                        now, json.dumps(entry, ensure_ascii=False, separators=(",", ":")), title,
-                        _search_text(source, entry, _json(row["translation_json"], dict)),
+                        now, json.dumps(entry, ensure_ascii=False, separators=(",", ":")),
+                        json.dumps(translation, ensure_ascii=False), title, _search_text(source, entry, translation),
                         category, json.dumps(dates, ensure_ascii=False), row["entry_id"],
                     ),
                 )
@@ -495,7 +506,7 @@ class ArticleManager:
         self.run_lock = threading.Lock()
         self.lock = threading.RLock()
         self.busy: dict[str, threading.Lock] = {}
-        self.downloads = threading.Semaphore(4)
+        self.downloads = threading.Semaphore(6)
         self.seen_pictures: OrderedDict[str, tuple[bytes, str]] = OrderedDict()
         self.answers: dict[str, dict[str, str]] = {}
         self.thread: threading.Thread | None = None
@@ -786,16 +797,18 @@ class ArticleManager:
 
     def _see(self, url: str) -> tuple[bytes, str]:
         """Pictures just looked at stay in memory for a while."""
-        with self.lock:
-            if url in self.seen_pictures:
-                self.seen_pictures.move_to_end(url)
-                return self.seen_pictures[url]
-        with self.downloads:
-            found = self.picture_fetcher(url)
-        with self.lock:
-            self.seen_pictures[url] = found
-            while sum(len(data) for data, _ in self.seen_pictures.values()) > SEEN_BYTES:
-                self.seen_pictures.popitem(last=False)
+        # The list and the article often want the same one at the same time.
+        with self._alone(url):
+            with self.lock:
+                if url in self.seen_pictures:
+                    self.seen_pictures.move_to_end(url)
+                    return self.seen_pictures[url]
+            with self.downloads:
+                found = self.picture_fetcher(url)
+            with self.lock:
+                self.seen_pictures[url] = found
+                while sum(len(data) for data, _ in self.seen_pictures.values()) > SEEN_BYTES:
+                    self.seen_pictures.popitem(last=False)
         return found
 
     def release(self) -> None:
@@ -826,19 +839,26 @@ class ArticleManager:
                 data, content_type = self._see(str(picture.get("url") or ""))
             except BlogRssError:
                 continue  # the text is worth keeping all the same
-            path = media / f"{index + 1:02d}{_suffix(content_type, str(picture.get('url')))}"
-            if pictures == "small":
-                try:
-                    data, path = shrink(data), path.with_suffix(".jpg")
-                except Exception:  # an animation or a drawing
-                    pass
-            temporary = path.with_suffix(".part")
-            temporary.write_bytes(data)
-            temporary.replace(path)
+            path = _write_picture(media, index, data, content_type, str(picture.get("url")), small=pictures == "small")
             if known and known != path:
                 known.unlink(missing_ok=True)
             kept[index] = path
         return kept
+
+    def _keep_seen(self, entry_id: str, index: int, picture: dict[str, Any], found: tuple[bytes, str]) -> None:
+        """What has been read once is here the next time, if the user keeps pictures at all."""
+        pictures = self.settings().pictures
+        if pictures == "online":
+            return
+        row = self.store.get(entry_id)
+        directory = self._directory(entry_id, _json(row["entry_json"], dict))
+        if index in self._kept(directory):
+            return
+        media = directory / "media"
+        media.mkdir(parents=True, exist_ok=True)
+        _write_picture(media, index, *found, str(picture.get("url") or ""), small=pictures == "small")
+        if not row["archive_directory"]:
+            self.store.set_archive(entry_id, directory)
 
     def keep(self, entry_id: str, *, original: bool = False) -> None:
         """Save the pictures of an article because the user asked for it."""
@@ -885,7 +905,9 @@ class ArticleManager:
         self.store.set_pages(entry_id, pages)
         return pages
 
-    def picture(self, entry_id: str, index: int, *, original: bool = False) -> Path | tuple[bytes, str]:
+    def picture(
+        self, entry_id: str, index: int, *, original: bool = False, reading: bool = False
+    ) -> Path | tuple[bytes, str]:
         """A picture to show: from this computer if possible, else from the site."""
         row = self.store.get(entry_id)
         kept = self._kept(Path(row["archive_directory"])).get(index) if row["archive_directory"] else None
@@ -895,11 +917,17 @@ class ArticleManager:
         if not 0 <= index < len(pictures):
             raise BlogRssError("没有这张照片")
         try:
-            return self._see(str(pictures[index].get("url") or ""))
+            found = self._see(str(pictures[index].get("url") or ""))
         except BlogRssError:
             if kept:
                 return kept  # better than nothing
             raise
+        if reading and not kept:
+            try:
+                self._keep_seen(entry_id, index, pictures[index], found)
+            except (BlogRssError, OSError) as exc:
+                print(f"没有存下博客照片：{exc}")
+        return found
 
     def kept_picture(self, entry_id: str) -> Path | None:
         directory = self.store.get(entry_id)["archive_directory"]
@@ -984,7 +1012,7 @@ class ArticleManager:
         images = {}
         for index in range(len(entry.get("images") or [])):
             url = local(kept[index]) if index in kept else ""
-            images[str(index + 1)] = url or f"/api/site/picture?id={quote(entry_id)}&n={index + 1}"
+            images[str(index + 1)] = url or f"/api/site/picture?id={quote(entry_id)}&n={index + 1}&reading=1"
         pages = sorted((directory / "rendered").glob("*.png")) if directory else []
         return self._card(row, names) | member_look(row["member_name"], service_of(row["source"])) | {
             "body": article_text(entry),
@@ -992,6 +1020,7 @@ class ArticleManager:
             "outdated": _outdated(entry, translation),
             "images": images,
             "kept": len(kept),
+            "gaps": _spaces(entry) if kind_of(row["source"]) == "blog" else [],
             "links": entry.get("links") or [],
             "dates": _json(row["dates_json"], list),
             "given_category": str(entry.get("category") or ""),
@@ -1073,6 +1102,10 @@ class ArticleManager:
         return sorted(found, key=lambda item: (item["day"], item["time"] or "99"))
 
 
+def _letters(entry: dict[str, Any]) -> str:
+    return "".join(article_text(entry).split())
+
+
 def _version(entry: dict[str, Any]) -> str:
     return hashlib.sha256(article_text(entry).encode("utf-8")).hexdigest()[:16]
 
@@ -1080,6 +1113,19 @@ def _version(entry: dict[str, Any]) -> str:
 def _outdated(entry: dict[str, Any], translation: dict[str, Any]) -> bool:
     """Whether the article has been changed since it was translated."""
     return bool(translation.get("of")) and translation["of"] != _version(entry)
+
+
+def _write_picture(media: Path, index: int, data: bytes, content_type: str, url: str, *, small: bool) -> Path:
+    path = media / f"{index + 1:02d}{_suffix(content_type, url)}"
+    if small:
+        try:
+            data, path = shrink(data), path.with_suffix(".jpg")
+        except Exception:  # an animation or a drawing
+            pass
+    temporary = path.with_suffix(f".{threading.get_ident()}.part")
+    temporary.write_bytes(data)
+    temporary.replace(path)
+    return path
 
 
 def _suffix(content_type: str, url: str) -> str:

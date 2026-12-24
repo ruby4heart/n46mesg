@@ -91,6 +91,24 @@ class NextPlaceTests(unittest.TestCase):
         self.assertIn("app.wallpaper.supported && {", function_body(APP, "mediaMenu"))
 
 
+class SlowPictureTests(unittest.TestCase):
+    """Six requests at a time are all a window has; pictures may not take them all."""
+
+    def test_pictures_of_the_official_sites_wait_in_line(self):
+        numbers = [int(re.search(rf"const {name} = (\d+)", SITE)[1]) for name in ("PICTURES_AT_ONCE", "THUMBS_AT_ONCE")]
+        self.assertLess(numbers[0], 6)
+        self.assertLess(numbers[1], numbers[0])
+        front = (ROOT / "ui" / "front.js").read_text(encoding="utf-8")
+        self.assertNotRegex(SITE + front, r'h\("img", \{[^}]*src:')
+        self.assertIn("sitePicture(preview", function_body(APP, "mediaTile"))
+
+    def test_a_photo_that_failed_can_be_asked_for_again(self):
+        self.assertIn("再试一次", function_body(SITE, "blogPhoto"))
+
+    def test_escape_leads_back_to_the_front(self):
+        self.assertIn("closeArticle(site[app.page])", function_body(APP, "connectKeys"))
+
+
 class QqPageTests(unittest.TestCase):
     def test_every_element_the_script_uses_is_on_the_page(self):
         script = (ROOT / "ui" / "qq.js").read_text(encoding="utf-8")

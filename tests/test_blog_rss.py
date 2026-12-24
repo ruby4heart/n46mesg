@@ -15,6 +15,7 @@ from blog_rss import (
     BlogTranslationSettings,
     BlogTranslator,
     fetch_feed,
+    fetch_remote_image,
     member_look,
     normalize_remote_url,
     parse_feed,
@@ -126,6 +127,20 @@ class BlogFeedTests(unittest.TestCase):
         self.assertEqual(entry["links"], [{"text": "こちら から", "url": "https://www.nogizaka46.com/s/n46/apply?x=1"}])
 
 
+    def test_the_empty_lines_of_the_author_are_counted(self):
+        content = (
+            "こんばんは<br>柚菜です<br><br><br>一行<img src='/1.jpg'><br>すぐ下<br><br><img src='/2.jpg'><br><br>"
+            "<div>地元で</div><div>手羽先<br></div><div>　</div><div><br></div><div>&nbsp;</div><div>おわり</div>"
+        )
+        entry = parse_feed(SAMPLE_RSS.replace("<p>第一段です。</p>", content), "https://rss.example.test/n", 10)["entries"][0]
+        found = [(block.get("text") or "photo", block["gap"]) for block in entry["contentBlocks"]]
+        self.assertEqual(found[:9], [
+            ("こんばんは\n柚菜です", 0), ("一行", 2), ("photo", 0), ("すぐ下", 0), ("photo", 1),
+            ("地元で", 1), ("手羽先", 0), ("おわり", 3), found[8],
+        ])
+        self.assertEqual(len(entry["contentTextMarked"].split("\n\n")), len(found))
+
+
 class FakeAnswer(io.BytesIO):
     def __init__(self, body, headers):
         super().__init__(body)
@@ -158,6 +173,30 @@ class FeedDownloadTests(unittest.TestCase):
 
         with patch("blog_rss.urlopen", refuse), self.assertRaisesRegex(BlogRssError, "访问密钥"):
             fetch_feed("https://rss.example.test/nogizaka46/blog")
+
+
+class PictureDownloadTests(unittest.TestCase):
+    def fetch(self, *answers):
+        with patch("blog_rss.urlopen", side_effect=answers) as opened:
+            try:
+                return fetch_remote_image("https://www.nogizaka46.com/1.jpg")
+            finally:
+                self.requests = opened.call_count
+
+    @staticmethod
+    def picture(body=b"whole", length=5):
+        return FakeAnswer(body, {"Content-Type": "image/jpeg", "Content-Length": str(length)})
+
+    def test_half_a_picture_is_not_taken_for_a_whole_one(self):
+        self.assertEqual(self.fetch(self.picture(b"wh"), self.picture()), (b"whole", "image/jpeg"))
+        with self.assertRaisesRegex(BlogRssError, "连接被断开"):
+            self.fetch(self.picture(b"wh"), self.picture(b"who"))
+
+    def test_a_connection_gets_a_second_chance_but_not_a_missing_picture(self):
+        self.assertEqual(self.fetch(TimeoutError(), self.picture())[0], b"whole")
+        with self.assertRaisesRegex(BlogRssError, "404"):
+            self.fetch(HTTPError("https://x", 404, "", {}, None), self.picture())
+        self.assertEqual(self.requests, 1)
 
 
 class MemberLookTests(unittest.TestCase):

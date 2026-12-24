@@ -2,8 +2,10 @@ import io
 import json
 import sqlite3
 import tempfile
+import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -188,6 +190,17 @@ class CheckTests(ArticleCase):
         self.check()
         self.assertEqual(self.manager.detail("blog-1")["body"], "全文 12月25日")
 
+    def test_empty_lines_that_become_known_change_nothing_else(self):
+        self.feeds["nogizaka:blog"] = [article(1, text="一\u00a0二")]
+        self.check()
+        self.manager.translate("blog-1")
+        self.assertEqual(self.manager.detail("blog-1")["gaps"], [])
+        blocks = [{"type": "text", "text": "一", "gap": 0}, {"type": "text", "text": "二", "gap": 4}]
+        self.feeds["nogizaka:blog"] = [article(1, text="一\n\n二") | {"contentBlocks": blocks}]
+        self.check()
+        found = self.manager.detail("blog-1")
+        self.assertEqual((found["gaps"], found["outdated"], found["title_zh"]), ([0, 4], False, "中文标题"))
+
     def test_a_changed_article_can_be_translated_again(self):
         self.feeds["nogizaka:blog"] = [article(1)]
         self.check()
@@ -228,12 +241,43 @@ class PictureTests(ArticleCase):
     def test_pictures_are_only_loaded_to_be_looked_at(self):
         self.assertEqual(self.loaded, [])
         detail = self.manager.detail("blog-1")
-        self.assertEqual(detail["images"]["2"], "/api/site/picture?id=blog-1&n=2")
+        self.assertEqual(detail["images"]["2"], "/api/site/picture?id=blog-1&n=2&reading=1")
         self.assertEqual(self.manager.picture("blog-1", 1), (PICTURE, "image/jpeg"))
         self.manager.picture("blog-1", 1)
         self.assertEqual(self.loaded, ["https://img.example.test/1/1.jpg"])
         with self.assertRaises(BlogRssError):
             self.manager.picture("blog-1", 2)
+
+    def test_a_picture_that_was_read_stays_on_this_computer(self):
+        self.feeds["nogizaka:blog"] = [article(1, days=9, images=2)]
+        self.check()
+        self.assertIsInstance(self.manager.picture("blog-1", 1, reading=True), tuple)
+        self.manager.release()
+        self.assertEqual(self.manager.picture("blog-1", 1, reading=True).name, "02.jpg")
+        self.assertEqual((len(self.loaded), self.manager.detail("blog-1")["kept"]), (1, 1))
+        self.section["pictures"] = "online"
+        self.manager.picture("blog-1", 0, reading=True)
+        self.assertEqual(self.manager.detail("blog-1")["kept"], 1)
+
+    def test_the_list_and_the_article_share_a_download(self):
+        self.feeds["nogizaka:blog"] = [article(1, days=9, images=1)]
+        self.check()
+        asked, answer = threading.Event(), threading.Event()
+
+        def slow(url):
+            self.loaded.append(url)
+            asked.set()
+            answer.wait(5)
+            return PICTURE, "image/jpeg"
+
+        self.manager.picture_fetcher = slow
+        with ThreadPoolExecutor(2) as pool:
+            thumb = pool.submit(self.manager.thumb, "blog-1")
+            self.assertTrue(asked.wait(5))
+            photo = pool.submit(self.manager.picture, "blog-1", 0)
+            answer.set()
+            self.assertEqual((photo.result(5)[0], thumb.result(5).is_file()), (PICTURE, True))
+        self.assertEqual(len(self.loaded), 1)
 
     def test_small_pictures_can_be_replaced_by_the_originals(self):
         self.manager.keep("blog-1")

@@ -1009,7 +1009,7 @@ function mediaTile(message, open) {
   }
   const preview = previewOf(message);
   return h("button", { type: "button", class: "tile", "data-message": message.id, onclick: open, "aria-label": `${memberName(message)?.name || ""} ${shortTime(message.published_at)}` },
-    preview ? h("img", { src: preview, alt: "", loading: "lazy" }) : null,
+    preview ? sitePicture(preview, FOR_LIST) : null,
     message.type === "video" ? h("span", { class: "mark" }, icon("play")) : null,
     message.favorite ? lovedMark() : null);
 }
@@ -1468,6 +1468,7 @@ function connectKeys() {
       if (app.viewer) leaveViewer();
       else if (app.picking) stopPicking();
       else if (site[app.page]?.kind && !$(`${app.page}SearchBox`).hidden) findInShelf(site[app.page], false);
+      else if (site[app.page]?.article) closeArticle(site[app.page]);
       else if (!$("findBar").hidden) findInChat(false);
       return;
     }

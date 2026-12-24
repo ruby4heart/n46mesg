@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -39,6 +40,7 @@ from site_sources import (
 UTC = timezone.utc
 MAX_RSS_BYTES = 8_000_000
 MAX_IMAGE_BYTES = 20_000_000
+IMAGE_SECONDS = 25  # without a sign of life from the site
 MAX_FEED_ENTRIES = 100
 MAX_ENTRY_IMAGES = 40
 MAX_ENTRY_LINKS = 40
@@ -249,6 +251,9 @@ def _read_limited(response: Any, limit: int, label: str) -> bytes:
     data = response.read(limit + 1)
     if len(data) > limit:
         raise BlogRssError(f"{label}超过大小限制")
+    # Python says nothing when the connection ends too early.
+    if declared.isdigit() and len(data) < int(declared):
+        raise ConnectionResetError(f"{label}没有传完")
     return data
 
 
@@ -265,7 +270,7 @@ def _unpacked(payload: bytes, encoding: str) -> bytes:
     return data
 
 
-def network_trouble(error: OSError) -> str:
+def network_trouble(error: OSError | HTTPException) -> str:
     """What to look at when a connection fails; the system only knows it in English."""
     reason = getattr(error, "reason", error)
     if isinstance(reason, ConnectionRefusedError):
@@ -276,7 +281,7 @@ def network_trouble(error: OSError) -> str:
         return "对方很久没有回答"
     if isinstance(reason, ssl.SSLError):
         return "加密连接失败，请检查该用 http 还是 https"
-    if isinstance(reason, ConnectionError):
+    if isinstance(reason, (ConnectionError, HTTPException)):
         return "连接被断开"
     return str(reason)
 
@@ -317,7 +322,7 @@ def fetch_feed(
         if exc.code == 404:
             raise BlogRssError("RSS 服务器上没有这个地址") from exc
         raise BlogRssError(f"RSS 服务器暂时读不到官网：HTTP {exc.code}") from exc
-    except OSError as exc:
+    except (OSError, HTTPException) as exc:
         raise BlogRssError(f"连不上 RSS 服务器：{network_trouble(exc)}") from exc
     # Some servers stamp every answer with the time and so never repeat themselves.
     digest = hashlib.sha256(re.sub(rb"<lastBuildDate>.*?</lastBuildDate>", b"", payload)).hexdigest()
@@ -330,8 +335,15 @@ def fetch_feed(
 
 
 class _ContentParser(HTMLParser):
+    """Paragraphs and pictures in their order.
+
+    "gap" says how many lines the author has left empty before each of them.
+    """
+
     BLOCK_TAGS = {"p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "table", "dl"}
     LINE_TAGS = {"tr", "dt", "dd"}
+    # What ends a line only if there is something on it; the second one also ends the paragraph.
+    NEW_LINE, NEW_PARAGRAPH = "\x1e", "\x1f"
 
     def __init__(self, base_url: str) -> None:
         super().__init__(convert_charrefs=True)
@@ -342,20 +354,39 @@ class _ContentParser(HTMLParser):
         self._text: list[str] = []
         self._link: tuple[str, int] | None = None
         self._ignored = 0
+        self._empty = 0  # lines since the last block
+        self._beside_picture = False
 
     def _flush(self) -> None:
         # Pasted pictures leave an "object replacement character" behind.
         text = re.sub(r"[ \t]+", " ", "".join(self._text).replace("\ufffc", ""))
-        text = re.sub(r"[ \u3000]*\n *", "\n", text)
-        text = re.sub(r"\n{3,}", "\n\n", text).strip()
         self._text.clear()
         if self._link:
             self._link = (self._link[0], 0)
-        if text:
-            for paragraph in re.split(r"\n{2,}", text):
-                cleaned = paragraph.strip()
-                if cleaned:
-                    self.blocks.append({"type": "text", "text": cleaned})
+        paragraph: list[str] = []
+        apart = True
+        # The pieces are a line, what ended it, the next line and so on.
+        pieces = [*re.split(f"([\n{self.NEW_LINE}{self.NEW_PARAGRAPH}])", text), ""]
+        for line, end in zip(pieces[::2], pieces[1::2]):
+            if line.strip():
+                if apart or self._empty:
+                    self._add_paragraph(paragraph)
+                    paragraph = []
+                    self.blocks.append({"type": "text", "text": "", "gap": self._empty})
+                paragraph.append(line.strip(" ").rstrip(" \u3000"))
+                self._empty, apart = 0, False
+            elif self._beside_picture and end:
+                pass  # the line with the picture ends here
+            elif end == "\n" or (end and line.strip(" ")):
+                self._empty += 1
+            if end:
+                self._beside_picture = False
+            apart = apart or end == self.NEW_PARAGRAPH
+        self._add_paragraph(paragraph)
+
+    def _add_paragraph(self, lines: list[str]) -> None:
+        if lines:
+            self.blocks[-1]["text"] = "\n".join(lines).strip()
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         lower = tag.lower()
@@ -365,6 +396,8 @@ class _ContentParser(HTMLParser):
         if self._ignored:
             return
         values = {key.lower(): value or "" for key, value in attrs}
+        if lower in self.BLOCK_TAGS or lower in self.LINE_TAGS:
+            self._text.append(self.NEW_LINE)
         if lower == "br":
             self._text.append("\n")
         elif lower == "li":
@@ -395,9 +428,10 @@ class _ContentParser(HTMLParser):
                         "marker": marker,
                     }
                     self.images.append(image)
-                    self.blocks.append(
-                        {"type": "image", "imageIndex": len(self.images) - 1, "marker": marker}
-                    )
+                    self.blocks.append({
+                        "type": "image", "imageIndex": len(self.images) - 1, "marker": marker, "gap": self._empty,
+                    })
+                    self._empty, self._beside_picture = 0, True
 
     def handle_endtag(self, tag: str) -> None:
         lower = tag.lower()
@@ -409,9 +443,9 @@ class _ContentParser(HTMLParser):
         if lower == "a":
             self._finish_link()
         elif lower in self.BLOCK_TAGS:
-            self._text.append("\n\n")
+            self._text.append(self.NEW_PARAGRAPH)
         elif lower in self.LINE_TAGS:
-            self._text.append("\n")
+            self._text.append(self.NEW_LINE)
         elif lower in {"td", "th"}:
             self._text.append("　")
 
@@ -434,7 +468,7 @@ class _ContentParser(HTMLParser):
     def handle_data(self, data: str) -> None:
         if not self._ignored:
             # Line breaks of the source mean nothing, <br> does.
-            self._text.append(re.sub(r"[ \r\n\t]+", " ", data))
+            self._text.append(re.sub(r"[ \r\n\t\x1e\x1f]+", " ", data))
 
     def finish(self) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
         self._flush()
@@ -526,7 +560,7 @@ def parse_feed(xml: str, feed_url: str, limit: int = MAX_FEED_ENTRIES) -> dict[s
                     "marker": marker,
                 }
             )
-            blocks.append({"type": "image", "imageIndex": len(images) - 1, "marker": marker})
+            blocks.append({"type": "image", "imageIndex": len(images) - 1, "marker": marker, "gap": 1})
         content_text = "\n\n".join(
             str(block.get("text", "")) for block in blocks if block.get("type") == "text"
         ).strip()
@@ -750,6 +784,18 @@ def _text_parts(text: str, limit: int = TRANSLATION_PART) -> list[str]:
 
 
 def fetch_remote_image(url: str) -> tuple[bytes, str]:
+    """A picture from the official site; a connection that breaks off gets a second chance."""
+    try:
+        return _fetch_image(url)
+    except (OSError, HTTPException):
+        pass
+    try:
+        return _fetch_image(url)
+    except (OSError, HTTPException) as exc:
+        raise BlogRssError(f"图片下载失败：{network_trouble(exc)}") from exc
+
+
+def _fetch_image(url: str) -> tuple[bytes, str]:
     normalized = normalize_remote_url(url)
     request = Request(
         normalized,
@@ -759,15 +805,13 @@ def fetch_remote_image(url: str) -> tuple[bytes, str]:
         },
     )
     try:
-        with urlopen(request, timeout=45) as response:
+        with urlopen(request, timeout=IMAGE_SECONDS) as response:
             content_type = str(response.headers.get("Content-Type", "application/octet-stream")).split(";", 1)[0]
             if not content_type.lower().startswith("image/"):
                 raise BlogRssError("图片地址没有返回图片")
             return _read_limited(response, MAX_IMAGE_BYTES, "图片"), content_type
     except HTTPError as exc:
         raise BlogRssError(f"图片下载失败：HTTP {exc.code}") from exc
-    except OSError as exc:
-        raise BlogRssError(f"图片下载失败：{network_trouble(exc)}") from exc
 
 
 def _safe_name(value: str, fallback: str = "blog") -> str:

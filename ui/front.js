@@ -22,11 +22,14 @@ function blogFront(shelf) {
   const [lead, ...rest] = pictured.slice(0, 7);
   if (!lead) return null;
   const draw = () => {
-    /* The large picture is read from the site first; the small one is here already. */
-    const picture = h("img", { src: thumbOf(lead), alt: "" });
-    const large = new Image();
-    large.onload = () => { picture.src = large.src; };
-    large.src = siteUrl("picture", { id: lead.entry_id, n: 1 });
+    /* The small picture first; the large one takes its place once it has been read. */
+    const small = siteUrl("thumb", { id: lead.entry_id });
+    const picture = sitePicture(small, FOR_LIST - 1, (arrived) => {
+      if (arrived) askPicture({
+        image: picture, url: siteUrl("picture", { id: lead.entry_id, n: 1 }), rank: FOR_LIST,
+        then: (better) => { if (!better) picture.src = small; }
+      });
+    });
     return [
       h("button", { type: "button", class: `headline ${lead.unread ? "fresh" : ""}`, "data-entry": lead.entry_id, onclick: () => void openArticle(lead.entry_id, "blog") },
         h("span", { class: "headline-picture" }, picture),

@@ -113,7 +113,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.12.0"
+APP_VERSION = "1.12.1"
 DOWNLOAD_ROOT = ROOT / "downloads"
 LOCAL_CONFIG_PATH = ROOT / "config.local.json"
 TOKEN_VAULT = TokenVault(ROOT / "state" / "message-tokens.dpapi.json")
@@ -4535,7 +4535,8 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == "/api/site/picture":
                 params = parse_qs(parsed.query)
                 found = get_blog_manager().picture(
-                    params.get("id", [""])[0], int(params.get("n", ["1"])[0]) - 1, original="original" in params
+                    params.get("id", [""])[0], int(params.get("n", ["1"])[0]) - 1,
+                    original="original" in params, reading="reading" in params,
                 )
                 if isinstance(found, Path):
                     self._send_file(found, max_age=3600)

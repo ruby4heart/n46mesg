@@ -26,7 +26,6 @@ const siteUrl = (path, values) => `/api/site/${path}?${new URLSearchParams(value
 const shelfList = (shelf) => $(shelf.kind === "blog" ? "blogShelf" : "newsShelf");
 const shelfReader = (shelf) => $(shelf.kind === "blog" ? "reader" : "newsReader");
 const articleTitle = (article) => article.title_zh || article.title || "无题";
-const thumbOf = (article) => siteUrl("thumb", { id: article.entry_id });
 /* News has a date and no time. */
 const articleDate = (article) => {
   const then = tokyo(article.published_at);
@@ -49,6 +48,74 @@ function openOutside(address) {
   link.click();
   link.remove();
 }
+
+/* ---------- pictures from the official sites ---------- */
+
+/* They take their time, and a window only talks about six things at once with the program.
+   So a few are asked for at a time, those of the open article first: it would not even
+   open while a whole list is waiting for its small pictures. */
+const PICTURES_AT_ONCE = 4;
+const THUMBS_AT_ONCE = 2;
+const FOR_LIST = 1000; /* the photos of an article come in their order before that */
+const NOTHING_YET = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"; /* without a source it gets a frame */
+const gallery = { waiting: [], loading: new Map(), here: new Set(), due: 0 };
+const nearby = new IntersectionObserver((seen) => {
+  for (const { target, isIntersecting } of seen) {
+    if (!isIntersecting) continue;
+    nearby.unobserve(target);
+    askPicture(target.wanted);
+  }
+}, { rootMargin: "500px", scrollMargin: "500px" });
+
+function askPicture(wanted) {
+  gallery.waiting.push(wanted);
+  gallery.due ||= window.setTimeout(nextPictures, 0);
+}
+
+function nextPictures() {
+  gallery.due = 0;
+  /* Nobody looks at what has left the page. */
+  for (const [image, { done }] of gallery.loading) if (!image.isConnected) { image.src = NOTHING_YET; done(false); }
+  gallery.waiting = gallery.waiting.filter(({ image }) => image.isConnected).sort((a, b) => a.rank - b.rank);
+  while (gallery.waiting.length && gallery.loading.size < PICTURES_AT_ONCE) {
+    const small = [...gallery.loading.values()].filter(({ rank }) => rank >= FOR_LIST).length;
+    if (gallery.waiting[0].rank >= FOR_LIST && small >= THUMBS_AT_ONCE) return;
+    const wanted = gallery.waiting.shift();
+    const { image, url } = wanted;
+    wanted.done = (arrived) => {
+      image.onload = image.onerror = null;
+      gallery.loading.delete(image);
+      gallery.due ||= window.setTimeout(nextPictures, 0);
+      if (arrived) gallery.here.add(url);
+      if (image.isConnected) wanted.then?.(arrived);
+    };
+    gallery.loading.set(image, wanted);
+    image.onload = () => wanted.done(true);
+    image.onerror = () => wanted.done(false);
+    image.src = url;
+  }
+}
+
+/* "then" learns whether it has arrived. */
+function sitePicture(url, rank, then, attributes = {}) {
+  const image = h("img", { alt: "", ...attributes });
+  if (gallery.here.has(url)) { /* the window still has it */
+    image.onerror = () => then?.(false);
+    image.src = url;
+    return image;
+  }
+  image.src = NOTHING_YET;
+  image.wanted = { image, url, rank, then };
+  if (rank < FOR_LIST) askPicture(image.wanted);
+  else nearby.observe(image);
+  return image;
+}
+
+const thumbPicture = (article, attributes) => {
+  const image = sitePicture(siteUrl("thumb", { id: article.entry_id }), FOR_LIST,
+    (arrived) => { if (!arrived) image.remove(); }, attributes);
+  return image;
+};
 
 /* ---------- what there is ---------- */
 
@@ -287,7 +354,7 @@ function articleNode(shelf, article) {
       article.title_zh && article.title_zh !== article.title ? h("small", {}, article.title_zh) : null,
       names.length ? h("div", { class: "post-people" }, names.slice(0, 5).map((member) => avatar(member.avatar_url, member.name)),
         h("span", { lang: "ja" }, names.length === 1 ? names[0].name : `${names.length} 位我的成员`)) : null),
-    isBlog && article.pictures ? h("img", { class: "post-picture", src: thumbOf(article), alt: "", loading: "lazy", onerror: (event) => event.target.remove() }) : null);
+    isBlog && article.pictures ? thumbPicture(article, { class: "post-picture" }) : null);
 }
 
 function emptyShelf(shelf) {
@@ -535,20 +602,38 @@ function articleBody(article, language) {
     service_id: article.service, group_id: 0, author: article.member_name, text: articleTitle(article),
     file_url: url, favorite: article.favorite, published_at: article.published_at
   }));
-  return text.split(/\[IMAGE_(\d+)\]/).flatMap((part, index) => {
+  const parts = text.split(/\[IMAGE_(\d+)\]/).flatMap((part, index) => {
     if (index % 2) {
       const position = photos.findIndex((photo) => photo.number === Number(part));
-      return position < 0 ? [] : [h("figure", { class: "blog-photo" }, h("button", {
-        type: "button", "aria-label": "看大图", onclick: () => openViewer(photos, position)
-      }, h("img", { src: photos[position].file_url, alt: "", loading: "lazy", onerror: lostPicture })))];
+      return [position < 0 ? h("span") : blogPhoto(photos, position)];
     }
     return part.split(/\n{2,}/).map((item) => item.trim()).filter(Boolean)
       .map((item) => h("p", { lang: japanese ? "ja" : "zh-CN" }, withLinks(item)));
   });
+  /* The empty lines are where the author has left them, as on the official site. */
+  const body = h("div", { class: "blog-body" }, parts);
+  if (article.gaps.length === parts.length) {
+    body.classList.add("spaced");
+    parts.forEach((part, index) => part.style.setProperty("--gap", index ? article.gaps[index] : 0));
+  }
+  return body;
 }
 
-function lostPicture(event) {
-  event.target.closest("figure").replaceChildren(h("span", { class: "lost-picture" }, "这张照片暂时读不到"));
+function blogPhoto(photos, position) {
+  const { file_url: url, number: place } = photos[position];
+  const figure = h("figure", { class: "blog-photo" });
+  const show = () => {
+    const arrived = (here) => {
+      figure.classList.remove("arriving");
+      if (!here) figure.replaceChildren(h("div", { class: "lost-picture" }, "这张照片暂时读不到",
+        h("button", { type: "button", class: "btn secondary", onclick: show }, "再试一次")));
+    };
+    figure.classList.toggle("arriving", !gallery.here.has(url));
+    figure.replaceChildren(h("button", { type: "button", "aria-label": "看大图", onclick: () => openViewer(photos, position) },
+      sitePicture(url, place, arrived)));
+  };
+  show();
+  return figure;
 }
 
 function drawArticle(shelf) {
@@ -572,7 +657,7 @@ function drawArticle(shelf) {
   const title = h("h1", { class: "blog-title", lang: !japanese && article.title_zh ? "zh-CN" : "ja" },
     (!japanese && article.title_zh) || article.title || "无题");
   const content = article.body
-    ? h("div", { class: "blog-body" }, articleBody(article, shelf.language))
+    ? articleBody(article, shelf.language)
     : h("div", { class: "empty-note" }, "RSS 里没有这篇的正文，可以在官网看。");
   reader.replaceChildren(
     h("div", { class: "reader-head", "data-drag": true },
@@ -717,7 +802,7 @@ const homeSection = (title, link, run, ...content) => h("section", { class: "hom
 function blogCard(article) {
   return h("button", { type: "button", class: `blog-card ${article.unread ? "fresh" : ""}`, "data-entry": article.entry_id, onclick: () => visitArticle(article) },
     h("span", { class: "face-of" }, icon("blog"),
-      article.pictures ? h("img", { src: thumbOf(article), alt: "", loading: "lazy", onerror: (event) => event.target.remove() }) : null),
+      article.pictures ? thumbPicture(article) : null),
     h("b", { lang: article.title_zh ? "zh-CN" : "ja" }, articleTitle(article)),
     h("span", { lang: "ja" }, `${article.member_name} · ${articleShortDate(article)}`));
 }
@@ -801,7 +886,7 @@ function upcomingBlock() {
 function articleLine(article, note = "") {
   const isBlog = article.kind === "blog";
   return h("button", { type: "button", class: `blog-line ${article.unread ? "fresh" : ""}`, "data-entry": article.entry_id, onclick: () => visitArticle(article) },
-    isBlog && article.pictures ? h("img", { src: thumbOf(article), alt: "", loading: "lazy", onerror: (event) => event.target.remove() }) : null,
+    isBlog && article.pictures ? thumbPicture(article) : null,
     h("div", {}, h("b", { lang: article.title_zh ? "zh-CN" : "ja" }, articleTitle(article)),
       h("span", { lang: "ja" }, [note, isBlog ? article.member_name : article.category_name, articleShortDate(article)].filter(Boolean).join(" · "))));
 }
