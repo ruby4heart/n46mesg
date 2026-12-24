@@ -23,7 +23,7 @@ class ClipboardTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
+        self.root = Path(folder.name).resolve()
         self.board = clipboard.Clipboard(self.root / "clipboard")
 
     def copy(self, found, name):
@@ -85,12 +85,13 @@ class ClipboardTests(unittest.TestCase):
     def test_windows_gives_back_what_was_copied(self):
         from PIL import ImageGrab
 
-        name = self.board.copy((photo(), "image/jpeg"), "佐倉 ひより")
+        self.board.copy((photo(), "image/jpeg"), "x")
+        name = self.board.copy((photo(), "image/jpeg"), "佐倉 ひより")  # at once after another
         self.assertTrue(ctypes.WinDLL("user32").IsClipboardFormatAvailable(clipboard.CF_DIB))
         files = ImageGrab.grabclipboard()  # takes what comes first, which is the file
         self.assertEqual([Path(file).name for file in files], [name])
         self.assertTrue(Path(files[0]).is_file())
-        with patch.object(clipboard, "file_list", return_value=b""), patch.object(clipboard, "CF_HDROP", 0x0200):
+        with patch.object(clipboard, "file_list", return_value=b"x"), patch.object(clipboard, "CF_HDROP", 0x0200):
             self.board.copy((photo(), "image/jpeg"), "x")
         self.assertEqual(ImageGrab.grabclipboard().size, (60, 40))
 

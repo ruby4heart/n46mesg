@@ -66,7 +66,6 @@ def _put(formats: dict[int, bytes]) -> None:
     for function in (kernel32.GlobalLock, kernel32.GlobalUnlock, kernel32.GlobalFree):
         function.argtypes = (wintypes.LPVOID,)
 
-    refused = DownloadError("剪贴板正被别的程序占用，请再试一次")
     # Without a window of its own nobody may put anything on the clipboard.
     owner = user32.CreateWindowExW(0, "STATIC", None, 0, 0, 0, 0, 0, None, None, None, None)
     try:
@@ -75,7 +74,7 @@ def _put(formats: dict[int, bytes]) -> None:
                 break
             time.sleep(PAUSE)
         else:
-            raise refused
+            raise DownloadError("剪贴板正被别的程序占用，请再试一次")
         try:
             user32.EmptyClipboard()
             for kind, data in formats.items():
@@ -86,8 +85,9 @@ def _put(formats: dict[int, bytes]) -> None:
                 ctypes.memmove(kernel32.GlobalLock(memory), data, len(data))
                 kernel32.GlobalUnlock(memory)
                 if not user32.SetClipboardData(kind, memory):  # otherwise Windows owns it now
+                    error = ctypes.get_last_error()
                     kernel32.GlobalFree(memory)
-                    raise refused
+                    raise DownloadError(f"没有复制成功，请再试一次（Windows 错误 {error}）")
         finally:
             user32.CloseClipboard()
     finally:
