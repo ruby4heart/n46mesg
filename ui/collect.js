@@ -211,6 +211,7 @@ function drawGather(history, job) {
   $("gatherStart").textContent = gather.running ? "正在收…" : done ? "再检查一次" : "全部收齐";
   $("gatherPhoto").disabled = gather.running;
   $("gatherStop").hidden = !gather.running;
+  $("gatherPart").hidden = gather.running || !data.signed_in || isFetching(gather.member);
   $("gatherHint").textContent = gather.running ? "可以关掉这个窗口，会在后台继续"
     : !data.signed_in ? `还没有登录${WORLDS[data.service].name}，现在只能收博客` : done ? "都在这台电脑上了" : "";
 }
@@ -249,7 +250,7 @@ async function hideFarewell(leaving, node) {
     await post("/api/site/farewell", { hides: leaving.hides });
     site.overview.farewells = site.overview.farewells.filter((other) => other !== leaving);
     node.remove();
-    toast("不再提醒。以后可以在成员菜单里点“收齐”");
+    toast("不再提醒。以后可以在成员的菜单里点“补抓以前的消息和博客”");
   } catch (error) {
     toast(error.message, "error");
   }
@@ -262,4 +263,5 @@ function connectCollect() {
   $("gatherPhoto").addEventListener("change", () => { if (gather.data) drawGather(null, null); });
   $("gatherStart").addEventListener("click", () => void startGather());
   $("gatherStop").addEventListener("click", () => void stopGather());
+  $("gatherPart").addEventListener("click", () => { $("gather").close(); void fetchHistory(gather.member); });
 }

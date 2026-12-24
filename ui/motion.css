@@ -1,0 +1,52 @@
+/* How things move, in one place: quietly, and only where it shows what has happened. */
+
+:root { --glide: cubic-bezier(.3, .8, .3, 1); }
+
+button, .btn, select, summary { transition: background-color .13s, color .13s, border-color .13s, opacity .13s; }
+.btn:active:not(:disabled), .chips button:active, .dock nav button:active { transform: scale(.97); }
+.btn, .chips button, .dock nav button { transition: background-color .13s, color .13s, border-color .13s, opacity .13s, transform .13s var(--glide); }
+
+/* What is chosen glides to its new place, instead of vanishing here and appearing there. */
+@supports (anchor-scope: all) {
+  .segmented, .tabs, .dock nav { position: relative; anchor-scope: --chosen; }
+  .segmented button { position: relative; }
+  :where(.segmented, .tabs, .dock nav)::before {
+    position: absolute; inset: anchor(top) anchor(right) anchor(bottom) anchor(left); position-anchor: --chosen;
+    pointer-events: none; content: ""; transition: inset .24s var(--glide);
+  }
+  .segmented button:is(.active, [aria-pressed="true"]) { anchor-name: --chosen; background: none; box-shadow: none; }
+  .segmented::before { border-radius: 8px; background: var(--lifted); box-shadow: 0 1px 3px rgb(43 36 48 / .14); }
+  .tabs button[aria-current="true"] { anchor-name: --chosen; }
+  .tabs button[aria-current="true"]::after { content: none; }
+  .tabs::before { top: calc(anchor(bottom) - 3px); border-radius: 2px; background: var(--fill); }
+  .dock nav button[aria-current="page"] { anchor-name: --chosen; background: none; }
+  .dock nav::before { border-radius: 14px; background: rgb(255 255 255 / .2); }
+}
+
+/* Windows inside the window: they come with an animation of their own and fade away. */
+dialog { transition: opacity .15s ease-out, transform .15s ease-out, overlay .15s allow-discrete, display .15s allow-discrete; }
+dialog:not([open]) { opacity: 0; transform: translateY(6px) scale(.985); pointer-events: none; }
+dialog::backdrop { opacity: 0; transition: opacity .18s, overlay .18s allow-discrete, display .18s allow-discrete; }
+dialog[open]::backdrop { opacity: 1; }
+[data-look="dark"] dialog { outline: 1px solid rgb(255 255 255 / .09); outline-offset: -1px; }
+@starting-style { dialog[open]::backdrop { opacity: 0; } }
+.dialog[open] { animation: dialog-in .2s var(--glide); }
+@keyframes dialog-in { from { opacity: 0; transform: translateY(10px) scale(.98); } }
+
+.menu { animation: menu-in .11s ease-out; }
+@keyframes menu-in { from { opacity: 0; transform: translateY(-4px); } }
+.toast { animation: toast-in .24s var(--glide); }
+.toast.leaving { animation: toast-out .18s ease-in forwards; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(12px); } }
+@keyframes toast-out { to { opacity: 0; transform: translateY(6px); } }
+
+/* What is scrolled below the window buttons goes out of focus there. */
+.framed:not(.on-dark) .window-buttons::before {
+  position: absolute; z-index: -1; inset: 0 0 -8px -34px; content: ""; pointer-events: none;
+  background: color-mix(in srgb, var(--paper) 62%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  -webkit-mask: linear-gradient(90deg, transparent, #000 34px) intersect, linear-gradient(#000 26px, transparent); mask: linear-gradient(90deg, transparent, #000 34px) intersect, linear-gradient(#000 26px, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after, ::backdrop { transition: none !important; animation: none !important; }
+}

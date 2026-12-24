@@ -3,7 +3,8 @@
 .looks { position: fixed; width: min(960px, 95vw); height: min(680px, 92vh); padding: 0; border: 0; border-radius: 20px; background: var(--raised); color: var(--ink); box-shadow: 0 30px 90px rgb(43 36 48 / .42); overflow: hidden; }
 .looks::backdrop { background: rgb(43 30 50 / .55); }
 .looks:focus { outline: none; }
-.looks[open] { display: grid; grid-template-columns: minmax(0, 1fr) 344px; grid-template-rows: minmax(0, 1fr); animation: card-in .32s cubic-bezier(.2, .8, .3, 1); }
+.looks { grid-template-columns: minmax(0, 1fr) 344px; grid-template-rows: minmax(0, 1fr); }
+.looks[open] { display: grid; animation: card-in .32s cubic-bezier(.2, .8, .3, 1); }
 .looks-left { position: relative; min-width: 0; background: linear-gradient(160deg, var(--shell), var(--shell-top)); }
 .looks-left::after { content: ""; position: absolute; inset: auto 0 0; height: 30%; background: linear-gradient(90deg, var(--shell-top), var(--slope-near)); opacity: .3; clip-path: polygon(0 86%, 34% 86%, 62% 52%, 80% 52%, 100% 20%, 100% 100%, 0 100%); }
 .looks-stage { position: absolute; z-index: 1; inset: 30px 30px; display: grid; place-items: center; }
@@ -50,7 +51,7 @@
 .thin-bar i { display: block; height: 100%; border-radius: 2px; background: linear-gradient(90deg, var(--slope-far), var(--accent)); transition: width .5s; }
 .looks-side .actions { display: flex; gap: 8px; margin: 0; }
 .looks-side .actions .btn { flex: 1; }
-@media (max-width: 800px) { .looks[open] { grid-template-columns: minmax(0, 1fr) 280px; } .looks-stage { inset: 20px; } }
+@media (max-width: 800px) { .looks { grid-template-columns: minmax(0, 1fr) 280px; } .looks-stage { inset: 20px; } }
 
 /* ---------- everything of one member ---------- */
 

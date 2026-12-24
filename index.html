@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/ui/card.css">
   <link rel="stylesheet" href="/ui/looks.css">
   <link rel="stylesheet" href="/ui/stage.css">
+  <link rel="stylesheet" href="/ui/motion.css">
 </head>
 <body data-world="nogizaka" data-page="home" spellcheck="false">
   <svg class="sprite" aria-hidden="true">
@@ -138,8 +139,6 @@
       </div>
       <div class="chat" id="chat">
         <div class="blank" id="chatBlank" data-drag>
-          <svg><use href="#i-chat"/></svg>
-          <p>选一位成员，看看发来的消息</p>
         </div>
         <header class="chat-head" id="chatHead" data-drag hidden>
           <button type="button" class="chat-face" id="chatFace" title="成员名片" aria-label="成员名片"><img id="chatAvatar" class="avatar" alt=""></button>
@@ -374,7 +373,7 @@
                   <input id="messageTime" placeholder="5/26 20:17">
                 </div>
                 <div class="field media-only">
-                  <span class="field-name">媒体文件</span>
+                  <span class="field-name">照片或视频</span>
                   <input id="mediaInput" type="file" accept="image/*,video/*,audio/*" aria-label="图片、视频或音频文件">
                 </div>
                 <div class="field full">
@@ -399,61 +398,66 @@
               <h2>抓取消息</h2>
               <p class="hint">已经保存在本机的消息，可以直接在“消息”页挑选。这里用来按时间范围重新抓取。</p>
               <div class="grid">
-                <div class="field">
-                  <label for="messageService">站点</label>
-                  <select id="messageService">
-                    <option value="nogizaka">乃木坂46</option>
-                    <option value="hinatazaka">日向坂46</option>
-                  </select>
-                </div>
-                <div class="field">
+                <div class="field full">
                   <label for="messageGroup">成员</label>
                   <select id="messageGroup" disabled><option value="">请先连接账号</option></select>
                 </div>
                 <div class="field full">
-                  <label for="messageFrom">起始时间</label>
+                  <label for="messageFrom">从</label>
                   <input id="messageFrom" type="hidden">
                 </div>
                 <div class="field full">
-                  <label for="messageUntil">结束时间（可选）</label>
+                  <label for="messageUntil">到</label>
                   <input id="messageUntil" type="hidden" data-optional>
-                </div>
-                <div class="field">
-                  <label for="messageMax">最多抓取</label>
-                  <input id="messageMax" type="number" min="1" max="2000" value="10">
                 </div>
                 <div class="field">
                   <label for="importPreviewTextMode">图上的文字</label>
                   <select id="importPreviewTextMode">
-                    <option value="both">日文原文 + 中文译文</option>
-                    <option value="translation" selected>仅中文译文</option>
-                    <option value="original">仅日文原文</option>
+                    <option value="both">原文和译文</option>
+                    <option value="translation" selected>只要译文</option>
+                    <option value="original">只要原文</option>
                   </select>
                 </div>
                 <div class="field">
-                  <label for="importTranslationProvider">翻译服务</label>
-                  <select id="importTranslationProvider">
-                    <option value="none">不翻译</option>
-                    <option value="openai">OpenAI（ChatGPT 系列 API）</option>
-                    <option value="deepseek" selected>DeepSeek API</option>
-                  </select>
+                  <label for="messageMax">最多几条</label>
+                  <input id="messageMax" type="number" min="1" max="2000" value="10">
                 </div>
-                <label class="checkline"><input id="autoTranslateImports" type="checkbox" checked><span>抓取后自动翻译</span></label>
-                <label class="checkline full"><input id="archiveMedia" type="checkbox" checked><span>把原始图片和视频保存到本机</span></label>
               </div>
+              <details class="import-more">
+                <summary>更多选项</summary>
+                <div class="grid">
+                  <div class="field">
+                    <label for="messageService">团体</label>
+                    <select id="messageService">
+                      <option value="nogizaka">乃木坂46</option>
+                      <option value="hinatazaka">日向坂46</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="importTranslationProvider">翻译服务</label>
+                    <select id="importTranslationProvider">
+                      <option value="none">不翻译</option>
+                      <option value="openai">OpenAI</option>
+                      <option value="deepseek" selected>DeepSeek</option>
+                    </select>
+                  </div>
+                  <label class="checkline full"><input id="autoTranslateImports" type="checkbox" checked><span>抓取后自动翻译</span></label>
+                  <label class="checkline full"><input id="archiveMedia" type="checkbox" checked><span>照片和视频也存到这台电脑</span></label>
+                  <button class="btn secondary" id="refreshGroupsBtn" type="button" disabled>刷新成员</button>
+                </div>
+              </details>
               <div class="actions">
                 <button class="btn" id="fetchMessagesBtn" type="button" disabled>抓取消息</button>
-                <button class="btn secondary" id="refreshGroupsBtn" type="button" disabled>刷新成员</button>
               </div>
-              <div class="ai-status" id="messageImportStatus">正在连接本地服务...</div>
+              <div class="ai-status" id="messageImportStatus"></div>
               <div class="import-results" id="messageImportResults"></div>
-              <div class="actions">
-                <button class="btn" id="replaceImportsBtn" type="button" disabled>替换预览</button>
-                <button class="btn secondary" id="appendImportsBtn" type="button" disabled>追加到预览</button>
-                <button class="btn secondary" id="selectAllImportsBtn" type="button" disabled>全选/取消</button>
-                <button class="btn secondary" id="translateImportsBtn" type="button" disabled>翻译已勾选</button>
-                <button class="btn secondary" id="downloadImportMediaBtn" type="button" disabled>下载已勾选媒体 ZIP</button>
-                <button class="btn secondary" id="syncTelegramBtn" type="button" disabled>同步已勾选到 Telegram</button>
+              <div class="import-next" id="importNext" hidden>
+                <div class="actions">
+                  <button class="btn" id="replaceImportsBtn" type="button">放进图片</button>
+                  <button class="btn secondary" id="appendImportsBtn" type="button">接在后面</button>
+                  <button class="link" id="selectAllImportsBtn" type="button">全选或取消</button>
+                </div>
+                <p>勾选的消息还可以<button class="link" id="translateImportsBtn" type="button">翻译</button><button class="link" id="downloadImportMediaBtn" type="button">保存照片和视频</button><button class="link" id="syncTelegramBtn" type="button">发到 Telegram</button></p>
               </div>
             </section>
           </div>
@@ -467,11 +471,14 @@
                   <span class="field-name">截图或图片</span>
                   <input id="ocrImage" type="file" accept="image/*" aria-label="截图或图片">
                 </div>
+              </div>
+              <details class="import-more">
+                <summary>更多选项</summary>
                 <div class="field full">
                   <label for="ocrPrompt">识别要求</label>
                   <textarea id="ocrPrompt">识别消息时间和消息气泡里的正文，忽略头像、昵称、菜单和其他界面文字。保留原文换行，并翻译成自然简体中文。</textarea>
                 </div>
-              </div>
+              </details>
               <div class="actions"><button class="btn" id="runOcrBtn" type="button">识别并翻译</button></div>
               <div class="ai-status" id="ocrStatus">API Key 只保存在本机。</div>
               <div class="grid">
@@ -501,7 +508,7 @@
 
         <div class="preview-shell scroll" aria-label="图片预览">
           <div class="preview-actions">
-            <button class="btn" id="downloadBtn" type="button">保存 PNG</button>
+            <button class="btn" id="downloadBtn" type="button">保存图片</button>
             <button class="btn secondary" id="renderBtn" type="button">看看成品</button>
             <button class="icon-button" id="studioMore" type="button" title="更多" aria-label="更多" aria-haspopup="menu"><svg><use href="#i-more"/></svg></button>
           </div>
@@ -868,7 +875,7 @@
     </div>
   </main>
 
-  <div class="viewer" id="viewer" role="dialog" aria-modal="true" aria-label="查看媒体" tabindex="-1" hidden>
+  <div class="viewer" id="viewer" role="dialog" aria-modal="true" aria-label="看大图" tabindex="-1" hidden>
     <div class="viewer-stage" id="viewerStage"></div>
     <div class="viewer-caption selectable" id="viewerCaption"></div>
     <div class="viewer-tools">
@@ -944,7 +951,7 @@
     <p class="gather-note" id="gatherNote"></p>
     <ul id="gatherRows"></ul>
     <p class="hint" id="gatherHint" role="status"></p>
-    <div class="actions"><select id="gatherPhoto" aria-label="照片"><option value="original">照片存原图</option><option value="small">照片存小图</option></select>
+    <div class="actions"><select id="gatherPhoto" aria-label="照片"><option value="original">照片存原图</option><option value="small">照片存小图</option></select><button type="button" class="link" id="gatherPart" hidden>只补一段时间的消息</button>
       <button type="button" class="btn secondary" id="gatherStop" hidden>停止</button><button type="button" class="btn" id="gatherStart">全部收齐</button></div>
     <button type="button" class="icon-button card-close" id="gatherClose" title="关闭（Esc）" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
   </dialog>
@@ -1019,6 +1026,7 @@
   <script src="/ui/player.js"></script>
   <script src="/ui/subtitles.js"></script>
   <script src="/ui/finder.js"></script>
+  <script src="/ui/way.js"></script>
   <script src="/ui/site.js"></script>
   <script src="/ui/collect.js"></script>
   <script src="/ui/front.js"></script>

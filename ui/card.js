@@ -156,6 +156,6 @@ function togetherRow(member) {
   const [, month, day] = next.day.split("-").map(Number);
   return h("button", { type: "button", class: `coming ${next.in_days ? "" : "now"}`, onclick: () => openCard(member) },
     h("span", { class: "coming-day" }, h("b", {}, String(day)), h("small", {}, `${month}月`)),
-    h("span", { class: "coming-words" }, h("b", {}, "和 ", h("span", { lang: "ja" }, member.name), ` 的${next.words}`),
+    h("span", { class: "coming-words" }, h("b", {}, "和 ", h("span", { lang: "ja" }, member.name), /^\d/.test(next.words) ? ` 的 ${next.words}` : ` 的${next.words}`),
       h("span", {}, next.in_days ? inDays(next.in_days) : "就是今天")));
 }

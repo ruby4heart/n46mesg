@@ -129,14 +129,25 @@ function placeToasts() {
   if (box.popover && !box.matches(":popover-open")) box.showPopover();
 }
 
-function toast(text, tone = "", action = null) {
+/* What only the machine says about a mistake is for its log. */
+function plainWords(text) {
+  if (/[\u3040-\u30ff\u4e00-\u9fff]/.test(text)) return text;
+  console.error(text);
+  return "没有成功，请再试一次";
+}
+
+function toast(words, tone = "", action = null) {
   placeToasts();
+  const text = tone === "error" ? plainWords(String(words)) : words;
   const note = h("div", { class: `toast ${tone}` }, text,
     action ? h("button", { type: "button", onclick: action.run }, action.label) : null);
   /* News replaces older news; only problems stay for their full time. */
   $("toasts").querySelectorAll(".toast:not(.error)").forEach((old) => old.remove());
   $("toasts").append(note);
-  window.setTimeout(() => note.remove(), tone === "error" || action || text.length > 30 ? 6000 : 3200);
+  window.setTimeout(() => {
+    note.classList.add("leaving");
+    window.setTimeout(() => note.remove(), calm() ? 0 : 180);
+  }, tone === "error" || action || text.length > 30 ? 6000 : 3200);
 }
 
 function askDialog({ title, body, ok = "确定", cancel = true }) {
@@ -188,6 +199,7 @@ function goTo(wanted, tab = "") {
   if (app.viewer) closeViewer();
   stopMedia();
   app.page = page;
+  noteWay();
   document.querySelectorAll(".page").forEach((section) => {
     section.hidden = section.dataset.page !== shown;
   });
@@ -529,8 +541,9 @@ function renderMembers() {
     )
   ));
   if (!shown.length) {
-    $("memberList").append(h("p", { class: "timeline-note" }, members.length ? "没有这个名字" : "登录并开始接收后，成员会出现在这里"));
+    $("memberList").append(h("p", { class: "timeline-note" }, members.length ? "没有这个名字" : "成员会出现在这里"));
   }
+  drawChatBlank(members.length > 0);
   const unread = members.reduce((sum, member) => sum + member.unread, 0);
   $("unreadBadge").hidden = !unread;
   $("unreadBadge").textContent = unread > 99 ? "99+" : String(unread);
@@ -552,6 +565,18 @@ function closeChat() {
 }
 
 /* `goingOn`: one member after the other, each from the first unread message. */
+/* What the page says while no chat is open. */
+function drawChatBlank(anybody) {
+  const connected = app.connected.includes(app.world);
+  const receiving = Boolean(app.watch?.settings?.enabled);
+  const [words, label, run] = anybody ? ["选一位成员，看看发来的消息"]
+    : !connected ? ["登录以后，已订阅的成员会出现在这里", `登录${WORLDS[app.world].name} Message`, () => openGuide(2)]
+      : !receiving ? ["打开自动接收，成员的消息就会存到这里", "开始接收消息", () => void setReceiving(true)]
+        : ["一切就绪，等第一条消息到来"];
+  $("chatBlank").replaceChildren(icon("chat"), h("p", {}, words),
+    ...(label ? [h("button", { type: "button", class: "btn", onclick: run }, label)] : []));
+}
+
 async function openChat(member, messageId = 0, goingOn = false) {
   if (!member) return;
   if (app.viewer) closeViewer();
@@ -561,6 +586,7 @@ async function openChat(member, messageId = 0, goingOn = false) {
     member, query: "", messages: [], senders: {}, hasOlder: false, hasNewer: false,
     loading: false, found: messageId, unread: member.unread, fresh: member.unread - member.later, firstUnread: member.first_unread, goingOn
   };
+  noteWay();
   closeBackdrop();
   dressChat();
   $("chatSearch").value = "";
@@ -1360,18 +1386,13 @@ function letterMenu(message) {
 
 function memberMenu(member) {
   return [
-    { label: "打开", run: () => void openChat(member) },
     { label: "标为已读", disabled: !member.unread, run: () => { markRead(member, true); if (app.page === "home") void renderHome(); } },
     "-",
     { label: "置顶", checked: member.pinned, run: () => void flagMember(member, "pinned") },
     { label: "不弹出通知", checked: member.muted, run: () => void flagMember(member, "muted") },
     "-",
     { label: "成员名片", run: () => openCard(member) },
-    { label: "看博客", run: () => openBlogOf(member.name, member.service_id) },
-    { label: "看足迹", disabled: !member.count, run: () => openFootprint(member) },
-    { label: "只看照片和视频", disabled: !member.count, run: () => { memories.group = String(member.group_id); goTo("album"); } },
-    { label: "补抓以前的消息…", disabled: isFetching(member), run: () => void fetchHistory(member) },
-    { label: "消息和博客全部收齐…", run: () => void openGather(member) }
+    { label: "补抓以前的消息和博客…", run: () => void openGather(member) }
   ];
 }
 
@@ -1384,7 +1405,7 @@ function chatMenu() {
     ...mailChoice(),
     { label: "聊天背景…", run: () => void openBackdrop(member) },
     "-",
-    ...memberMenu(member).slice(3)
+    ...memberMenu(member).slice(2)
   ];
 }
 
@@ -1654,6 +1675,7 @@ function connectEvents() {
   connectCue();
   connectLight();
   connectBackdrop();
+  connectWay();
   connectSubtitles();
   connectFinder();
   connectSite();

@@ -57,10 +57,43 @@ function finderPlaces() {
     place("打开官网 Message", "out", "guanwang yuanwangye message dakai", () => void openMessageSite()),
     place(`切换到${WORLDS[WORLDS[app.world].other].name}`, "split", "qiehuan rixiangban naimuban", () => setWorld(WORLDS[app.world].other)),
     place(receiving ? "停止自动接收" : "开始自动接收", "inbox", "jieshou", () => void setReceiving(!receiving)),
-    place("通知与勿扰时段", "quiet", "tongzhi wurao", () => goTo("settings", "receive")),
     ...[...document.querySelectorAll('[data-tabs="settings"] button')].map((button) =>
       place(`设置：${button.querySelector("b").textContent}`, "settings", "shezhi", () => goTo("settings", button.dataset.tab)))
   ];
+}
+
+/* Other words under which people look for a setting. */
+const SETTING_WORDS = {
+  外观: "深色 夜间 主题 waiguan shense dark", 开屏画面: "启动 kaiping", 你的昵称: "名字 称呼 nicheng mingzi",
+  保存位置: "数据 文件夹 硬盘 c盘 baocun weizhi", 存出的照片: "图片 文件夹 tupian", 备份到一个文件: "恢复 搬家 beifen huifu",
+  有新内容时提醒: "通知 tongzhi tixing", 勿扰时段: "免打扰 wurao", 翻译服务: "fanyi deepseek openai", "API Key": "密钥 miyao",
+  成员消息: "接收 jieshou", 开机后在后台接收: "自启动 kaiji qidong", 自动保持登录: "登录 denglu", 把语音和视频写成日文: "字幕 听写 zimu"
+};
+
+/* Every setting that can be seen, read from the page itself. */
+function finderSettings(needle) {
+  return [...document.querySelectorAll('[data-tab-of="settings"] .setting-name')].flatMap((name) => {
+    const row = name.closest(".setting");
+    const page = name.closest("[data-tab-of]");
+    const hidden = row?.closest("[hidden]");
+    if (!row || (hidden !== page && page.contains(hidden))) return [];
+    const { tab } = page.dataset;
+    const label = name.querySelector("b") ? row.closest(".group").querySelector("h2").textContent : name.firstChild.textContent.trim();
+    const words = `${SETTING_WORDS[label] || ""} ${plainName(label)}`.toLowerCase();
+    const said = needle.length > 1 && [...name.children, ...row.querySelectorAll("option, .segmented button")].some((part) => plainName(part.textContent).includes(needle));
+    if (!plainName(label).includes(needle) && !(needle.length > 1 && words.split(" ").some((word) => word.startsWith(needle))) && !said) return [];
+    return [{ icon: "settings", label, note: document.querySelector(`[data-tabs="settings"] [data-tab="${tab}"] b`).textContent, run: () => showSetting(row, tab) }];
+  });
+}
+
+function showSetting(row, tab) {
+  goTo("settings", tab);
+  const fold = row.closest("details");
+  if (fold) fold.open = true;
+  row.scrollIntoView({ block: "center" });
+  row.classList.remove("pointed");
+  void row.offsetWidth; /* so that it lights up again */
+  row.classList.add("pointed");
 }
 
 function finderMember(member) {
@@ -139,7 +172,8 @@ function finderGroups(text) {
     ["日期", day ? [finderDay(day)] : []],
     ["成员", members.filter((member) => nameMatches(member, needle)).slice(0, FINDER_MEMBERS).map(finderMember)],
     ["去哪里", finderPlaces().filter(({ label, words }) =>
-      plainName(label).includes(needle) || (needle.length > 1 && words.split(" ").some((word) => word.startsWith(needle)))).slice(0, 4)]
+      plainName(label).includes(needle) || (needle.length > 1 && words.split(" ").some((word) => word.startsWith(needle)))).slice(0, 4)],
+    ["设置", finderSettings(needle).slice(0, 4)]
   ];
 }
 

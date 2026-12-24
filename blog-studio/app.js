@@ -536,7 +536,7 @@ function renderEntries() {
       const imageMeta = imageCount ? ` · ${imageCount} 图` : "";
       return `
         <button class="entry-item ${entry.id === state.selectedId ? "is-selected" : ""} ${translated ? "is-translated" : ""}" data-id="${escapeHtml(entry.id)}" type="button">
-          <span class="entry-title">${escapeHtml(title)}</span>
+          <span class="entry-title" lang="ja">${escapeHtml(title)}</span>
           <span class="entry-meta">${escapeHtml(entry.member || entry.feedTitle)} · ${escapeHtml(formatDate(entry.published))}${imageMeta}</span>
         </button>
       `;
@@ -588,7 +588,7 @@ function renderPreview() {
     </div>
     <div class="blog-title-row">
       <div class="blog-title-meta">
-        <h3 class="blog-title" contenteditable="true" spellcheck="false" data-editable="title">${escapeHtml(post.title)}</h3>
+        <h3 class="blog-title"${/[\u3040-\u30ff]/.test(post.title || "") ? ' lang="ja"' : ""} contenteditable="true" spellcheck="false" data-editable="title">${escapeHtml(post.title)}</h3>
         <span class="blog-date">${escapeHtml(titleDate)}</span>
       </div>
       <span class="blog-share" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -889,7 +889,7 @@ async function renderPostCanvas(post) {
   const measureCanvas = document.createElement("canvas");
   const measure = measureCanvas.getContext("2d");
   measure.font = font(42, 800);
-  const titleLines = wrapLines(measure, post.title, maxWidth);
+  const titleLines = titleLinesOf(measure, post.title, maxWidth);
   measure.font = font(typography.canvasFontSize, 500);
   const bodyBlocks = prepareCanvasBlocks(measure, post.blocks, maxWidth, loadedImages, {
     lineHeight: typography.canvasLineHeight,
@@ -981,7 +981,7 @@ function renderOfficialCanvas(post, theme, size, loadedImages, typography, portr
   const measure = measureCanvas.getContext("2d");
   measure.font = font(44, 500, true);
   const titleSideSpace = size === "square" ? (portrait.element ? 190 : 120) : 160;
-  const titleLines = wrapLines(measure, post.title, Math.max(360, contentWidth - titleSideSpace));
+  const titleLines = titleLinesOf(measure, post.title, Math.max(360, contentWidth - titleSideSpace));
   measure.font = font(typography.canvasFontSize, 500);
   const bodyBlocks = prepareCanvasBlocks(measure, post.blocks, contentWidth, loadedImages, {
     lineHeight: typography.canvasLineHeight,
@@ -1494,6 +1494,33 @@ function loadCanvasImage(image) {
     element.onerror = () => resolve(null);
     element.src = imageSrc(image);
   });
+}
+
+/* A Japanese title breaks between the parts of the sentence; only the browser itself knows where those are. */
+function titleLinesOf(ctx, text, maxWidth) {
+  if (!/[\u3040-\u30ff]/.test(text || "") || !CSS.supports("word-break: auto-phrase")) return wrapLines(ctx, text, maxWidth);
+  const box = document.createElement("div");
+  box.lang = "ja";
+  box.textContent = text;
+  Object.assign(box.style, {
+    position: "absolute", visibility: "hidden", width: `${Math.floor(maxWidth)}px`, font: ctx.font,
+    wordBreak: "auto-phrase", overflowWrap: "anywhere", whiteSpace: "pre-wrap"
+  });
+  document.body.append(box);
+  const range = document.createRange();
+  const lines = [];
+  let bottom = -Infinity;
+  let at = 0;
+  for (const letter of segmentText(box.textContent)) {
+    range.setStart(box.firstChild, at);
+    range.setEnd(box.firstChild, at += letter.length);
+    const place = range.getBoundingClientRect();
+    if (letter === "\n") { bottom = -Infinity; continue; }
+    if (place.top + place.height / 2 > bottom) { lines.push(""); bottom = place.bottom; }
+    lines[lines.length - 1] += letter;
+  }
+  box.remove();
+  return lines.map((line) => line.trim()).filter(Boolean);
 }
 
 function wrapLines(ctx, text, maxWidth) {

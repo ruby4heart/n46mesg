@@ -311,10 +311,13 @@ async function localApi(path, options = {}) {
       "Content-Type": "application/json",
       ...(options.headers || {})
     }
+  }).catch((error) => {
+    if (error.name === "AbortError") throw error;
+    throw new Error("程序在后台的部分没有回应，请退出后重新打开");
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(data.error || `本地服务请求失败：${response.status}`);
+    throw new Error(data.error || `没有成功，请再试一次（${response.status}）`);
   }
   return data;
 }
@@ -518,12 +521,10 @@ function applySessionService(status) {
   updateMessageServiceUi();
 }
 
-function groupSubscriptionLabel(group) {
-  const subscription = group.subscription;
-  if (!subscription) return "未订阅";
-  const type = subscription.type === "paid" ? "付费" : "免费";
-  const state = subscription.state === "active" ? "有效" : subscription.state || "未知";
-  return `${type}/${state}`;
+/* Only what is out of the ordinary is said next to a name. */
+function groupNote({ subscription }) {
+  if (!subscription) return "（没有订阅）";
+  return subscription.state && subscription.state !== "active" ? "（订阅已经结束）" : "";
 }
 
 function populateMessageGroups(groups) {
@@ -531,7 +532,7 @@ function populateMessageGroups(groups) {
   groups.forEach((group) => {
     const option = document.createElement("option");
     option.value = String(group.id);
-    option.textContent = `${group.name} · ${groupSubscriptionLabel(group)} · ID ${group.id}`;
+    option.textContent = `${group.name}${groupNote(group)}`;
     els.messageGroup.append(option);
   });
   els.messageGroup.disabled = groups.length === 0;
@@ -564,7 +565,7 @@ function startSessionPolling() {
         applySessionService(status);
         await refreshMessageGroups();
         setImportStatus(
-          `${status.service_name}已登录，读取到 ${status.group_count || 0} 个可见分组。`,
+          `${status.service_name}已登录，可以选 ${status.group_count || 0} 位成员。`,
           "ok"
         );
       }
@@ -579,7 +580,7 @@ async function refreshMessageGroups() {
   try {
     const data = await localApi("/api/groups");
     populateMessageGroups(data.groups || []);
-    setImportStatus(`成员列表已刷新，共 ${data.groups?.length || 0} 项。`, "ok");
+    setImportStatus(data.groups?.length ? "" : "这个账号还没有订阅成员。");
   } catch (error) {
     setImportStatus(error.message || "刷新失败。", "error");
   } finally {
@@ -605,7 +606,7 @@ function importedTypeLabel(message) {
   const type = String(message.type || "").toLowerCase();
   if (type === "text") return "文字";
   if (type === "video") return "视频";
-  if (message.file_url) return "照片/媒体";
+  if (message.file_url) return "照片";
   return type || "未知";
 }
 
@@ -654,14 +655,11 @@ function renderImportedMessages() {
   els.messageImportResults.replaceChildren();
   const hasMessages = state.importedMessages.length > 0;
   els.messageImportResults.classList.toggle("visible", hasMessages);
+  document.querySelector("#importNext").hidden = !hasMessages;
   els.translateImportsBtn.disabled =
     !hasMessages || getImportTranslationProviderId() === "none";
   els.downloadImportMediaBtn.disabled =
     !state.importedMessages.some((message) => message.file_archived);
-  els.selectAllImportsBtn.disabled = !hasMessages;
-  els.replaceImportsBtn.disabled = !hasMessages;
-  els.appendImportsBtn.disabled = !hasMessages;
-  els.syncTelegramBtn.disabled = !hasMessages;
   state.importedMessages.forEach((message, index) => {
     const row = document.createElement("label");
     row.className = "import-message";
@@ -675,7 +673,7 @@ function renderImportedMessages() {
     const title = document.createElement("strong");
     title.textContent = `${importedTypeLabel(message)} · #${message.id}${message.translation_zh ? " · 已翻译" : ""}${message.telegram_synced ? " · 已同步 TG" : ""}`;
     const text = document.createElement("p");
-    text.textContent = message.text || (message.file_url || message.thumbnail_url ? "媒体消息" : "无文字内容");
+    text.textContent = message.text || (message.file_url || message.thumbnail_url ? "照片或视频" : "没有文字");
     body.append(title, text);
     if (message.translation_zh) {
       const translation = document.createElement("p");
@@ -888,7 +886,7 @@ async function fetchMessageTimeline() {
   }
 
   setButtonBusy(els.fetchMessagesBtn, true, "抓取中...");
-  setImportStatus("正在抓取消息并保存媒体，视频较多时需要一些时间...");
+  setImportStatus("正在抓取，视频多的时候要等一会儿…");
   try {
     const data = await localApi("/api/messages", {
       method: "POST",
@@ -906,11 +904,11 @@ async function fetchMessageTimeline() {
     state.importedAvatarUrl = data.avatar_url || "";
     renderImportedMessages();
     const failureText = data.media_failures?.length
-      ? `，${data.media_failures.length} 个媒体失败，可稍后重试`
+      ? `，另外 ${data.media_failures.length} 个没有下载成功`
       : "";
-    const truncatedText = data.truncated ? "，已达到最多抓取数量" : "";
+    const truncatedText = data.truncated ? "。更早的还有，可以把“最多几条”调大" : "";
     const fetchSummary =
-      `抓取到 ${state.importedMessages.length} 条消息，下载 ${data.media_downloaded || 0} 个媒体文件${failureText}${truncatedText}。归档：${data.archive_directory}`;
+      `抓到 ${state.importedMessages.length} 条消息${data.media_downloaded ? `，存好 ${data.media_downloaded} 个照片和视频` : ""}${failureText}${truncatedText}。`;
     const providerId = getImportTranslationProviderId();
     if (els.autoTranslateImports.checked && providerId !== "none") {
       try {
@@ -919,12 +917,12 @@ async function fetchMessageTimeline() {
           providerId
         );
         setImportStatus(
-          `${fetchSummary} 已使用 ${AI_PROVIDERS[providerId].label} 翻译 ${translatedCount} 条正文。`,
+          `${fetchSummary}翻译了 ${translatedCount} 条。`,
           data.media_failures?.length ? "error" : "ok"
         );
       } catch (translationError) {
         setImportStatus(
-          `${fetchSummary} 自动翻译失败：${translationError.message || "未知错误"}`,
+          `${fetchSummary}翻译没有成功：${translationError.message || "未知错误"}`,
           "error"
         );
       }
@@ -953,14 +951,14 @@ async function downloadSelectedImportedMedia() {
   );
   if (!selected.length) {
     setImportStatus(
-      "勾选的消息没有已归档原始媒体，请勾选“保存原始媒体到本地归档”后重新抓取。",
+      "勾选的消息里没有存下来的照片或视频。请在“更多选项”里打开“照片和视频也存到这台电脑”，再抓一次。",
       "error"
     );
     return;
   }
   const groupId = Number(state.importedGroup?.id || els.messageGroup.value);
   if (!groupId) {
-    setImportStatus("无法确定媒体所属成员分组。", "error");
+    setImportStatus("不知道这些照片是谁的，请重新抓取。", "error");
     return;
   }
 
@@ -976,7 +974,7 @@ async function downloadSelectedImportedMedia() {
     });
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
-      throw new Error(data.error || `媒体打包失败：${response.status}`);
+      throw new Error(data.error || `没有打包成功，请再试一次（${response.status}）`);
     }
     const blob = await response.blob();
     const objectUrl = URL.createObjectURL(blob);
@@ -991,7 +989,7 @@ async function downloadSelectedImportedMedia() {
     const fileCount = response.headers.get("X-Media-File-Count") || selected.length;
     setImportStatus(`已生成包含 ${fileCount} 个原始图片/视频的 ZIP。`, "ok");
   } catch (error) {
-    setImportStatus(error.message || "媒体下载失败。", "error");
+    setImportStatus(error.message || "没有保存成功，请再试一次。", "error");
   } finally {
     setButtonBusy(els.downloadImportMediaBtn, false, "打包中...");
     renderImportedMessages();
@@ -1161,7 +1159,7 @@ async function initializeMessageImport() {
       setImportStatus("还没有登录，请到“设置 → 账号”登录 Message 账号。");
     }
   } catch (error) {
-    setImportStatus(error.message || "无法连接本地服务。", "error");
+    setImportStatus(error.message || "读不到成员，请退出后重新打开程序。", "error");
   }
 }
 
@@ -2183,7 +2181,7 @@ function exportCanvasToBlob() {
       if (blob) {
         resolve(blob);
       } else {
-        reject(new Error("PNG 生成失败，请检查消息中的媒体文件。"));
+        reject(new Error("图片没有做成，请看看用到的照片能不能打开。"));
       }
     }, "image/png");
   });
@@ -2208,7 +2206,7 @@ async function downloadImage() {
     );
     const uploadResult = await uploadResponse.json().catch(() => ({}));
     if (!uploadResponse.ok) {
-      throw new Error(uploadResult.error || `PNG 暂存失败：${uploadResponse.status}`);
+      throw new Error(uploadResult.error || `图片没有存下来，请再试一次（${uploadResponse.status}）`);
     }
 
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
@@ -2227,7 +2225,7 @@ async function downloadImage() {
     succeeded = true;
   } catch (error) {
     console.error(error);
-    els.downloadBtn.title = error.message || "PNG 下载失败";
+    els.downloadBtn.title = error.message || "图片没有保存成功";
   } finally {
     els.downloadBtn.disabled = false;
     els.downloadBtn.textContent = succeeded
@@ -2306,6 +2304,12 @@ document.querySelector("#studioMore").addEventListener("click", (event) => menuB
   { label: "清空图上的消息", disabled: !state.messages.length, run: () => { state.messages = []; resetEditor(); renderAll(); } }
 ]));
 els.renderBtn.addEventListener("click", showExport);
+
+/* The preview is as wide as the finished picture; where there is less room it becomes smaller as a whole. */
+const PREVIEW_WIDTH = 560;
+new ResizeObserver(([{ contentRect }]) => {
+  if (contentRect.width) els.preview.parentElement.style.setProperty("--fit", Math.min(1, contentRect.width / PREVIEW_WIDTH).toFixed(3));
+}).observe(document.querySelector(".preview-shell"));
 els.downloadBtn.addEventListener("click", downloadImage);
 
 initializeMessageImport();

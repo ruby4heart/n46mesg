@@ -19,6 +19,10 @@ OLD_DATA = (ROOT / "ui" / "olddata.js").read_text(encoding="utf-8")
 STYLE = (ROOT / "ui" / "app.css").read_text(encoding="utf-8")
 
 
+def ui_file(name):
+    return (ROOT / "ui" / name).read_text(encoding="utf-8")
+
+
 def section(name):
     """Markup of one page of the program."""
     match = re.search(
@@ -368,6 +372,38 @@ class BlogRssUiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.source = PAGE + TOOLS
+
+    def test_the_way_back_and_quiet_movement(self):
+        way = ui_file("way.js")
+        self.assertIn("event.button !== 3", way)
+        self.assertIn('event.key !== "ArrowLeft"', way)
+        self.assertIn("connectWay();", APP)
+        for source in (APP, SITE):  # every change of place is noticed
+            self.assertIn("noteWay();", source)
+        motion = ui_file("motion.css")
+        self.assertIn('href="/ui/motion.css"', PAGE)
+        self.assertIn("prefers-reduced-motion: reduce", motion)
+        self.assertIn("display .15s allow-discrete", motion)
+        for name in ("card", "looks", "stage"):  # or the layout falls apart while a window fades away
+            for rule in re.findall(r"\[open\] \{([^}]*)\}", ui_file(f"{name}.css")):
+                self.assertNotIn("grid-template-columns", rule)
+
+    def test_settings_are_found_and_menus_are_short(self):
+        finder = ui_file("finder.js")
+        self.assertIn('["设置", finderSettings(needle)', finder)
+        names = set(re.findall(r'class="setting-name"[^>]*>([^<]+)<', PAGE)) | set(re.findall(r"<h2>([^<]+)</h2>", PAGE))
+        words = re.search(r"const SETTING_WORDS = \{(.*?)\};", finder, re.DOTALL).group(1)
+        for name in re.findall(r'(?:^|, |\n)\s*"?([^\s:",]+(?: Key)?)"?: "', words):
+            self.assertIn(name, names)
+        menu = re.search(r"function memberMenu\(member\) \{(.*?)\n\}", APP, re.DOTALL).group(1)
+        self.assertLessEqual(menu.count("label:"), 6)
+        self.assertIn('id="gatherPart"', PAGE)
+
+    def test_problems_are_told_in_plain_words(self):
+        self.assertIn('tone === "error" ? plainWords(', APP)
+        for source in (PAGE, TOOLS):
+            for word in ("本地服务", "归档", "媒体文件"):
+                self.assertNotIn(word, source)
 
     def test_blog_rss_management_is_in_the_settings(self):
         settings = section("settings")

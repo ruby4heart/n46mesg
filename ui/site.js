@@ -31,8 +31,8 @@ const articleDate = (article) => {
   if (!then) return "";
   return article.kind === "news" ? then.day.replaceAll("-", ".") : `${then.day.replaceAll("-", ".")} ${then.time}`;
 };
-const articleShortDate = (article) => {
-  if (article.kind === "blog") return shortTime(article.published_at);
+const articleShortDate = (article, list = false) => {
+  if (article.kind === "blog") return list ? shortTime(article.published_at).replace(/^昨天 .*/, "昨天") : shortTime(article.published_at);
   const [year, month, day] = article.day.split("-").map(Number);
   if (article.day === today()) return "今天";
   return String(year) === today().slice(0, 4) ? `${month}/${day}` : `${year}/${month}/${day}`;
@@ -299,7 +299,7 @@ function articleNode(shelf, article) {
       h("div", { class: "post-top" },
         h("span", { lang: "ja" }, isBlog ? article.member_name : article.category_name),
         article.favorite ? h("i", { class: "post-loved" }, icon("heart")) : null,
-        h("time", {}, articleShortDate(article))),
+        h("time", {}, articleShortDate(article, true))),
       h("b", { lang: "ja" }, article.title || "无题"),
       article.title_zh && article.title_zh !== article.title ? h("small", {}, article.title_zh) : null,
       names.length ? h("div", { class: "post-people" }, names.slice(0, 5).map((member) => avatar(member.avatar_url, member.name)),
@@ -373,6 +373,7 @@ async function checkSite() {
 
 function closeArticle(shelf) {
   shelf.article = null;
+  noteWay();
   const reader = shelfReader(shelf);
   reader.classList.remove("open");
   reader.dataset.front = "";
@@ -396,6 +397,7 @@ async function openArticle(entryId, kind) {
     const article = await post("/api/site/change", { id: entryId, unread: false });
     if (asked !== shelf.opening || shelf !== site[kind]) return;
     shelf.article = article;
+    noteWay();
     shelf.language = article.translation ? "translation" : "original";
     keepCard(article);
     drawArticle(shelf);

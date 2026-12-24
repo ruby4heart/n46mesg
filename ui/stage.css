@@ -19,7 +19,8 @@
 /* ---------- large words ---------- */
 
 .cue { position: fixed; inset: 0; display: none; width: 100vw; max-width: none; height: 100vh; max-height: none; padding: 0; border: 0; background: var(--paper); color: var(--ink); }
-.cue[open] { display: flex; flex-direction: column; animation: card-in .28s cubic-bezier(.2, .8, .3, 1); }
+.cue { flex-direction: column; }
+.cue[open] { display: flex; animation: card-in .28s cubic-bezier(.2, .8, .3, 1); }
 .cue:focus { outline: none; }
 .cue header { display: flex; align-items: center; gap: 10px; padding: 18px 26px 14px 40px; }
 .cue header select { width: auto; }
