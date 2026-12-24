@@ -188,7 +188,7 @@ async function drawPoster() {
 }
 
 async function drawPosterSheet() {
-  const { image, kind, size } = poster;
+  const { kind, size } = poster;
   await Promise.all(["250", "400", "600"].flatMap((weight) => ["Bundled Noto Sans SC", "Nogizaka Message Noto Sans JP"].map((family) => document.fonts.load(`${weight} 40px "${family}"`))));
   if (!poster.image) return; /* closed in the meantime */
   const canvas = poster.sheet;
