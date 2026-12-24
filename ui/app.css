@@ -1745,8 +1745,8 @@ progress.thin::-webkit-progress-value { border-radius: 2px; background: var(--fi
 .word-add svg { flex: none; width: 14px; height: 14px; color: var(--muted); }
 .word-later { display: grid; gap: 6px; padding-top: 12px; border-top: 1px solid var(--line); }
 .word-later small { color: var(--muted); }
-.words { display: flex; flex-wrap: wrap; gap: 6px; padding: 14px 18px; }
-.words[hidden] { display: none; }
+.word-list { display: flex; flex-wrap: wrap; gap: 6px; padding: 14px 18px; }
+.word-list[hidden] { display: none; }
 .word { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 4px 0 12px; border-radius: 15px; background: var(--tint); font-size: 13px; }
 .word b { color: var(--accent-dark); font-weight: 600; }
 .word button { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: var(--muted); }
