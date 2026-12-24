@@ -44,6 +44,7 @@ async function openPoster({ message = null, member = null }) {
   $("posterCanvas").width = 0;
   drawPosterChoices();
   $("poster").showModal();
+  $("poster").focus();
   const asked = ++poster.asked;
   const mine = () => asked === poster.asked && $("poster").open;
   if (message) await usePhoto(originalOf(message), mine, previewOf(message));

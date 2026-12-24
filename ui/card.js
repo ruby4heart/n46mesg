@@ -23,6 +23,7 @@ function openCard(member) {
   drawCardRows(member, {});
   drawCardWays(member);
   if (!$("card").open) $("card").showModal();
+  $("card").focus(); /* and not the first button in it */
   const asked = card.asked;
   const mine = () => asked === card.asked && $("card").open;
   void showProfile(member, mine).catch(() => {});
@@ -145,7 +146,8 @@ function connectCard() {
 
 const TOGETHER_NOTICE = 14; /* days ahead */
 
-const togetherWithin = (days) => worldMembers().filter(({ together: whole }) => whole && whole.next.in_days <= days);
+const togetherWithin = (days) => worldMembers().filter(({ together: whole }) => whole && whole.next.in_days <= days)
+  .sort((one, other) => one.together.next.in_days - other.together.next.in_days);
 
 function togetherRow(member) {
   const { next } = member.together;

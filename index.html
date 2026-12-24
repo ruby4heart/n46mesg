@@ -892,17 +892,17 @@
       </div>
     </form>
   </dialog>
-  <dialog class="member-card" id="card" aria-labelledby="cardName">
+  <dialog class="member-card" id="card" aria-labelledby="cardName" tabindex="-1">
     <div class="card-photo" id="cardPhoto"></div>
     <div class="card-words">
-      <div class="card-who"><small id="cardGroup"></small><h2 id="cardName" lang="ja"></h2><p id="cardKana" lang="ja"></p></div>
+      <div class="card-who"><small id="cardGroup"></small><h2 id="cardName" lang="ja"></h2><p><span id="cardKana" lang="ja"></span><button type="button" class="link" id="cardProfile" hidden>官网资料</button></p></div>
       <div class="card-together" id="cardTogether"></div>
       <div class="card-rows" id="cardRows"></div>
-      <div class="card-ways"><span id="cardWays"></span><button type="button" class="card-profile" id="cardProfile" hidden><svg><use href="#i-out"/></svg>官网资料</button></div>
+      <div class="card-ways" id="cardWays"></div>
     </div>
     <button type="button" class="icon-button card-close" id="cardClose" title="关闭（Esc）" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
   </dialog>
-  <dialog class="poster" id="poster" aria-labelledby="posterTitle">
+  <dialog class="poster" id="poster" aria-labelledby="posterTitle" tabindex="-1">
     <div class="poster-stage" id="posterStage"><canvas id="posterCanvas" tabindex="0" aria-label="壁纸预览，拖动照片调整位置，滚轮缩放"></canvas></div>
     <div class="poster-side">
       <h2 id="posterTitle">做壁纸<small>拖动照片调整位置，滚轮放大</small></h2>

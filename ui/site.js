@@ -855,7 +855,6 @@ function upcomingBlock() {
   const soonest = (one, other) => one.day.localeCompare(other.day);
   const others = [
     ...birthdaysWithin(BIRTHDAY_NOTICE.own, BIRTHDAY_NOTICE.others).map((item) => ({ day: item.day, node: () => birthdayRow(item, true) })),
-    ...togetherWithin(TOGETHER_NOTICE).map((member) => ({ day: member.together.next.day, node: () => togetherRow(member) })),
     ...dates.map((item) => ({ day: item.day, node: () => {
       const [, month, day] = item.day.split("-").map(Number);
       const mark = h("span", { class: `coming-day ${daysUntil(item.day) ? "" : "now"}` }, h("b", {}, String(day)), h("small", {}, `${month}月`));
@@ -877,7 +876,7 @@ function upcomingBlock() {
       h("span", { class: `coming-day ${daysUntil(meet.day) ? "" : "now"}` }, h("b", {}, String(day)), h("small", {}, `${month}月`)),
       h("span", { class: "coming-words" }, h("b", {}, "和 ", h("span", { lang: "ja" }, meet.member), " 见面"),
         h("span", { lang: "ja" }, [partWords(meet), `${meet.tickets} 张`, meet.event].filter(Boolean).join(" · "))));
-  } }));
+  } })).concat(togetherWithin(TOGETHER_NOTICE).slice(0, 2).map((member) => ({ day: member.together.next.day, node: () => togetherRow(member) })));
   const rows = [...own, ...others.slice(0, 5 - own.length)].sort(soonest);
   return rows.length ? homeSection("接下来", "全部日程", () => openPlan(),
     h("div", { class: "lines" }, rows.map(({ node }) => node()))) : null;
