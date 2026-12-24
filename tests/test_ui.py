@@ -2,6 +2,7 @@ import re
 import unittest
 from pathlib import Path
 
+from blog_rss import HINATAZAKA_NAMES, MEMBER_PROFILES
 
 ROOT = Path(__file__).resolve().parents[1]
 BLOG_STUDIO = ROOT / "blog-studio"
@@ -296,6 +297,21 @@ class ManagementPanelTests(unittest.TestCase):
         self.assertEqual(used - set(ids), set())
         icons = set(re.findall(r'(?:icon|toolButton)\("(\w+)"', APP))
         self.assertEqual({f"i-{name}" for name in icons} - set(ids), set())
+
+    def test_the_penlight_of_every_member(self):
+        script = (ROOT / "ui" / "penlight.js").read_text(encoding="utf-8")
+        colours = set(re.findall(r"(\w+): \[\"#[0-9a-f]{6}\"", script))
+        lists = dict(re.findall(r"  (\w+): `\n(.*?)`", script, re.DOTALL))
+        found = {}
+        for service, text in lists.items():
+            for entry in text.strip().split(","):
+                name, *own = entry.split()
+                self.assertIn(len(own), (1, 2), entry)
+                self.assertLessEqual(set(own), colours, entry)
+                self.assertNotIn(name, found)
+                found[name] = service
+        self.assertLessEqual(set(MEMBER_PROFILES) | set(HINATAZAKA_NAMES), set(found))
+        self.assertEqual({found[name] for name in MEMBER_PROFILES}, {"nogizaka"})
 
     def test_no_name_is_used_by_two_scripts(self):
         # They share one space; the second one would silently replace the first.

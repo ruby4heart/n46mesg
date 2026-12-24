@@ -20,6 +20,7 @@ function openCard(member) {
   $("cardPhoto").replaceChildren(face);
   $("cardRows").replaceChildren();
   drawTogether(member);
+  drawCardPens(member);
   drawCardRows(member, {});
   drawCardWays(member);
   if (!$("card").open) $("card").showModal();

@@ -8,9 +8,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import watcher as watcher_module
-from nogizaka_downloader import format_timestamp, parse_timestamp
+from nogizaka_downloader import DownloadError, format_timestamp, parse_timestamp
 from secure_store import DPAPI_SECRET_MARKER, TokenVault
-from watcher import BackgroundWatcher, WatchSettings
+from watcher import BackgroundWatcher, TranslationClient, TranslationSettings, WatchSettings
 
 
 UTC = timezone.utc
@@ -174,6 +174,25 @@ class TokenVaultTests(unittest.TestCase):
             self.assertEqual(vault.load("nogizaka"), token)
             self.assertNotIn(token, path.read_text(encoding="utf-8"))
             self.assertEqual(vault.services(), ["nogizaka"])
+
+
+class WordsToSayTests(unittest.TestCase):
+    def test_japanese_with_its_reading_line_by_line(self):
+        client = TranslationClient(TranslationSettings(True, "deepseek", "x", "m", False))
+        answer = {"lines": [{"ja": "中国から来ました", "kana": "ちゅうごく から きました", "zh": "我来自中国"}]}
+        with unittest.mock.patch.object(client, "_ask", return_value=answer) as ask:
+            self.assertEqual(client.lines_to_say(["我来自中国"], "井上 和"), answer["lines"])
+            self.assertIn("井上 和", ask.call_args.args[0])
+            for wrong in ([], ["x"], [{"ja": "はい", "kana": ""}]):
+                ask.return_value = {"lines": wrong}
+                with self.assertRaises(DownloadError):
+                    client.lines_to_say(["我来自中国"], "井上 和")
+
+    def test_names_stay_as_they_are_in_messages(self):
+        client = TranslationClient(TranslationSettings(True, "deepseek", "x", "m", False))
+        with unittest.mock.patch.object(client, "_ask", return_value={"translation_zh": "和さくたん一起"}) as ask:
+            self.assertEqual(client.translate("さくたんと一緒"), "和さくたん一起")
+        self.assertIn("保留日文原文", ask.call_args.args[0])
 
 
 class WatchSettingsTests(unittest.TestCase):

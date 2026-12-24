@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from meets import Meets, cleaned, is_meeting, merged, short_event, split_talk
+from meets import Meets, cleaned, is_meeting, merged, short_event, split_talk, worth_telling
 from nogizaka_downloader import DownloadError
 
 
@@ -92,6 +92,61 @@ class MeetsTests(unittest.TestCase):
         self.assertEqual([(meet["day"], meet["part"]) for meet in self.meets.list("nogizaka")],
                          [("2027-01-23", 2), ("2027-01-10", 0), ("2026-12-19", 3), ("2026-12-19", 1)])
         self.assertEqual([meet["day"] for meet in self.meets.coming("nogizaka", "2026-12-20", "2027-01-20")], ["2027-01-10"])
+
+    def test_from_the_application_to_the_day(self):
+        meet = self.save(day="2026-12-28", stage="won", pay_by="2026-12-24T23:00", time="11:00", paid=False, part=2)
+        self.assertEqual((meet["stage"], meet["pay_by"], meet["time"]), ("won", "2026-12-24T23:00", "11:00"))
+        self.assertNotIn("paid", meet)
+        self.assertNotIn("result_at", meet)
+        odd = self.save(day="2026-12-29", stage="maybe", pay_by="soon", time="25:00", paid="yes")
+        self.assertFalse({"stage", "pay_by", "time", "paid"} & set(odd))
+        self.save(day="2026-12-28", stage="lost", part=3)
+        [first, second] = self.meets.coming("nogizaka", "2026-12-20", "2027-01-20")
+        self.assertEqual((first["part"], first["pay_by"], second["day"]), (2, "2026-12-24T23:00", "2026-12-29"))
+
+    def test_when_there_is_something_to_tell(self):
+        def told(meet, moment):
+            news = worth_telling(meet, datetime.fromisoformat(moment))
+            return news and (news[0], news[2])
+
+        meet = self.save(day="2026-12-28", stage="won", pay_by="2026-12-24T23:00", time="11:00", part=2)
+        self.assertIsNone(told(meet, "2026-12-23T22:00"))
+        self.assertEqual(told(meet, "2026-12-24T09:30"), (
+            "pay:2026-12-24T23:00:day", "和井上 和见面的券，还有 13 小时截止付款（日本时间 23:00）"))
+        self.assertEqual(told(meet, "2026-12-24T22:20"), (
+            "pay:2026-12-24T23:00:last", "和井上 和见面的券，还有 40 分钟截止付款（日本时间 23:00）"))
+        self.assertIsNone(told(meet, "2026-12-24T23:00"))
+        self.assertIsNone(told(meet | {"paid": True}, "2026-12-24T09:30"))
+        self.assertEqual(told(meet, "2026-12-27T10:00"), (
+            "eve:2026-12-28", "明天和井上 和见面（第2部 11:00），可以先写好想说的话"))
+        self.assertIn("再练一遍", told(meet | {"lines": [{"who": "me", "text": "こんにちは"}]}, "2026-12-27T10:00")[1])
+        self.assertIsNone(told(meet, "2026-12-28T10:00"))
+        applied = meet | {"stage": "applied", "result_at": "2026-12-20T18:00"}
+        self.assertIsNone(told(applied, "2026-12-20T17:59"))
+        self.assertEqual(told(applied, "2026-12-20T18:10")[0], "result:2026-12-20T18:00")
+        self.assertIsNone(told(applied, "2026-12-27T18:10"))
+        self.assertIsNone(told(meet | {"stage": "lost"}, "2026-12-27T10:00"))
+
+    def test_what_to_say_gets_ready(self):
+        meet = self.save(day="2026-12-28", lines=[
+            {"who": "me", "text": "我从中国来"}, {"who": "me", "text": "髪型かわいい", "zh": "发型真可爱"},
+            {"who": "me", "text": "またね", "kana": "またね"}, {"who": "thought", "text": "别紧张"},
+        ])
+
+        def ask(lines, name):
+            self.assertEqual((lines, name), (["我从中国来", "髪型かわいい"], "井上 和"))
+            # A line is written differently meanwhile.
+            self.save(id=meet["id"], day="2026-12-28", lines=[*meet["lines"], {"who": "me", "text": "新しい"}])
+            return [{"ja": "中国から来ました", "kana": "ちゅうごく から きました", "zh": "我是从中国来的"},
+                    {"ja": "髪型、可愛い", "kana": "かみがた かわいい", "zh": "发型可爱"}]
+
+        lines = self.meets.prepare(meet["id"], ask)["lines"]
+        self.assertEqual(lines[0], {"who": "me", "text": "中国から来ました", "zh": "我从中国来", "kana": "ちゅうごく から きました"})
+        # What was in Japanese already is never replaced.
+        self.assertEqual(lines[1], {"who": "me", "text": "髪型かわいい", "zh": "发型真可爱", "kana": "かみがた かわいい"})
+        self.assertEqual(lines[3:], [{"who": "thought", "text": "别紧张"}, {"who": "me", "text": "新しい"}])
+        with self.assertRaisesRegex(DownloadError, "先写几句"):
+            self.meets.prepare(self.save()["id"], ask)
 
     def test_what_cannot_be_saved(self):
         for values in ({"member": " "}, {"day": "12/19"}, {"id": "../x"}):

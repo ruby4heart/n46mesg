@@ -65,7 +65,7 @@ from organizer import Organizer
 from names import plain_name
 from old_data import OldData
 from official_schedule import OfficialSchedule, calendar_file, is_told
-from meets import Meets, is_meeting, short_event, split_talk
+from meets import Meets, is_meeting, short_event, split_talk, worth_telling
 from moving import Mover, left_behind, note
 from photo_folder import PhotoFolder
 from portraits import Portraits
@@ -3743,6 +3743,8 @@ def change_meet(action: str, body: dict[str, Any]) -> dict[str, Any]:
         first = "member" if body.get("first") == "member" else "me"
         return {"lines": split_talk(str(body.get("text") or "")[:20_000], str(body.get("member") or ""), first)}
     translator = message_translator()
+    if action == "prepare":
+        return {"meet": MEETS.prepare(str(body.get("id") or ""), translator.lines_to_say)}
     return {"meet": MEETS.translate(str(body.get("id") or ""), lambda lines: translator.translate_lines(
         lines, "一位粉丝和日本偶像在咪咕力（见面会）上的对话，按顺序分成了几行。"
     ))}
@@ -4016,6 +4018,16 @@ def tell_farewell(member: dict[str, Any]) -> None:
         DESKTOP_NOTICE(words, "毕业", {"service": member["service"], "group": member["group_id"]})
 
 
+def tell_meets(service: str) -> None:
+    """What to pay, what to look up and whom to see tomorrow."""
+    now = datetime.now(JAPAN).replace(tzinfo=None)
+    for meet in MEETS.list(service):
+        news = worth_telling(meet, now)
+        # The nights are quiet; what is still true in the morning is told then.
+        if news and LIBRARY.reader.may_notify("meets", datetime.now()) and LIBRARY.reader.first(f"meet:{meet['id']}:{news[0]}"):
+            DESKTOP_NOTICE(news[2], news[1], {"service": service, "meet": meet["id"]})
+
+
 class BirthdayNotice:
     """Tells the user on the day; looks at the calendar a few times an hour.
 
@@ -4064,6 +4076,7 @@ class BirthdayNotice:
                     DESKTOP_NOTICE(f"今天是{item['name']}的生日，记得说一声生日快乐！", "生日快乐", place)
             for item in farewells_of(service):
                 tell_farewell(item)
+            tell_meets(service)
         for member in LIBRARY.overview({})["members"]:
             whole = together_with(member)
             key = f"{member['service_id']}:{member['group_id']}"
@@ -4999,7 +5012,7 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == "/api/site/read-all":
                 get_blog_manager().store.mark_read(source=site_source(str(body.get("source") or "")))
                 self._json(HTTPStatus.OK, {"ok": True})
-            elif parsed.path in {f"/api/meets/{action}" for action in ("save", "remove", "split", "translate", "picture")}:
+            elif parsed.path in {f"/api/meets/{action}" for action in ("save", "remove", "split", "translate", "prepare", "picture")}:
                 self._json(HTTPStatus.OK, change_meet(parsed.path.rpartition("/")[2], body))
             elif parsed.path == "/api/site/reminder":
                 self._json(HTTPStatus.OK, change_reminder(body))

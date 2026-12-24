@@ -196,7 +196,7 @@ function momentField(input) {
       ? `${date.getFullYear() === new Date().getFullYear() ? "" : `${date.getFullYear()}年`}${date.getMonth() + 1}月${date.getDate()}日 周${"日一二三四五六"[date.getDay()]}`
       : date
       ? `${date.getFullYear() === new Date().getFullYear() ? "" : `${date.getFullYear()}年`}${date.getMonth() + 1}月${date.getDate()}日 ${pad(date.getHours())}:${pad(date.getMinutes())}`
-      : optional ? "不限" : "选择时间";
+      : input.dataset.empty || (optional ? "不限" : "选择时间");
   };
   Object.defineProperty(input, "value", {
     configurable: true,
@@ -212,6 +212,13 @@ function openCalendar(input, button, optional, onlyDay = false) {
   if (button.nextElementSibling?.classList.contains("calendar")) return;
   let chosen = input.value ? new Date(onlyDay ? `${input.value}T00:00` : input.value) : new Date();
   let month = new Date(chosen.getFullYear(), chosen.getMonth(), 1);
+  const before = input.value;
+  const { usual } = input.dataset; /* the time such a thing usually has */
+  if (!before && usual) {
+    chosen = new Date(`${today()}T${usual}`);
+    if (japanNow() > localMoment(chosen).slice(0, 16)) chosen.setDate(chosen.getDate() + 1);
+    month = new Date(chosen.getFullYear(), chosen.getMonth(), 1);
+  }
   const box = h("div", { class: "calendar", role: "dialog", "aria-label": "选择日期和时间" });
   const set = (date) => {
     chosen = date;
@@ -256,7 +263,7 @@ function openCalendar(input, button, optional, onlyDay = false) {
       h("div", { class: "days" }, [..."一二三四五六日"].map((name) => h("i", {}, name)), days),
       onlyDay ? "" : h("footer", {},
         time("小时", "Hours", 23), ":", time("分钟", "Minutes", 59),
-        optional ? h("button", { type: "button", class: "btn secondary", onclick: () => { input.value = ""; close(); } }, "不限") : null,
+        optional ? h("button", { type: "button", class: "btn secondary", onclick: () => { input.value = ""; close(); } }, input.dataset.empty ? "清除" : "不限") : null,
         h("button", { type: "button", class: "btn", onclick: () => { if (!input.value) set(chosen); close(); } }, "确定")));
   }
   const outside = (event) => { if (!box.contains(event.target) && !button.contains(event.target)) close(); };
@@ -265,6 +272,7 @@ function openCalendar(input, button, optional, onlyDay = false) {
     box.remove();
     document.removeEventListener("mousedown", outside, true);
     document.removeEventListener("keydown", escape, true);
+    if (!onlyDay && input.value !== before) input.dispatchEvent(new Event("change"));
   }
   draw();
   button.after(box);

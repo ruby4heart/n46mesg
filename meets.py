@@ -28,6 +28,10 @@ MEET_ID = re.compile(r"[0-9a-f]{12}")
 PICTURE_ID = re.compile(r"[0-9a-f]{20}")
 UNUSED = timedelta(days=1)  # until a picture that no report shows is removed
 KANA = re.compile(r"[\u3041-\u3096\u30a1-\u30fa]")
+STAGES = ("applied", "won", "lost")  # nothing at all is also possible
+# Both as the user reads them on the ticket site, in Japanese time.
+CLOCK = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
+RESULT_NEWS = timedelta(days=2)
 
 # -- the events of the official schedule -----------------------------------
 
@@ -158,14 +162,69 @@ def cleaned(values: dict[str, Any]) -> dict[str, Any]:
             continue
         if who == "picture" and not PICTURE_ID.fullmatch(text):
             continue
-        translation = _words(line.get("zh"), LONGEST_LINE, lines=True)
-        lines.append({"who": who, "text": "" if who == "cut" else text} | ({"zh": translation} if translation else {}))
+        # What it means, and for a line in Japanese how it is read.
+        more = {name: words for name in ("zh", "kana") if (words := _words(line.get(name), LONGEST_LINE, lines=True))}
+        lines.append({"who": who, "text": "" if who == "cut" else text} | more)
     photo = str(values.get("photo") or "")
     return {
         "member": member, "day": day, "photo": photo if PICTURE_ID.fullmatch(photo) else "", "event": _words(values.get("event"), 160),
         "part": _count(values.get("part"), 20), "tickets": _count(values.get("tickets"), 999) or 1,
         "cost": _count(values.get("cost"), 99_999_999), "lines": lines, "note": _words(values.get("note"), 5000, lines=True),
+    } | _plans(values)
+
+
+def _plans(values: dict[str, Any]) -> dict[str, Any]:
+    """What matters before the day: how the application went, and until when to pay."""
+    stage = values.get("stage") if values.get("stage") in STAGES else ""
+    clock = str(values.get("time") or "")
+    plans = {
+        "stage": stage, "time": clock if CLOCK.fullmatch(clock) else "", "paid": values.get("paid") is True,
+        "result_at": _moment(values.get("result_at")), "pay_by": _moment(values.get("pay_by")),
     }
+    return {name: value for name, value in plans.items() if value}
+
+
+def _moment(value: Any) -> str:
+    """Such as "2026-12-28T23:00"."""
+    try:
+        return datetime.fromisoformat(str(value or "")).replace(tzinfo=None).isoformat(timespec="minutes")
+    except ValueError:
+        return ""
+
+
+def in_words(meet: dict[str, Any]) -> str:
+    """"（第2部 11:00）", as far as it is known."""
+    known = " ".join(filter(None, (f"第{meet['part']}部" if meet.get("part") else "", meet.get("time", ""))))
+    return f"（{known}）" if known else ""
+
+
+def worth_telling(meet: dict[str, Any], now: datetime) -> tuple[str, str, str] | None:
+    """What the user should hear about right now: a mark of its own, a title and the words.
+
+    "now" is the time in Japan, without a zone.
+    """
+    member, stage = meet["member"], meet.get("stage", "")
+    if stage == "won" and not meet.get("paid") and meet.get("pay_by"):
+        left = datetime.fromisoformat(meet["pay_by"]) - now
+        if timedelta(0) < left <= timedelta(hours=24):
+            last = left <= timedelta(hours=3)
+            hours, minutes = divmod(int(left.total_seconds()) // 60, 60)
+            words = f"{hours} 小时" if hours else f"{max(minutes, 1)} 分钟"
+            return (
+                f"pay:{meet['pay_by']}:{'last' if last else 'day'}", "咪咕力还没付款",
+                f"和{member}见面的券，还有 {words}截止付款（日本时间 {meet['pay_by'][11:]}）",
+            )
+    if stage == "applied" and meet.get("result_at"):
+        since = now - datetime.fromisoformat(meet["result_at"])
+        if timedelta(0) <= since <= RESULT_NEWS:
+            return f"result:{meet['result_at']}", "抽选结果", f"{member}的咪咕力应该出结果了，去看看有没有当选"
+    if stage not in ("applied", "lost") and date.fromisoformat(meet["day"]) - now.date() == timedelta(days=1):
+        ready = any(line["who"] == "me" for line in meet["lines"])
+        return (
+            f"eve:{meet['day']}", "明天见面",
+            f"明天和{member}见面{in_words(meet)}，{'想说的话再练一遍吧' if ready else '可以先写好想说的话'}",
+        )
+    return None
 
 
 def merged(here: dict[str, Any], there: dict[str, Any]) -> dict[str, Any]:
@@ -175,6 +234,9 @@ def merged(here: dict[str, Any], there: dict[str, Any]) -> dict[str, Any]:
         if str(meet.get("changed", "")) >= str((both.get(meet_id) or {}).get("changed", "")):
             both[meet_id] = meet
     return both
+
+
+COMING = ("id", "member", "day", "event", "part", "tickets", "photo", "stage", "time", "paid", "result_at", "pay_by")
 
 
 class Meets:
@@ -204,8 +266,9 @@ class Meets:
 
     def coming(self, service: str, first_day: str, last_day: str) -> list[dict[str, Any]]:
         return [
-            {name: meet[name] for name in ("id", "member", "day", "event", "part", "tickets")}
-            for meet in reversed(self.list(service)) if first_day <= meet["day"] <= last_day
+            {name: meet[name] for name in COMING if name in meet}
+            for meet in reversed(self.list(service))
+            if first_day <= meet["day"] <= last_day and meet.get("stage") != "lost"
         ]
 
     def save(self, service: str, values: dict[str, Any]) -> dict[str, Any]:
@@ -276,12 +339,39 @@ class Meets:
         wanted = [line["text"] for line in meet["lines"] if not line.get("zh") and KANA.search(line["text"])]
         if not wanted:
             raise DownloadError("没有需要翻译的日文")
-        # The user may go on writing meanwhile, so this goes by the words.
         found = dict(zip(wanted, translate(wanted)))
+        return self._change_lines(
+            meet_id, lambda line: line if line.get("zh") or not found.get(line["text"]) else line | {"zh": found[line["text"]]}
+        )
+
+    def _change_lines(self, meet_id: str, change: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
+        """The user may go on writing meanwhile, so whoever changes a line goes by its words."""
         with self.lock:
             meet = self._load().get(meet_id)
             if not meet:
                 raise DownloadError("找不到这篇记录")
-            lines = [line if line.get("zh") or not found.get(line["text"]) else line | {"zh": found[line["text"]]}
-                     for line in meet["lines"]]
-            return self.save(meet["service"], meet | {"lines": lines})
+            return self.save(meet["service"], meet | {"lines": [change(line) for line in meet["lines"]]})
+
+    def prepare(self, meet_id: str, ask: Callable[[list[str], str], list[dict[str, str]]]) -> dict[str, Any]:
+        """What the user is going to say, in Japanese and with how it is read.
+
+        A line that is already in Japanese stays as it is; Chinese moves below the Japanese.
+        """
+        with self.lock:
+            meet = self._load().get(meet_id)
+        if not meet:
+            raise DownloadError("找不到这篇记录")
+        wanted = [line["text"] for line in meet["lines"] if line["who"] == "me" and not line.get("kana")]
+        if not wanted:
+            raise DownloadError("都已经有读音了" if meet["lines"] else "先写几句想说的话")
+        found = dict(zip(wanted, ask(wanted, meet["member"])))
+
+        def ready(line: dict[str, Any]) -> dict[str, Any]:
+            answer = found.get(line["text"])
+            if line["who"] != "me" or line.get("kana") or not answer:
+                return line
+            if KANA.search(line["text"]):
+                return line | {"kana": answer["kana"], "zh": line.get("zh") or answer["zh"]}
+            return line | {"text": answer["ja"], "kana": answer["kana"], "zh": line["text"]}
+
+        return self._change_lines(meet_id, ready)

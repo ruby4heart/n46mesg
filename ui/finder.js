@@ -47,6 +47,7 @@ function finderPlaces() {
     place("消息", "chat", "xiaoxi", () => goTo("messages")),
     place("相册", "photo", "xiangce zhaopian", () => goTo("album")),
     place("历代公式照", "history", "lidai gongshizhao yiqian", () => void openLooksOfSomebody()),
+    place("应援灯和应援色", "live", "yingyuan deng penlight sairiumu サイリウム ペンライト", () => openLight()),
     place("日历", "calendar", "rili zhengli", () => goTo("days")),
     place("博客", "blog", "boke blog", () => goTo("blog")),
     place("新闻", "news", "xinwen news", () => { site.view = "list"; goTo("news"); }),

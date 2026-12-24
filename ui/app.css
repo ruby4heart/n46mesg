@@ -1619,7 +1619,7 @@ progress.thin::-webkit-progress-value { border-radius: 2px; background: var(--fi
 .letter-meaning { max-height: 150px; padding: 10px 14px; overflow-y: auto; border-radius: 10px; background: var(--tint); font-size: 13px; line-height: 1.7; white-space: pre-line; }
 .letter-meaning b { display: block; color: var(--accent-dark); font-size: 12px; }
 
-.toasts { position: fixed; left: 50%; bottom: 28px; z-index: 80; display: grid; justify-items: center; gap: 8px; transform: translateX(-50%); pointer-events: none; }
+.toasts { position: fixed; inset: auto auto 28px 50%; z-index: 80; margin: 0; padding: 0; border: 0; background: none; overflow: visible; display: grid; justify-items: center; gap: 8px; transform: translateX(-50%); pointer-events: none; }
 .toast { display: flex; align-items: center; gap: 14px; max-width: 520px; padding: 10px 20px; border-radius: 12px; background: var(--toast); color: #fff; box-shadow: 0 10px 28px rgb(43 36 48 / .3); }
 .toast button { flex: none; color: var(--glow); font-weight: 600; pointer-events: auto; }
 .toast.error { background: var(--danger); }

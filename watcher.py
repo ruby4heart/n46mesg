@@ -827,7 +827,8 @@ class TranslationClient:
         if not self.settings.api_key:
             raise DownloadError("后台自动翻译已开启，但尚未配置翻译 API Key")
         prompt = (
-            "把下面的日文偶像消息翻译成自然简体中文。保留语气、称呼、表情符号和换行，"
+            "把下面的日文偶像消息翻译成自然简体中文。保留语气、称呼、表情符号和换行。"
+            "人名和昵称、歌名、团体名、节目名、演唱会名等专有名词保留日文原文，不要音译、意译或换成别人的名字。"
             "不要补充解释。只返回 JSON：{\"translation_zh\":\"中文译文\"}\n\n"
             + original
         )
@@ -861,6 +862,25 @@ class TranslationClient:
         if not isinstance(result, list) or len(result) != len(lines):
             raise DownloadError("翻译 API 返回的行数和字幕不一样，可以再试一次")
         return [str(line).strip() for line in result]
+
+    def lines_to_say(self, lines: list[str], name: str) -> list[dict[str, str]]:
+        """What a fan wants to say to a member, in Japanese that can be read aloud."""
+        result = self._ask(
+            f"下面是一位粉丝准备在咪咕力（每张券约 10 秒的见面会）上亲口对日本偶像{name}说的话，按顺序分成了几行，"
+            "有的是中文，有的是日文。每一行给出三项："
+            "ja 是自然、亲切、简短、好说出口的日语，原文已经是日文的一个字都不要改；"
+            "kana 是 ja 整句的读音，全部用平假名（外来语也用平假名），词和词之间用空格隔开，"
+            "助词按实际发音写（は写成わ、へ写成え、を写成お），不要漏掉任何词；"
+            "zh 是这一行的简体中文意思，人名保留原文。"
+            "行数和顺序必须和原来一样，不要补充解释。"
+            '只返回 JSON：{"lines":[{"ja":"…","kana":"…","zh":"…"}]}\n\n' + json.dumps(lines, ensure_ascii=False)
+        ).get("lines")
+        if not isinstance(result, list) or len(result) != len(lines) or not all(isinstance(line, dict) for line in result):
+            raise DownloadError("翻译 API 返回的行数不一样，可以再试一次")
+        ready = [{key: str(line.get(key) or "").strip() for key in ("ja", "kana", "zh")} for line in result]
+        if not all(line["ja"] and line["kana"] for line in ready):
+            raise DownloadError("翻译 API 没有返回日语和读音，可以再试一次")
+        return ready
 
     def _ask(self, prompt: str) -> dict[str, Any]:
         return self._deepseek(prompt) if self.settings.provider == "deepseek" else self._openai(prompt)

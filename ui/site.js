@@ -819,16 +819,24 @@ function upcomingBlock() {
     } }))
   ].sort(soonest);
   /* What the user is going to do comes before what else there is. */
-  const own = comingMeets().slice(0, 3).map((meet) => ({ day: meet.day, node: () => {
+  const own = comingMeets().filter(waitsForPayment).slice(0, 2).map((meet) => ({ day: meet.pay_by.slice(0, 10), node: () => paymentRow(meet) })).concat(comingMeets().slice(0, 3).map((meet) => ({ day: meet.day, node: () => {
     const [, month, day] = meet.day.split("-").map(Number);
     return h("button", { type: "button", class: "coming", onclick: () => void visitMeet(meet.id) },
       h("span", { class: `coming-day ${daysUntil(meet.day) ? "" : "now"}` }, h("b", {}, String(day)), h("small", {}, `${month}月`)),
       h("span", { class: "coming-words" }, h("b", {}, "和 ", h("span", { lang: "ja" }, meet.member), " 见面"),
-        h("span", { lang: "ja" }, [partWords(meet), `${meet.tickets} 张`, meet.event].filter(Boolean).join(" · "))));
-  } })).concat(togetherWithin(TOGETHER_NOTICE).slice(0, 2).map((member) => ({ day: member.together.next.day, node: () => togetherRow(member) })));
+        h("span", { lang: "ja" }, [partWords(meet), meet.time, meet.stage === "applied" ? STAGES.applied : "", `${meet.tickets} 张`, meet.event].filter(Boolean).join(" · "))));
+  } }))).concat(togetherWithin(TOGETHER_NOTICE).slice(0, 2).map((member) => ({ day: member.together.next.day, node: () => togetherRow(member) })));
   const rows = [...own, ...others.slice(0, 5 - own.length)].sort(soonest);
   return rows.length ? homeSection("接下来", "全部日程", () => openPlan(),
     h("div", { class: "lines" }, rows.map(({ node }) => node()))) : null;
+}
+
+function paymentRow(meet) {
+  const [, month, day] = meet.pay_by.slice(0, 10).split("-").map(Number);
+  return h("button", { type: "button", class: "coming due", onclick: () => void visitMeet(meet.id) },
+    h("span", { class: "coming-day now" }, h("b", {}, String(day)), h("small", {}, `${month}月`)),
+    h("span", { class: "coming-words" }, h("b", {}, "付款截止：和 ", h("span", { lang: "ja" }, meet.member), " 见面"),
+      h("span", {}, `日本时间 ${meet.pay_by.slice(11)} · ${momentLeft(meet.pay_by)}`)));
 }
 
 /* One article in a list of another page. */

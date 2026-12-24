@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/ui/splash.css">
   <link rel="stylesheet" href="/ui/card.css">
   <link rel="stylesheet" href="/ui/looks.css">
+  <link rel="stylesheet" href="/ui/stage.css">
 </head>
 <body data-world="nogizaka" data-page="home" spellcheck="false">
   <svg class="sprite" aria-hidden="true">
@@ -897,12 +898,34 @@
   <dialog class="member-card" id="card" aria-labelledby="cardName" tabindex="-1">
     <div class="card-photo" id="cardPhoto"></div>
     <div class="card-words">
-      <div class="card-who"><small id="cardGroup"></small><h2 id="cardName" lang="ja"></h2><p><span id="cardKana" lang="ja"></span><button type="button" class="link" id="cardProfile" hidden>官网资料</button></p></div>
+      <div class="card-who"><small id="cardGroup"></small><h2 id="cardName" lang="ja"></h2><p><span id="cardKana" lang="ja"></span><button type="button" class="link" id="cardProfile" hidden>官网资料</button></p><button type="button" class="card-pens" id="cardPens" title="打开应援灯"></button></div>
       <div class="card-together" id="cardTogether"></div>
       <div class="card-rows" id="cardRows"></div>
       <div class="card-ways" id="cardWays"></div>
     </div>
     <button type="button" class="icon-button card-close" id="cardClose" title="关闭（Esc）" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
+  </dialog>
+  <dialog class="light" id="light" aria-label="应援灯" tabindex="-1">
+    <div class="light-page" id="lightPage">
+      <div class="light-glow" id="lightGlow"></div>
+      <div class="light-name" id="lightName"></div>
+      <div class="light-bar" id="lightBar">
+        <div class="light-tools"><div class="segmented" id="lightSide" role="group" aria-label="颜色"></div>
+          <button type="button" class="btn secondary" id="lightPens">改颜色</button>
+          <button type="button" class="icon-button" id="lightFull" title="全屏（F）" aria-label="全屏"><svg><use href="#i-expand"/></svg></button>
+          <button type="button" class="icon-button" id="lightClose" title="关闭（Esc）" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+        <div class="light-people" id="lightPeople" role="group" aria-label="成员"></div>
+      </div>
+    </div>
+  </dialog>
+  <dialog class="cue" id="cue" aria-label="提词卡" tabindex="-1">
+    <header><div class="cue-who" id="cueWho"></div>
+      <button type="button" class="btn secondary" id="cueReady" title="中文换成日语，日语标上读音">换成日语，标上读音</button>
+      <select id="cueReading" aria-label="读音"></select>
+      <button type="button" class="icon-button" id="cueClose" title="关闭（Esc）" aria-label="关闭"><svg><use href="#i-close"/></svg></button></header>
+    <div class="cue-lines" id="cueLines"></div>
+    <footer id="cueClock"><i class="cue-bar"></i><b id="cueLeft"></b><small>秒</small><span id="cueWords" role="status"></span>
+      <select id="cueSeconds" aria-label="一张券多少秒"></select><button type="button" class="btn" id="cueStart">开始练习</button></footer>
   </dialog>
   <dialog class="gather" id="gather" aria-labelledby="gatherName" tabindex="-1">
     <header><span id="gatherFace"></span><div><small id="gatherLabel"></small><h2 id="gatherName" lang="ja"></h2></div></header>
@@ -967,6 +990,7 @@
   <script src="/ui/olddata.js"></script>
   <script src="/ui/folder.js"></script>
   <script src="/ui/card.js"></script>
+  <script src="/ui/penlight.js"></script>
   <script src="/ui/portraits.js"></script>
   <script src="/ui/poster.js"></script>
   <script src="/ui/qq.js"></script>
@@ -978,6 +1002,7 @@
   <script src="/ui/review.js"></script>
   <script src="/ui/pictures.js"></script>
   <script src="/ui/meets.js"></script>
+  <script src="/ui/cue.js"></script>
   <script src="/ui/player.js"></script>
   <script src="/ui/subtitles.js"></script>
   <script src="/ui/finder.js"></script>

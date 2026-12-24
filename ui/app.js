@@ -117,7 +117,20 @@ function peekText(message) {
   return { photo: "[照片]", video: "[视频]", audio: "[语音]" }[message.type] || "";
 }
 
+/* Whatever lies outside of an open dialog is behind it, so the notes go along with it. */
+function placeToasts() {
+  const box = $("toasts");
+  const dialogs = [...document.querySelectorAll("dialog:modal")];
+  const top = dialogs.find((dialog) => dialog.id === "dialog") || dialogs.at(-1) || document.body;
+  if (box.parentElement !== top) {
+    top.append(box);
+    if (top === document.body) box.removeAttribute("popover"); else box.popover = "manual";
+  }
+  if (box.popover && !box.matches(":popover-open")) box.showPopover();
+}
+
 function toast(text, tone = "", action = null) {
+  placeToasts();
   const note = h("div", { class: `toast ${tone}` }, text,
     action ? h("button", { type: "button", onclick: action.run }, action.label) : null);
   /* News replaces older news; only problems stay for their full time. */
@@ -1440,7 +1453,8 @@ async function followNotice() {
   if (story.open) closeStory();
   if (place.page) { goTo(place.page, place.tab); return true; }
   if (place.service !== app.world) setWorld(place.service);
-  if (place.article) visitArticle({ service: place.service, kind: place.kind, entry_id: place.article });
+  if (place.meet) void visitMeet(place.meet);
+  else if (place.article) visitArticle({ service: place.service, kind: place.kind, entry_id: place.article });
   else if (place.kind) {
     if (place.kind === "news") site.view = "list";
     goTo(place.kind);
@@ -1594,7 +1608,10 @@ function connectEvents() {
   connectMemories();
   connectPlayer();
   connectStory();
+  document.addEventListener("close", placeToasts, true);
   connectMeets();
+  connectCue();
+  connectLight();
   connectSubtitles();
   connectFinder();
   connectSite();

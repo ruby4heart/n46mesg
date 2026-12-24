@@ -10,9 +10,12 @@ const JUST_NOW = 6; /* days after an event in which a new report is most likely 
 const samePerson = (one, other) => plainName(one) === plainName(other);
 const withoutSpace = (name) => name.replace(/\s/g, "");
 const isPlanned = (meet) => meet.day > today();
+/* Neither what is still to come nor what came to nothing. */
+const hasHappened = (meet) => !isPlanned(meet) && meet.stage !== "lost" && (meet.stage !== "applied" || meet.lines.length > 0);
+const STAGES = { applied: "已申请", won: "当选", lost: "落选" };
 const latestFirst = (a, b) => b.day.localeCompare(a.day) || b.part - a.part || String(b.created).localeCompare(String(a.created));
 const partWords = (meet) => (meet.part ? `第${meet.part}部` : "");
-const meetsWith = (name, year = "") => meets.list.filter((meet) => samePerson(meet.member, name) && meet.day.startsWith(year) && !isPlanned(meet));
+const meetsWith = (name, year = "") => meets.list.filter((meet) => samePerson(meet.member, name) && meet.day.startsWith(year) && hasHappened(meet));
 
 function resetMeets() {
   Object.assign(meets, { world: "", list: [], events: {}, people: [], open: null, choosing: false, who: "" });
@@ -20,7 +23,7 @@ function resetMeets() {
 
 /* For the home page, which may be drawn before the reports were read. */
 const comingMeets = () => (meets.world !== app.world ? site.overview?.meets || []
-  : meets.list.filter(({ day }) => daysUntil(day) >= 0 && daysUntil(day) <= 45).sort((a, b) => latestFirst(b, a)));
+  : meets.list.filter(({ day, stage }) => stage !== "lost" && daysUntil(day) >= 0 && daysUntil(day) <= 45).sort((a, b) => latestFirst(b, a)));
 
 /* Read again whenever the page is opened; what is being written stays. */
 async function loadMeets() {
@@ -129,9 +132,22 @@ function meetNode(meet) {
     faceOf(meet),
     h("div", {},
       h("div", { class: "post-top" }, h("span", {}, [plainDay(meet.day), partWords(meet)].filter(Boolean).join(" · ")),
-        h("time", {}, isPlanned(meet) ? `${daysUntil(meet.day)} 天后` : `${meet.tickets} 张`)),
+        h("time", { class: waitsForPayment(meet) ? "due" : "" }, waitsForPayment(meet) ? "待付款" : meet.stage === "lost" ? STAGES.lost
+          : isPlanned(meet) ? (meet.stage === "applied" ? STAGES.applied : `${daysUntil(meet.day)} 天后`) : `${meet.tickets} 张`)),
       h("b", { lang: "ja" }, meet.member),
       h("small", { lang: "ja" }, first ? first.text.replace(/\s+/g, " ") : meet.event || "还没有写")));
+}
+
+/* Times of the ticket site are those of Japan, wherever this computer is. */
+const japanNow = () => { const { day, time } = tokyo(Date.now()); return `${day}T${time}`; };
+const waitsForPayment = (meet) => meet.stage === "won" && !meet.paid && meet.pay_by > japanNow();
+
+/* "还有 1 天 5 小时" */
+function momentLeft(moment) {
+  const minutes = Math.round((new Date(`${moment}Z`) - new Date(`${japanNow()}Z`)) / 60000);
+  if (minutes <= 0) return "";
+  const [days, hours] = [Math.floor(minutes / 1440), Math.floor((minutes % 1440) / 60)];
+  return `还有 ${days ? `${days} 天${hours ? ` ${hours} 小时` : ""}` : hours ? `${hours} 小时` : `${minutes} 分钟`}`;
 }
 
 function openMeet(meet) {
@@ -213,7 +229,7 @@ function drawPeople() {
 
 function drawMeetPane() {
   if (meets.open) { drawMeetEditor(meets.open); return; }
-  const past = meets.list.filter((meet) => !isPlanned(meet) && (!meets.who || samePerson(meet.member, meets.who)));
+  const past = meets.list.filter((meet) => hasHappened(meet) && (!meets.who || samePerson(meet.member, meets.who)));
   if (!past.length) {
     $("meetPane").replaceChildren(h("div", { class: "scroll" }, h("div", { class: "memory-empty" }, icon("chat"),
       h("h2", {}, "记下每一次见面"),
@@ -331,6 +347,44 @@ function meetFacts(meet) {
   return facts;
 }
 
+/* Before the day: did it work out, and until when is it to be paid? */
+function meetPlan(meet) {
+  if (daysUntil(meet.day) < 0) return null;
+  const box = h("div", { class: "meet-plan" });
+  const changed = () => { meet.touched = true; void saveMeet(meet); };
+  const moment = (name, empty, usual) => {
+    const input = h("input", { type: "hidden", value: meet[name] || "", "data-optional": true, "data-empty": empty, "data-usual": usual, onchange: () => { meet[name] = input.value; changed(); draw(); } });
+    return h("div", { class: "meet-moment" }, input);
+  };
+  const draw = () => {
+    const late = meet.stage === "won" && !meet.paid && meet.pay_by && !waitsForPayment(meet);
+    box.classList.toggle("due", waitsForPayment(meet) || Boolean(late));
+    box.replaceChildren(...[
+      h("select", { "aria-label": "状态", onchange: (event) => { meet.stage = event.target.value; changed(); draw(); } },
+        h("option", { value: "" }, "还没申请"), Object.entries(STAGES).map(([value, label]) => h("option", { value, selected: meet.stage === value }, label))),
+      ...(meet.stage === "applied" ? [h("span", {}, "结果"), moment("result_at", "什么时候公布", "18:00")] : []),
+      ...(meet.stage === "won" ? [
+        h("label", { class: "choice" }, h("input", { type: "checkbox", checked: Boolean(meet.paid), onchange: (event) => { meet.paid = event.target.checked; changed(); draw(); } }), "已付款"),
+        ...(meet.paid ? [] : [h("span", {}, "付款截止"), moment("pay_by", "填一下，会提醒你", "23:00")]),
+        meet.paid || !meet.pay_by ? null : h("em", {}, late ? "已经过了截止时间" : momentLeft(meet.pay_by))
+      ] : []),
+      meet.stage === "lost" ? null : h("label", { class: "meet-time" }, h("span", {}, "日本时间"), h("input", {
+        value: meet.time || "", maxLength: 5, placeholder: "11:00", inputMode: "numeric", "aria-label": "几点开始，日本时间",
+        onfocus: (event) => event.target.select(),
+        onchange: (event) => {
+          const [, hours, minutes] = /^\s*(\d{1,2})\D?(\d{2})?\s*$/.exec(event.target.value) || [];
+          meet.time = hours && Number(hours) < 24 && Number(minutes || 0) < 60 ? `${hours.padStart(2, "0")}:${minutes || "00"}` : "";
+          event.target.value = meet.time;
+          changed();
+        }
+      }))
+    ].filter(Boolean));
+    box.querySelectorAll('input[type="hidden"]').forEach(momentField);
+  };
+  draw();
+  return box;
+}
+
 function drawMeetEditor(meet) {
   const talk = h("div", { class: "talk" });
   const note = h("textarea", {
@@ -342,10 +396,12 @@ function drawMeetEditor(meet) {
       h("button", { type: "button", class: "meet-photo", title: "换照片", "aria-label": "换照片", onclick: () => void changePhoto(meet) }, faceOf(meet), icon("photo")),
       h("button", { type: "button", class: "meet-who", title: "换一位成员", onclick: () => { meets.choosing = true; drawPeople(); } },
         h("b", { lang: "ja" }, meet.member)),
-      h("button", { type: "button", class: "btn", onclick: () => void shareMeet(meet) }, "做成图片"),
+      daysUntil(meet.day) >= 0
+        ? h("button", { type: "button", class: "btn", title: "当天看着说的大字卡，也可以倒计时练习", onclick: () => void openCue(meet) }, "提词卡")
+        : h("button", { type: "button", class: "btn", onclick: () => void shareMeet(meet) }, "做成图片"),
       h("button", { type: "button", class: "icon-button", title: "更多", "aria-label": "更多", "aria-haspopup": "menu", onclick: (event) => menuBelow(event.currentTarget, meetMenu(meet)) }, icon("more")),
       h("button", { type: "button", class: "icon-button", title: "关闭", "aria-label": "关闭", onclick: () => openMeet(null) }, icon("close"))),
-    meetFacts(meet),
+    ...[meetFacts(meet), meetPlan(meet)].filter(Boolean),
     h("div", { class: "scroll" }, talk, h("div", { class: "meet-note" }, note)),
     sayBar(meet));
   drawTalk(meet);
@@ -355,7 +411,7 @@ function drawTalk(meet, down = false) {
   const box = $("meetPane").querySelector(".talk");
   if (!box) return;
   box.replaceChildren(...(meet.lines.length ? meet.lines.map((line, index) => talkLine(meet, line, meet.lines[index - 1]))
-    : [h("p", { class: "talk-hint" }, isPlanned(meet) ? "可以先写好想说的话" : "从第一句开始写；已经写好的整段对话，直接粘贴进来就会自动分开")]));
+    : [h("p", { class: "talk-hint" }, isPlanned(meet) ? "先写好想说的话。写中文也可以，打开“提词卡”能换成日语，并标上读音" : "从第一句开始写；已经写好的整段对话，直接粘贴进来就会自动分开")]));
   if (down) box.parentElement.scrollTop = box.offsetHeight;
 }
 
@@ -365,7 +421,11 @@ function talkLine(meet, line, before) {
   const words = (name, label) => {
     const node = h("div", {
       class: name, contentEditable: "plaintext-only", spellcheck: false, role: "textbox", "aria-label": label, lang: name === "zh" || !isJapanese(line.text) ? "zh-CN" : "ja",
-      oninput: () => { line[name] = node.innerText.trim(); saveSoon(meet); },
+      oninput: () => {
+        line[name] = node.innerText.trim();
+        if (name === "text") delete line.kana; /* it was how the former words are read */
+        saveSoon(meet);
+      },
       onkeydown: (event) => {
         if (event.key === "Escape" || (event.key === "Enter" && !event.shiftKey && !event.isComposing)) { event.preventDefault(); event.stopPropagation(); node.blur(); }
       },
@@ -380,7 +440,7 @@ function talkLine(meet, line, before) {
     line.who === "member" ? faceOf(meet) : null,
     line.who === "picture" ? h("img", { class: "talk-picture", src: pictureUrl(line.text), alt: "图片" }) : line.who === "cut" ? h("div", { class: "talk-words", "aria-label": "省略" }, h("i"), h("i"), h("i")) : h("div", { class: "talk-words" },
       line.who === "staff" ? h("small", {}, SPEAKERS.staff) : null,
-      words("text", SPEAKERS[line.who]), line.zh ? words("zh", "译文") : null),
+      words("text", SPEAKERS[line.who]), line.kana && daysUntil(meet.day) >= 0 ? words("kana", "读音") : null, line.zh ? words("zh", "译文") : null),
     h("button", { type: "button", class: "icon-button", title: "这一句", "aria-label": "这一句的更多操作", "aria-haspopup": "menu", onclick: (event) => menuBelow(event.currentTarget, lineMenu(meet, line)) }, icon("more")));
 }
 
@@ -438,6 +498,9 @@ async function changePhoto(meet) {
 
 /* Below the chat: who speaks, and the next words.  The two take turns by themselves. */
 function sayBar(meet) {
+  /* Beforehand the user writes down what to say, later the two take turns. */
+  const ahead = isPlanned(meet);
+  if (ahead) meet.turn ||= "me";
   meet.turn ||= meet.lines.findLast((line) => line.who === "me" || line.who === "member")?.who === "me" ? "member" : "me";
   const who = h("div", { class: "segmented", role: "group", "aria-label": "谁说的" }, Object.entries(SPEAKERS).map(([name, label]) =>
     h("button", { type: "button", "data-who": name, onclick: () => { turn(name); field.focus(); } }, label)));
@@ -450,7 +513,8 @@ function sayBar(meet) {
   const add = (lines) => {
     meet.lines.push(...lines);
     const last = lines.findLast((line) => line.who === "me" || line.who === "member");
-    if (last) turn(last.who === "me" ? "member" : "me");
+    if (ahead) turn("me");
+    else if (last) turn(last.who === "me" ? "member" : "me");
     else turn(meet.lines.findLast((line) => line.who === "me" || line.who === "member")?.who === "me" ? "member" : "me");
     drawTalk(meet, true);
     void saveMeet(meet);
@@ -499,6 +563,8 @@ function sayBar(meet) {
 function meetMenu(meet) {
   const some = wordsIn(meet).length;
   return [
+    daysUntil(meet.day) >= 0 && { label: "换成日语，标上读音", disabled: linesToSay(meet).every(({ kana }) => kana), run: () => void readyToSay(meet) },
+    daysUntil(meet.day) >= 0 && { label: "做成图片", disabled: !some, run: () => void shareMeet(meet) },
     { label: "把日文翻译成中文", disabled: !wordsIn(meet).some((line) => !line.zh && isJapanese(line.text)), run: () => void translateMeet(meet) },
     { label: "复制文字", disabled: !some, run: () => void copyText(meetText(meet)).catch((error) => toast(error.message, "error")) },
     { label: "换照片", run: () => void changePhoto(meet) },
