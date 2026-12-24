@@ -737,6 +737,39 @@ class RestoreSessionTests(unittest.TestCase):
         self.assertEqual(groups, [{"id": 1, "service": "hinatazaka"}])
 
 
+class PicturePageTests(unittest.TestCase):
+    def test_messages_changed_at_the_same_moment_all_come(self):
+        class Client:
+            sent = [
+                {"id": number, "type": "text", "text": f"第 {number} 条", "updated_at": "2026-05-09T00:00:00Z",
+                 "published_at": f"2026-05-0{1 + number // 100}T01:{number % 100 // 60:02}:{number % 60:02}Z"}
+                for number in range(450)
+            ]
+            sent[7] = {"id": 7, "state": "canceled", "type": "text", "published_at": "2026-05-01T01:00:07Z",
+                       "updated_at": "2026-05-09T00:00:00Z"}
+
+            def __init__(self, config):
+                pass
+
+            def members(self):
+                return []
+
+            def timeline(self, cursor, count=200, *created):
+                return {"messages": [item for item in self.sent if item["updated_at"] >= cursor][:count]}
+
+        with tempfile.TemporaryDirectory() as directory, patch.multiple(
+            server, ApiClient=Client, archive_root=lambda *_: Path(directory)
+        ), patch.object(server.time, "sleep"):
+            def fetch(until, most):
+                return server.fetch_messages(
+                    "token", {"id": 1, "name": "佐倉 ひより"}, "2026-05-01T00:00:00Z", until, most, False
+                )["messages"]
+
+            self.assertEqual(len(fetch(None, 1000)), 449)
+            self.assertEqual(len(fetch("2026-05-03T00:00:00Z", 1000)), 199)
+            self.assertEqual(len(fetch(None, 30)), 30)
+
+
 class HttpEndpointTests(unittest.TestCase):
     def setUp(self):
         self.session_patch = patch.object(server, "SESSION", server.SessionState())

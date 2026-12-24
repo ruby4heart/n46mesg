@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Generator, Iterable, Iterator
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
 from urllib.request import Request
@@ -31,6 +31,9 @@ USER_AGENT = (
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36"
 )
 MEDIA_KEYS = ("file", "thumbnail")
+BEGINNING = "2000-01-01T00:00:00Z"  # before either site had messages
+SMALLEST_LIMIT = 100  # shorter answers are surely not cut off
+LONGEST_PAGE = 12_800
 UTC = timezone.utc
 
 
@@ -182,6 +185,99 @@ def normalize_name(value: str) -> str:
     return "".join(value.split()).casefold()
 
 
+def is_withdrawn(message: dict[str, Any]) -> bool:
+    """A message that was taken back comes once more, without its words and files."""
+    return message.get("state") == "canceled"
+
+
+@dataclass(frozen=True)
+class Page:
+    messages: list[dict[str, Any]]
+    position: str  # every message that was changed before this moment has been read
+    queried_at: str
+    is_cut: bool = False  # the site did not give all messages of one moment
+
+
+def _answer(data: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
+    messages, queried_at = data.get("messages", []), data.get("queried_at")
+    if not isinstance(messages, list):
+        raise DownloadError("官网返回的消息格式异常")
+    found = [item for item in messages if isinstance(item, dict)]
+    return found, queried_at if isinstance(queried_at, str) else ""
+
+
+def _read_moment(ask: Callable[..., dict[str, Any]], position: str, limit: int) -> Generator[Page, None, bool]:
+    """The messages of one moment in parts, by the time they were sent; says whether that worked."""
+    created, seen = BEGINNING, set()
+    while True:
+        found, queried_at = _answer(ask(position, limit, created))
+        moment = parse_timestamp(position)
+        same = [item for item in found if parse_timestamp(str(item.get("updated_at") or position)) == moment]
+        sent = [str(item.get("published_at") or "") for item in same]
+        new = {item.get("id") for item in same} - seen
+        if not new:
+            return len(same) < limit  # otherwise it has not looked at the time
+        if sent != sorted(sent):
+            return False
+        seen |= new
+        yield Page(found, position, queried_at)
+        if len(same) < len(found) or len(found) < limit:
+            return True
+        # A message can have been written some time before it was sent.
+        created = format_timestamp(parse_timestamp(sent[-1]) - timedelta(days=1))
+
+
+def read_timeline(ask: Callable[..., dict[str, Any]], position: str, count: int) -> Iterator[Page]:
+    """Every message that was changed since a moment, some of them twice.
+
+    The site sorts by the last change and gives a number of messages at a time.
+    Many can have been changed at the same moment, thousands if the site itself
+    has touched them.  So the next page begins with that moment and not after
+    it, and where a page holds nothing else, a longer one is asked for.  A page
+    that is not full says nothing: the site may give fewer than it was asked
+    for.  The end is where nothing later comes any more.
+
+    `ask` gets the moment of the change and the number of messages, and
+    sometimes the earliest moment they may have been sent.
+    """
+    size, known = count, 0
+    while True:
+        try:
+            data = ask(position, size)
+        except DownloadError as exc:
+            if size == count or "401" in str(exc):
+                raise
+            data = {}  # that was too much for the site
+        found, queried_at = _answer(data)
+        latest = max(
+            (str(item["updated_at"]) for item in found if item.get("updated_at")),
+            key=parse_timestamp, default=position,
+        )
+        if parse_timestamp(latest) > parse_timestamp(position):
+            position, size = latest, count
+            yield Page(found, position, queried_at)
+            continue
+        # Nothing but this one moment.
+        yield Page(found, position, queried_at)
+        if size == count:
+            known = 0
+            if len(found) < min(count, SMALLEST_LIMIT):
+                return
+        if len(found) > known:
+            known = len(found)
+            # A round number may be the most it gives, which the next answer shows.
+            if known < size and known % SMALLEST_LIMIT:
+                return
+            if size < LONGEST_PAGE:
+                size *= 2
+                continue
+        is_cut = False
+        if known % SMALLEST_LIMIT == 0:
+            is_cut = not (yield from _read_moment(ask, position, known))
+        position, size = next_timestamp(position), count
+        yield Page([], position, "", is_cut)
+
+
 def visible_groups(groups: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     result = [
         group
@@ -193,6 +289,15 @@ def visible_groups(groups: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
         and group["name"].strip()
     ]
     return sorted(result, key=lambda group: int(group.get("priority", 0)), reverse=True)
+
+
+def readable_groups(groups: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Members whose messages this account may read, also those who have left."""
+    return [
+        group for group in groups
+        if isinstance(group.get("subscription"), dict)
+        and isinstance(group.get("id"), int) and str(group.get("name") or "").strip()
+    ]
 
 
 def resolve_group(
@@ -244,11 +349,12 @@ class ApiClient:
         self.config = config
         self.service = get_service_profile(config.service_id)
 
-    def timeline(self, updated_from: str) -> dict[str, Any]:
+    def timeline(self, updated_from: str, count: int = 0, created_from: str = BEGINNING) -> dict[str, Any]:
         params = urlencode(
             {
+                "created_from": created_from,
                 "updated_from": updated_from,
-                "count": self.config.count,
+                "count": count or self.config.count,
                 "order": "asc",
                 "clear_unread": str(self.config.clear_unread).lower(),
             }
@@ -258,6 +364,14 @@ class ApiClient:
         if not isinstance(decoded, dict):
             raise DownloadError("时间线接口返回格式异常")
         return decoded
+
+    def past_messages(self) -> list[dict[str, Any]]:
+        """What was sent in the 24 hours before the subscription, which the timeline leaves out."""
+        decoded = self._get_json(
+            f"{self.service.api_base}/groups/{self.config.group_id}/past_messages?order=asc", "订阅前的消息"
+        )
+        messages = decoded.get("messages") if isinstance(decoded, dict) else None
+        return [item for item in messages or [] if isinstance(item, dict)]
 
     def groups(self, organization_id: int = 1) -> list[dict[str, Any]]:
         url = (
@@ -551,60 +665,45 @@ def run(
     saved = 0
     media_downloaded = 0
     media_failures: list[str] = []
-    final_queried_at: str | None = None
+    seen: set[Any] = set()
+    incomplete = False
 
-    while True:
+    def ask(position: str, count: int, *created: str) -> dict[str, Any]:
+        nonlocal page_number
+        if page_number and config.request_delay:
+            time.sleep(config.request_delay)
         page_number += 1
-        print(f"[{page_number}] 获取 {cursor} 之后的消息...")
-        data = client.timeline(cursor)
+        print(f"[{page_number}] 获取 {position} 之后的消息...")
+        data = client.timeline(position, count, *created)
         if config.save_raw:
             archive.save_raw_page(run_id, page_number, data)
-        messages = data.get("messages", [])
-        if not isinstance(messages, list):
-            raise DownloadError("响应中的 messages 不是数组")
-        valid_messages = [item for item in messages if isinstance(item, dict)]
-        for message in valid_messages:
+        return data
+
+    for page in read_timeline(ask, cursor, config.count):
+        messages = [item for item in page.messages if item.get("id") not in seen and not is_withdrawn(item)]
+        for message in messages:
             archive.save_message(message)
+            seen.add(message["id"])
             saved += 1
 
-        if config.download_media and valid_messages:
+        if config.download_media and messages:
             downloaded, failures = download_page_media(
-                client, archive, valid_messages, config.media_workers
+                client, archive, messages, config.media_workers
             )
             media_downloaded += downloaded
             media_failures.extend(failures)
+        incomplete = incomplete or page.is_cut
+        archive.update_state(page.position, page.queried_at or None)
+        cursor = page.queried_at or page.position
 
-        final_queried_at = data.get("queried_at")
-        if len(valid_messages) < config.count:
-            if isinstance(final_queried_at, str):
-                cursor = final_queried_at
-            elif valid_messages:
-                cursor = next_timestamp(max(str(m["updated_at"]) for m in valid_messages))
-            break
-
-        updated_values = [
-            str(message["updated_at"])
-            for message in valid_messages
-            if isinstance(message.get("updated_at"), str)
-        ]
-        if not updated_values:
-            raise DownloadError("满页响应中没有 updated_at，无法继续分页")
-        next_cursor = next_timestamp(max(updated_values))
-        if parse_timestamp(next_cursor) <= parse_timestamp(cursor):
-            raise DownloadError("分页游标没有前进，已停止以避免无限循环")
-        cursor = next_cursor
-        archive.update_state(cursor, final_queried_at if isinstance(final_queried_at, str) else None)
-        if config.request_delay:
-            time.sleep(config.request_delay)
-
-    archive.update_state(
-        cursor, final_queried_at if isinstance(final_queried_at, str) else None
-    )
+    archive.update_state(cursor, cursor)
     total = archive.export()
     print(
         f"完成：本次保存 {saved} 条响应消息，下载 {media_downloaded} 个媒体文件；"
         f"归档共 {total} 条消息。"
     )
+    if incomplete:
+        print("官网有一批消息没有给全。", file=sys.stderr)
     if media_failures:
         print("部分媒体下载失败，重新运行会再次尝试：", file=sys.stderr)
         for failure in media_failures:

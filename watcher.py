@@ -24,9 +24,11 @@ from nogizaka_downloader import (
     download_page_media,
     format_timestamp,
     get_service_profile,
+    is_withdrawn,
     message_sort_key,
     next_timestamp,
     parse_timestamp,
+    read_timeline,
     token_expiry,
     visible_groups,
 )
@@ -1454,31 +1456,27 @@ class BackgroundWatcher:
         delivered = set(group_state["delivered_ids"])
         translator = self.translator_factory(settings.translation)
         received: list[dict[str, Any]] = []
-        while True:
-            data = client.timeline(cursor)
-            raw_messages = data.get("messages", [])
-            if not isinstance(raw_messages, list):
-                raise DownloadError("时间线 messages 不是数组")
-            page = sorted(
-                (item for item in raw_messages if isinstance(item, dict)),
-                key=message_sort_key,
-            )
-            if not page:
+        seen: set[int] = set()
+        moved = False
+
+        def ask(position: str, count: int, *created: str) -> dict[str, Any]:
+            if moved and config.request_delay:
+                time.sleep(config.request_delay)
+            return client.timeline(position, count, *created)
+
+        for page in read_timeline(ask, cursor, config.count):
+            if not page.messages and not moved:
                 # Asking again from the old position gives the same empty answer,
                 # so moving it on now and then is enough.
-                queried_at = data.get("queried_at")
-                if isinstance(queried_at, str) and cursor_is_stale(cursor, queried_at):
-                    self.state.set_cursor(service_id, group_id, queried_at)
+                if page.queried_at and cursor_is_stale(cursor, page.queried_at):
+                    self.state.set_cursor(service_id, group_id, page.queried_at)
                 break
             archived = False
-            updated_values: list[str] = []
-            for message in page:
-                updated = message.get("updated_at") or message.get("published_at")
-                if isinstance(updated, str):
-                    updated_values.append(updated)
+            for message in sorted(page.messages, key=message_sort_key):
                 message_id = message.get("id")
-                if not isinstance(message_id, int):
+                if not isinstance(message_id, int) or message_id in seen or is_withdrawn(message):
                     continue
+                seen.add(message_id)
                 if message_id in delivered:
                     self._record_report_metric(
                         "duplicate", service_id, group, message
@@ -1524,13 +1522,11 @@ class BackgroundWatcher:
                 received.append(message)
             if archived:
                 archive.export()
-            if updated_values:
-                cursor = next_timestamp(max(updated_values))
-                self.state.set_cursor(service_id, group_id, cursor)
-            if len(page) < config.count or not updated_values:
-                break
-            if config.request_delay:
-                time.sleep(config.request_delay)
+            cursor, moved = page.position, True
+            self.state.set_cursor(service_id, group_id, cursor)
+        if moved:
+            # Everything of this moment is here; without this it would come again each time.
+            self.state.set_cursor(service_id, group_id, next_timestamp(cursor))
         if received and self.new_messages:
             self.new_messages(service_id, group, received)
         return len(received)

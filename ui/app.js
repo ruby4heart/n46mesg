@@ -124,7 +124,7 @@ function toast(text, tone = "", action = null) {
   /* News replaces older news; only problems stay for their full time. */
   $("toasts").querySelectorAll(".toast:not(.error)").forEach((old) => old.remove());
   $("toasts").append(note);
-  window.setTimeout(() => note.remove(), tone === "error" || action ? 6000 : 3200);
+  window.setTimeout(() => note.remove(), tone === "error" || action || text.length > 30 ? 6000 : 3200);
 }
 
 function askDialog({ title, body, ok = "确定", cancel = true }) {
@@ -657,7 +657,8 @@ async function loadNewer() {
   );
   if (current) chat.member = current;
   if (!last) {
-    if (current?.count) await loadTimeline();
+    /* Half of what is being fetched would look like all there is. */
+    if (current?.count && !(isFetching(current) && past.job.stage === "messages")) await loadTimeline();
     return;
   }
   chat.loading = true;

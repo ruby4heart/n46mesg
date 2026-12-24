@@ -18,13 +18,14 @@ const isFetching = (member) => sameMember(past.job, member);
 
 async function fetchHistory(member) {
   const range = h("select", { "aria-label": "时间范围" },
-    [["7", "最近 7 天"], ["30", "最近 30 天"], ["90", "最近 90 天"], ["365", "最近一年"], ["", "全部"]]
-      .map(([value, label]) => h("option", { value, selected: value === "30" }, label)));
+    [["", "从第一条开始"], ["365", "最近一年"], ["90", "最近 90 天"], ["30", "最近 30 天"], ["7", "最近 7 天"]]
+      .map(([value, label]) => h("option", { value }, label)));
   const words = h("p", { class: "hint" }, KEEP_CHOICES.small[1]);
   const keep = h("select", { "aria-label": "照片和语音", onchange: () => { words.textContent = KEEP_CHOICES[keep.value][1]; } },
     Object.entries(KEEP_CHOICES).map(([value, [label]]) => h("option", { value }, label)));
   const confirmed = await askDialog({
-    title: `补抓${member.name}以前的消息`, body: [h("div", { class: "choices" }, range, keep), words], ok: "开始补抓"
+    title: `补抓${member.name}以前的消息`, ok: "开始补抓",
+    body: [h("div", { class: "choices" }, range, keep), words, h("p", { class: "hint" }, "订阅之前发的消息，官网一般只给最后一天的。")]
   });
   if (!confirmed) return;
   const first = range.value && tokyo(Date.now() - Number(range.value) * 86400000).day;
@@ -94,12 +95,27 @@ async function showArrived(job) {
 }
 
 function tellFetched(job) {
-  const files = job.stage === "media" ? job.done : 0;
-  if (job.state === "failed") toast(`补抓中断：${job.problems[0]}`, "error");
-  else if (job.state === "cancelled") toast("已停止，收到的都留着");
-  else if (job.problems.length) toast(job.problems[0], "error");
-  else if (!job.found && !files) toast("都已经收好了，没有新的");
-  else toast(`补抓完成，新收 ${number(job.found)} 条${files ? `，存好 ${number(files)} 个文件（${fileSize(job.saved)}）` : ""}`);
+  const again = { label: "接着补抓", run: () => void fetchAgain(job) };
+  if (job.state === "failed") return toast(`补抓中断，收到的都留着：${job.problems[0]}`, "error", again);
+  if (job.state === "cancelled") return toast("已停止，收到的都留着");
+  if (job.problems.length) return toast(`消息新收 ${number(job.found)} 条。${job.problems[0]}`, "error", again);
+  toast(fetchedWords(job));
+}
+
+/* Says from when on the messages are here, so that nobody has to scroll up to find out. */
+function fetchedWords(job) {
+  if (!job.count) return "官网上没有这段时间的消息。订阅之前发的，官网一般不给";
+  const here = `${job.oldest.replaceAll("-", "/")} 起一共 ${number(job.count)} 条`;
+  const files = job.done ? `，存好 ${number(job.done)} 个文件（${fileSize(job.saved)}）` : "";
+  return job.found || files ? `补抓完成：${here}，新收 ${number(job.found)} 条${files}` : `都收好了：${here}，没有新的`;
+}
+
+async function fetchAgain({ service_id, group_id, first, photo, audio, video }) {
+  try {
+    void followHistory(await post("/api/library/history", { service_id, group_id, first, photo, audio, video }));
+  } catch (error) {
+    toast(error.message, "error");
+  }
 }
 
 function timeLeft(seconds) {
@@ -108,6 +124,8 @@ function timeLeft(seconds) {
 }
 
 function historyWords(job) {
+  if (job.trouble === "sign-in") return "登录到期了，正在自动续期，好了就接着收";
+  if (job.trouble) return "网络不太稳，等一下自动再试";
   if (job.stage === "media") {
     return job.total ? `文字已收好，正在存照片 ${number(job.done)} / ${number(job.total)} · ${fileSize(job.saved)}${timeLeft(job.done > 5 ? job.seconds_left : undefined)}` : "文字已收好";
   }

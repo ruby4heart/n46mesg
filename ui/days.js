@@ -190,7 +190,7 @@ function drawDay() {
     const connected = app.connected.includes(app.world);
     nodes.push(h("div", { class: "empty-note" },
       h("p", {}, days.query ? "没有找到。只能搜到已经整理到这台电脑的消息。"
-        : view.complete ? "这一天没有人发消息。"
+        : view.complete ? "这一天没有消息。订阅之前发的，官网一般不给。"
           : connected ? "这一天在这台电脑上还没有消息。" : `这台电脑上没有这一天的消息，登录${WORLDS[app.world].name}后可以去官网查。`),
       !days.query && !connected ? h("button", { type: "button", class: "btn", onclick: (event) => login(app.world, event.currentTarget) }, "登录") : null));
   }

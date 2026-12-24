@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import watcher as watcher_module
+from nogizaka_downloader import format_timestamp, parse_timestamp
 from secure_store import DPAPI_SECRET_MARKER, TokenVault
 from watcher import BackgroundWatcher, WatchSettings
 
@@ -53,7 +54,7 @@ class FakeClient:
     def members(self):
         return [{"id": 56, "name": "测试成员"}]
 
-    def timeline(self, cursor):
+    def timeline(self, cursor, count=0):
         return {
             "queried_at": "2026-07-17T02:00:00Z",
             "messages": [
@@ -116,7 +117,7 @@ class SubscriptionDiscoveryClient:
     def members(self):
         return [{"id": self.config.group_id, "name": f"成员{self.config.group_id}"}]
 
-    def timeline(self, cursor):
+    def timeline(self, cursor, count=0):
         group_id = self.config.group_id
         return {
             "queried_at": "2026-07-17T02:00:00Z",
@@ -330,10 +331,10 @@ class BackgroundWatcherTests(unittest.TestCase):
                 calls.append("members")
                 return super().members()
 
-            def timeline(self, cursor):
+            def timeline(self, cursor, count=0):
                 calls.append(cursor)
                 if not QuietClient.silent:
-                    return super().timeline(cursor)
+                    return super().timeline(cursor, count)
                 return {"queried_at": QuietClient.now, "messages": []}
 
         with tempfile.TemporaryDirectory() as directory:
@@ -356,6 +357,36 @@ class BackgroundWatcherTests(unittest.TestCase):
             self.assertEqual(changed, [])
             self.assertEqual(calls.count("members"), 1)
             self.assertEqual(calls[-1], calls[-2], "the position is only moved on now and then")
+
+    def test_no_message_is_passed_over_when_many_were_changed_at_once(self):
+        def moment(seconds):
+            return format_timestamp(datetime.now(tz=UTC).replace(microsecond=0) - timedelta(seconds=seconds))
+
+        touched, later = moment(60), moment(59)
+
+        class BusyClient(FakeClient):
+            latest = moment(58)
+            sent = [
+                {"id": number, "group_id": 56, "member_id": 56, "type": "text", "text": f"第 {number} 条",
+                 "published_at": moment(4000 - number), "updated_at": touched if number < 450 else later}
+                for number in range(1, 461)
+            ]
+            sent.append({"id": 999, "state": "canceled", "type": "text", "published_at": moment(4000),
+                         "updated_at": latest})
+
+            def timeline(self, cursor, count=0):
+                since = parse_timestamp(cursor)
+                page = [item for item in self.sent if parse_timestamp(item["updated_at"]) >= since]
+                return {"queried_at": self.latest, "messages": page[:count or 200]}
+
+        with tempfile.TemporaryDirectory() as directory:
+            watcher, settings, _ = self.make(Path(directory), BusyClient)
+            arrived = []
+            watcher.new_messages = lambda service, group, messages: arrived.extend(messages)
+            watcher.run_once(settings)
+            self.assertEqual(sorted(item["id"] for item in arrived), list(range(1, 461)))
+            watcher.run_once(settings)
+            self.assertEqual(len(arrived), 460)
 
     def test_complete_message_is_handed_on_even_if_telegram_fails(self):
         def broken(*_):

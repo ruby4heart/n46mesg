@@ -50,8 +50,10 @@ from nogizaka_downloader import (
     download_page_media,
     format_timestamp,
     get_service_profile,
-    next_timestamp,
+    is_withdrawn,
     parse_timestamp,
+    read_timeline,
+    readable_groups,
     token_expiry,
     validate_token,
     visible_groups,
@@ -115,7 +117,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.13.0"
+APP_VERSION = "1.13.1"
 DOWNLOAD_ROOT = ROOT / "downloads"
 LOCAL_CONFIG_PATH = ROOT / "config.local.json"
 TOKEN_VAULT = TokenVault(ROOT / "state" / "message-tokens.dpapi.json")
@@ -3452,32 +3454,27 @@ def fetch_messages(
     collected: list[dict[str, Any]] = []
     media_downloaded = 0
     media_failures: list[str] = []
-    page_number = 0
+    seen: set[Any] = set()
 
-    while len(collected) < max_messages:
-        page_number += 1
-        data = client.timeline(cursor)
-        raw_messages = data.get("messages", [])
-        if not isinstance(raw_messages, list):
-            raise DownloadError("响应中的 messages 不是数组")
-        page = [item for item in raw_messages if isinstance(item, dict)]
-        if not page:
-            break
+    def ask(position: str, count: int, *created: str) -> dict[str, Any]:
+        if seen and config.request_delay:
+            time.sleep(config.request_delay)
+        return client.timeline(position, count, *created)
 
-        reached_until = False
+    for page in read_timeline(ask, cursor, config.count):
         selected: list[dict[str, Any]] = []
-        for message in page:
+        later = 0
+        for message in page.messages:
             published = message.get("published_at") or message.get("updated_at")
-            if not isinstance(published, str):
+            if message.get("id") in seen or is_withdrawn(message) or not isinstance(published, str):
                 continue
-            published_time = parse_timestamp(published)
-            if until_time and published_time > until_time:
-                reached_until = True
-                continue
-            selected.append(message)
+            seen.add(message.get("id"))
+            if until_time and parse_timestamp(published) > until_time:
+                later += 1
+            else:
+                selected.append(message)
 
-        remaining = max_messages - len(collected)
-        selected = selected[:remaining]
+        selected = selected[:max_messages - len(collected)]
         for message in selected:
             archive.save_message(message)
         collected.extend(selected)
@@ -3489,21 +3486,8 @@ def fetch_messages(
             media_downloaded += downloaded
             media_failures.extend(failures)
 
-        if reached_until or len(page) < config.count or len(collected) >= max_messages:
+        if (later and not selected) or len(collected) >= max_messages:
             break
-        updated_values = [
-            str(message["updated_at"])
-            for message in page
-            if isinstance(message.get("updated_at"), str)
-        ]
-        if not updated_values:
-            break
-        next_cursor = next_timestamp(max(updated_values))
-        if parse_timestamp(next_cursor) <= parse_timestamp(cursor):
-            break
-        cursor = next_cursor
-        if config.request_delay:
-            time.sleep(config.request_delay)
 
     archive.export()
     member = members[0] if members else {}
@@ -3539,6 +3523,17 @@ def fetch_message_media(url: str) -> tuple[bytes, str]:
 
 
 LIBRARY = MessageLibrary(DOWNLOAD_ROOT, ROOT / "state" / "reader.json", fetch_message_media)
+
+
+def renew_sign_in(service_id: str) -> None:
+    """The site has refused the token; the program can usually get a new one by itself."""
+    try:
+        if TOKEN_MAINTENANCE is not None:
+            TOKEN_MAINTENANCE.request_refresh(service_id)
+    except TokenMaintenanceError:
+        pass  # the user has to sign in
+
+
 ORGANIZER = Organizer(
     library=LIBRARY,
     state_path=ROOT / "state" / "organizer.json",
@@ -3549,11 +3544,10 @@ ORGANIZER = Organizer(
     ),
     roots=archive_roots,
     subscribed=lambda service_id: {
-        int(group["id"])
-        for group in SESSION.account(service_id)[1]
-        if isinstance(group.get("subscription"), dict)
+        group["id"] for group in readable_groups(SESSION.account(service_id)[1])
     },
     fetch=fetch_message_media,
+    renew=renew_sign_in,
 )
 
 
@@ -3895,7 +3889,7 @@ def media_order(values: dict[str, Any]) -> dict[str, Any]:
 
 def library_overview() -> dict[str, Any]:
     overview = LIBRARY.overview(
-        {service: visible_groups(SESSION.account(service)[1]) for service in SERVICE_PROFILES}
+        {service: readable_groups(SESSION.account(service)[1]) for service in SERVICE_PROFILES}
     )
     for member in overview["members"]:
         # Lets the page find a member by typing the name in Latin letters.
@@ -5477,7 +5471,7 @@ class LocalService:
         if watch:
             get_background_watcher().start()
             get_blog_manager().start()
-            if ORGANIZER.enabled:
+            if ORGANIZER.enabled or ORGANIZER.resumes:
                 ORGANIZER.start()
         self.thread = threading.Thread(
             target=self.httpd.serve_forever, name="sakamichimsg-http", daemon=True

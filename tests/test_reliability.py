@@ -496,7 +496,7 @@ class _TwoMessageClient:
     def members(self):
         return [{"id": 56, "name": "测试成员"}]
 
-    def timeline(self, cursor):
+    def timeline(self, cursor, count=0):
         return {
             "queried_at": "2026-07-17T02:00:00Z",
             "messages": [

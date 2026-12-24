@@ -2,10 +2,12 @@ import http.client
 import io
 import json
 import re
+import shutil
 import tempfile
 import threading
 import time
 import unittest
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -38,6 +40,10 @@ class Site:
         self.valid = 0  # addresses with a smaller number have expired
         self.failure = None
         self.gate = None
+        self.limit = 1000  # messages the site gives at most
+        self.left = set()  # members that are not there any more
+        self.before = {}  # what was sent on the day before the subscription
+        self.before_failure = "HTTP 404"
         self.lock = threading.Lock()
 
     def add(self, group_id, message_id, moment, kind="text", updated=""):
@@ -51,10 +57,17 @@ class Site:
         def groups():
             if token == "expired":
                 raise DownloadError("登录已失效：HTTP 401")
-            return [{"id": number, "name": f"成员{number}", "organization_id": 1, "state": "open",
-                     "subscription": {"state": "active"}} for number in self.messages]
+            return [{"id": number, "name": f"成员{number}", "organization_id": 1,
+                     "state": "closed" if number in self.left else "open",
+                     "subscription": {"state": "active", "start_at": "2024-01-01T00:00:00Z"}}
+                    for number in self.messages]
 
-        def timeline(cursor):
+        def past_messages():
+            if group_id not in self.before:
+                raise DownloadError(f"订阅前的消息请求失败：{self.before_failure}")
+            return self.before[group_id]
+
+        def timeline(cursor, count=3, created="2000"):
             with self.lock:
                 self.asked.append((group_id, cursor))
                 number = len(self.asked)
@@ -64,7 +77,8 @@ class Site:
                 self.failure(group_id, cursor)
             since = parse_timestamp(cursor)
             page = [dict(item) for item in self.messages[group_id]
-                    if parse_timestamp(item["updated_at"]) >= since][:3]
+                    if parse_timestamp(item["updated_at"]) >= since and item["published_at"] >= created]
+            page = page[:min(count, self.limit)]
             for item in page:
                 extension = {"picture": ".jpg", "voice": ".m4a", "video": ".mp4"}.get(item["type"])
                 if extension:
@@ -74,7 +88,7 @@ class Site:
             return {"messages": page, "queried_at": "2024-07-01T00:00:00Z"}
 
         return SimpleNamespace(
-            groups=groups, timeline=timeline, download=self.download,
+            groups=groups, timeline=timeline, past_messages=past_messages, download=self.download,
             members=lambda: [{"id": 7, "name": f"成员{group_id}"}], config=SimpleNamespace(count=3),
         )
 
@@ -98,9 +112,10 @@ class OrganizerCase(unittest.TestCase):
         self.base = Path(directory.name)
         self.site = Site()
         self.tokens = {"nogizaka": "token"}
-        pause = patch.object(organizer, "PAGE_PAUSE_SECONDS", 0)
-        pause.start()
-        self.addCleanup(pause.stop)
+        for name, value in (("PAGE_PAUSE_SECONDS", 0), ("PATIENCE", (0, 0)), ("SIGN_IN_SECONDS", 0.2)):
+            changed = patch.object(organizer, name, value)
+            changed.start()
+            self.addCleanup(changed.stop)
         self.create()
 
     def create(self):
@@ -161,13 +176,17 @@ class CollectingTests(OrganizerCase):
         asked = len(self.site.asked)
         self.site.add(1, 9, "2024-07-02T00:00:00Z")
         self.assertEqual(self.organize()["saved"], 1)
-        self.assertEqual(sorted(self.site.asked[asked:]), [(1, "2024-07-01T00:00:00Z"), (2, "2024-07-01T00:00:00Z")])
+        # A day is read again, in case something appeared late, and never more.
+        self.assertEqual(
+            sorted(self.site.asked[asked:]),
+            [(1, "2024-06-30T00:00:00Z"), (1, "2024-07-02T00:00:00Z"), (2, "2024-06-30T00:00:00Z")],
+        )
 
     def test_goes_on_where_it_was_interrupted(self):
         self.fill()
 
         def fail(group_id, cursor):
-            if group_id == 1 and cursor.startswith("2024-05-06"):
+            if group_id == 1 and cursor.startswith("2024-05-05"):
                 raise DownloadError("网络错误")
 
         self.site.failure = fail
@@ -176,13 +195,13 @@ class CollectingTests(OrganizerCase):
         self.assertEqual(job["problems"], ["成员1：网络错误"])
         self.assertTrue(self.organizer.unfinished)
         self.assertEqual(self.organizer.status()["finished_at"], "")
-        self.assertEqual(len(self.library.calendar("nogizaka", 1)), 6)  # the rest was not lost
+        self.assertEqual(len(self.library.calendar("nogizaka", 1)), 5)  # the rest was not lost
         self.organizer.stop()
         self.site.failure = None
         self.site.asked.clear()
         self.create()  # the program was started again
         self.assertEqual(self.organize()["state"], "done")
-        self.assertTrue(dict(self.site.asked[:2])[1].startswith("2024-05-06"))
+        self.assertTrue(dict(reversed(self.site.asked))[1].startswith("2024-05-04"))
         self.assertEqual(len(self.library.calendar("nogizaka", 1)), 8)
 
     def test_a_restart_does_not_ask_for_everything_right_away(self):
@@ -264,12 +283,142 @@ class CollectingTests(OrganizerCase):
         self.assertEqual({group for group, _ in self.site.asked}, {1})
         self.assertEqual(self.catch_up(first="2024-05-06", photo="small")["total"], 0)
 
-    def test_everything_of_one_member_goes_on_where_it_stopped(self):
+    def test_everything_of_one_member_is_read_from_the_first_message_each_time(self):
         self.fill()
+        job = self.catch_up()
+        self.assertEqual((job["found"], job["count"], job["oldest"]), (8, 8, "2024-05-01"))
+        for month in (self.root() / "history").glob("*.gz"):
+            month.unlink()  # whatever the reason why something is missing here
         self.assertEqual(self.catch_up()["found"], 8)
-        self.site.asked.clear()
         self.assertEqual(self.catch_up()["found"], 0)
-        self.assertEqual(self.site.asked, [(1, "2024-07-01T00:00:00Z")])
+
+    def test_messages_the_site_has_touched_all_at_once_are_not_passed_over(self):
+        for limit in (1000, 100):  # it gives longer pages, or it never does
+            with self.subTest(limit=limit):
+                self.site.limit = limit
+                self.site.messages[1].clear()
+                shutil.rmtree(self.root(), ignore_errors=True)
+                for number in range(400):
+                    moment = format_timestamp(parse_timestamp("2023-01-01T00:00:00Z") + timedelta(hours=number * 7))
+                    self.site.add(1, number + 1, moment, updated="2024-02-01T00:00:00Z" if number < 350 else "")
+                job = self.catch_up()
+                self.assertEqual((job["state"], job["found"], job["problems"]), ("done", 400, []))
+
+    def test_it_says_so_when_the_site_does_not_give_everything(self):
+        for number in range(250):
+            self.site.add(1, number + 1, "2023-01-01T00:00:00Z")
+        self.site.add(1, 900, "2024-01-01T00:00:00Z")
+        self.site.limit = 100
+        job = self.catch_up()
+        self.assertEqual((job["state"], job["found"]), ("partly", 101))
+        self.assertIn("官网没有给全成员1", job["problems"][0])
+
+    def test_the_site_may_give_fewer_than_it_was_asked_for(self):
+        self.fill()
+        self.site.limit = 2
+        self.assertEqual(self.catch_up()["found"], 8)
+
+    def test_what_was_sent_on_the_day_before_the_subscription(self):
+        self.fill()
+        self.site.before[1] = [{"id": 99, "type": "text", "text": "以前", "published_at": "2024-04-30T01:00:00Z",
+                                "updated_at": "2024-04-30T01:00:00Z"}]
+        job = self.catch_up(first="2024-05-06")
+        self.assertEqual((job["found"], job["count"], job["oldest"]), (4, 3, "2024-05-06"))
+        self.assertEqual(self.library.day("nogizaka", "2024-04-30")["messages"][0]["text"], "以前")
+
+    def test_nothing_from_before_the_subscription_does_not_hinder_the_rest(self):
+        self.fill()
+        for failure, noted in (("HTTP 500", None), ("HTTP 404", "2024-01-01T00:00:00Z")):
+            self.site.before_failure = failure
+            job = self.catch_up()
+            self.assertEqual((job["state"], job["count"]), ("done", 8))
+            self.assertEqual(History(self.root()).state().get("subscribed"), noted)
+
+    def test_a_message_that_was_taken_back_leaves_no_empty_one(self):
+        self.fill()
+        self.catch_up()
+        first, second = self.site.messages[1][:2]
+        second.update(state="canceled", updated_at="2024-06-20T00:00:00Z")
+        self.site.add(1, 30, "2024-05-20T00:00:00Z")
+        gone = next(item for item in self.site.messages[1] if item["id"] == 30)
+        gone.update(state="canceled")
+        for item in (second, gone):
+            item.pop("text")
+        self.assertEqual(self.catch_up()["found"], 0)
+        # What was here before is still here; the one nobody has seen is not shown as an empty one.
+        self.assertEqual(self.library.day("nogizaka", "2024-05-02")["messages"][0]["text"], "message 2")
+        self.assertNotIn("2024-05-20", self.library.calendar("nogizaka", 1))
+
+    def test_members_who_have_left_can_still_be_fetched(self):
+        self.fill()
+        self.site.left.add(1)
+        self.assertEqual(self.catch_up()["found"], 8)
+
+        def refuse(group_id, cursor):
+            if group_id == 1:
+                raise DownloadError("时间线无权访问（403）")
+
+        self.site.failure = refuse
+        self.assertEqual(self.organize()["problems"], [])
+
+    def test_a_short_break_of_the_network_does_not_end_it(self):
+        self.fill()
+        states = []
+
+        def fail(group_id, cursor):
+            states.append(self.organizer.job.get("trouble"))
+            if len(states) in (2, 3):
+                raise DownloadError("时间线请求失败：timed out")
+
+        self.site.failure = fail
+        self.assertEqual(self.catch_up()["found"], 8)
+        self.assertEqual(states[:5], [None, None, "network", "network", None])
+
+    def test_an_expired_sign_in_renews_itself_in_between(self):
+        self.fill()
+        renewed = []
+
+        def renew(service_id):
+            renewed.append(service_id)
+            self.tokens["nogizaka"] = "new"
+            self.site.failure = None
+
+        def fail(group_id, cursor):
+            if cursor.startswith("2024-05-05"):
+                raise DownloadError("认证失败（401）")
+
+        self.organizer.renew, self.site.failure = renew, fail
+        self.assertEqual(self.catch_up()["found"], 8)
+        self.assertEqual(renewed, ["nogizaka"])
+
+    def test_it_goes_on_after_the_program_was_closed(self):
+        self.fill()
+        self.site.gate = threading.Event()
+        self.organizer.order_history(self.order(group_id=1, photo="small"))
+        self.wait(lambda: self.site.asked)
+        self.organizer.stopping.set()
+        self.site.gate.set()
+        self.organizer.stop()
+        self.site.gate = None
+        self.create()
+        self.assertTrue(self.organizer.resumes)
+        self.organizer.start()
+        self.wait(lambda: self.organizer.last.get("history") and not self.organizer.job)
+        self.assertEqual((self.organizer.last["history"]["state"], self.organizer.last["history"]["count"]), ("done", 8))
+        self.assertFalse(self.organizer.resumes)
+
+    def test_notes_of_earlier_versions_are_not_trusted(self):
+        self.fill()
+        history = History(self.root())
+        history.add(self.site.messages[1][5:])
+        state = {"cursor": "2024-07-01T00:00:00Z", "days": ["2024-05-02"]}
+        (self.root() / "history" / "state.json").write_text(json.dumps(state), encoding="utf-8")
+        self.assertFalse(history.covers("2024-05-02"))
+        self.organizer._save_settings(finished_at=format_timestamp(organizer.datetime.now(tz=organizer.timezone.utc)))
+        self.assertEqual(self.organizer._rest(), 0)
+        self.assertEqual(self.organize()["saved"], 6)
+        self.assertTrue(history.covers("2024-05-02"))
+        self.assertGreater(self.organizer._rest(), 3600)
 
     def test_stopping_to_fetch_the_past_keeps_what_has_come(self):
         self.fill()
@@ -295,7 +444,7 @@ class DayTests(OrganizerCase):
         self.assertFalse(self.organizer.day_is_complete("nogizaka", "2024-05-02"))
         found = self.organizer.look_up("nogizaka", "2024-05-02")
         self.assertEqual(found, {"members": 2, "found": 2, "problems": []})
-        self.assertEqual(self.library.calendar("nogizaka"), {"2024-05-02": 2})
+        self.assertEqual(self.library.calendar("nogizaka"), {"2024-05-02": 2, "2024-05-03": 1})
         day = self.library.day("nogizaka", "2024-05-02")
         self.assertEqual([item["id"] for item in day["messages"]], [2, 3])
         self.assertEqual(day["senders"]["2"]["7"]["name"], "成员2")
@@ -306,6 +455,18 @@ class DayTests(OrganizerCase):
         for number in range(1, 9):
             self.site.add(1, number, f"2024-05-02T0{number}:00:00Z")
         self.assertEqual(self.organizer.look_up("nogizaka", "2024-05-02", 1)["found"], 8)
+
+    def test_a_day_is_only_complete_if_later_changes_were_read_as_well(self):
+        self.site.add(1, 1, "2024-05-02T01:00:00Z")
+        self.site.add(1, 2, "2024-05-02T02:00:00Z", updated="2024-06-20T00:00:00Z")
+        for number in range(3, 7):
+            self.site.add(1, number, f"2024-05-0{number}T00:00:00Z")
+        self.assertEqual(self.organizer.look_up("nogizaka", "2024-05-02", 1)["found"], 2)
+        self.assertTrue(self.organizer.day_is_complete("nogizaka", "2024-05-02", 1))
+        shutil.rmtree(self.root())
+        with patch.object(organizer, "PAGES_FURTHER", 0):
+            self.assertEqual(self.organizer.look_up("nogizaka", "2024-05-02", 1)["found"], 1)
+        self.assertFalse(self.organizer.day_is_complete("nogizaka", "2024-05-02", 1))
 
     def test_a_day_of_one_member_is_not_the_day_of_all(self):
         self.site.add(1, 1, "2024-05-02T00:00:00Z")
@@ -377,6 +538,50 @@ class MediaTests(PhotoCase):
         self.organizer.media("nogizaka", 1, 2, "thumbnail")  # the same answer had this one
         self.assertEqual(len(self.site.asked), asked)
 
+    def test_a_file_is_found_although_its_message_was_changed_in_the_meantime(self):
+        for number in range(10, 20):
+            self.site.add(1, number, f"2024-05-{number:02}T01:00:00Z")
+        self.site.messages[1][0]["updated_at"] = "2024-06-20T00:00:00Z"
+        self.site.messages[1].sort(key=lambda item: item["updated_at"])
+        self.organizer.release()
+        self.assertEqual(self.organizer.media("nogizaka", 1, 1, "file")[0], PHOTO)
+
+    def test_a_photo_from_before_the_subscription(self):
+        self.site.before[1] = [{
+            "id": 99, "type": "picture", "text": "以前", "published_at": "2024-04-30T01:00:00Z",
+            "updated_at": "2024-04-30T01:00:00Z", "file": "https://x.test/99.jpg?sig=1000",
+        }]
+        self.organizer.order_history(self.order(group_id=1))
+        self.wait(lambda: self.organizer.last.get("history"))
+        self.organizer.release()
+        self.assertEqual(self.organizer.media("nogizaka", 1, 99, "file")[0], PHOTO)
+
+    def test_a_file_that_is_gone_is_not_searched_for_again_and_again(self):
+        gone = self.site.messages[1][:2]
+        del self.site.messages[1][:2]
+        self.organizer.release()
+        for item in gone:
+            with self.assertRaisesRegex(DownloadError, "已经找不到"):
+                self.organizer.media("nogizaka", 1, item["id"], "file")
+        asked = len(self.site.asked)
+        with self.assertRaisesRegex(DownloadError, "已经找不到"):
+            self.organizer.media("nogizaka", 1, 2, "file")
+        self.assertEqual(len(self.site.asked), asked)
+
+    def test_files_that_fail_once_are_tried_again(self):
+        fetch, failed = self.site.fetch, set()
+
+        def unsteady(url):
+            name = url.partition("?")[0]
+            if name not in failed:
+                failed.add(name)
+                raise DownloadError("timed out")
+            return fetch(url)
+
+        self.organizer.fetch = unsteady
+        job = self.cache(photo="small")
+        self.assertEqual((job["state"], job["done"], job["total"]), ("done", 2, 2))
+
     def test_recordings_are_played_from_a_file_that_goes_away(self):
         path = self.organizer.media("nogizaka", 1, 4, "file")
         self.assertEqual((path.parent, path.suffix), (self.base / "preview", ".mp4"))
@@ -430,7 +635,7 @@ class MediaTests(PhotoCase):
         self.site.valid = 10**6
         job = self.cache(photo="small")
         self.assertEqual(job["state"], "partly")
-        self.assertIn("2 个文件没有缓存成功", job["problems"][0])
+        self.assertIn("2 个文件没有存好", job["problems"][0])
         self.assertEqual(self.files(), [])
 
     def test_cancelling_keeps_what_is_there(self):

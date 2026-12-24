@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import shutil
 import threading
 import time
@@ -17,41 +18,53 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 from itertools import islice
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Iterator
 
-from history import History, day_end, day_start, japan_day
+from history import READING, History, day_end, day_start, japan_day
 from library import MessageLibrary
 from memories import favorite_key
 from nogizaka_downloader import (
+    BEGINNING,
     MEDIA_KEYS,
     SERVICE_PROFILES,
     ApiClient,
     Archive,
     DownloadError,
+    Page,
     atomic_write_json,
     format_timestamp,
     get_service_profile,
+    is_withdrawn,
     load_json,
     media_candidates,
     message_sort_key,
-    next_timestamp,
     parse_timestamp,
-    visible_groups,
+    read_timeline,
+    readable_groups,
 )
 
 
-BEGINNING = "2016-01-01T00:00:00Z"  # before either site had messages
 REPEAT_SECONDS = 6 * 3600
 RETRY_SECONDS = 10 * 60
 PAGE_PAUSE_SECONDS = 0.15
+PATIENCE = (5, 20, 60)  # seconds to wait when the network is gone, each time a bit longer
+SIGN_IN_SECONDS = 100  # until an expired sign-in has renewed itself
+OVERLAP = timedelta(days=1)  # read again, in case something appeared late
+PAGES_FURTHER = 5  # on, for messages of a day that were changed later
+ROUNDS = 3  # of trying to get a file
 MEMBERS_AT_ONCE = 3
 FILES_AT_ONCE = 6  # as many as a browser asks one server for
 ADDRESS_SECONDS = 10 * 60  # how long an address of the site is trusted
-ADDRESS_LIMIT = 4000
+ADDRESS_LIMIT = 12_000
 SEEN_BYTES = 32 * 1024 * 1024
 PREVIEW_FILES = 6
 SMALL_EDGE = 1280
 SMALL_QUALITY = 80
+ORDERED = ("service_id", "group_id", "first", "last", "photo", "audio", "video")
+NEW_ORDER = {
+    "kind": "history", "first": "", "last": "9999", "photo": "", "audio": False, "video": False,
+    "stage": "messages", "found": 0, "now": {},
+}
 KIND_NAMES = {"photo": "照片", "audio": "语音", "video": "视频"}
 
 
@@ -100,6 +113,7 @@ class Organizer:
         roots: Callable[[str, int], list[Path]],
         subscribed: Callable[[str], set[int]],
         fetch: Callable[[str], tuple[bytes, str]],
+        renew: Callable[[str], None] = lambda service_id: None,
     ) -> None:
         self.library = library
         self.state_path = state_path
@@ -109,6 +123,7 @@ class Organizer:
         self.roots = roots
         self.subscribed = subscribed
         self.fetch = fetch
+        self.renew = renew
         self.lock = threading.RLock()
         self.wake = threading.Event()
         self.ordered = threading.Event()
@@ -125,6 +140,8 @@ class Organizer:
             OrderedDict()
         )
         self.address_locks: dict[tuple[str, int], threading.Lock] = {}
+        # Since when all addresses of a member were read, and at what time that was.
+        self.gone_through: dict[tuple[str, int], tuple[float, str]] = {}
         self.seen: OrderedDict[str, tuple[bytes, str]] = OrderedDict()
 
     # -- settings ----------------------------------------------------------
@@ -163,6 +180,10 @@ class Organizer:
                     self.wake.set()
                 return
             self.stopping.clear()
+            # What somebody asked for before the program was closed.
+            self.orders = [order for order in self.orders if order["kind"] != "history"] + [
+                NEW_ORDER | order for order in self._settings().get("orders") or []
+            ]
             self.next_run = time.monotonic() + (0.0 if run_now else self._rest())
             # What somebody asked for does not wait for the run through everything.
             self.threads = [
@@ -174,8 +195,11 @@ class Organizer:
 
     def _rest(self) -> float:
         """Seconds until the next run, counted from the last complete one."""
+        settings = self._settings()
+        if settings.get("reading") != READING:
+            return 0.0  # that one had gaps
         try:
-            finished = parse_timestamp(str(self._settings()["finished_at"]))
+            finished = parse_timestamp(str(settings["finished_at"]))
         except (KeyError, ValueError):
             return 0.0
         age = (datetime.now(tz=timezone.utc) - finished).total_seconds()
@@ -194,6 +218,7 @@ class Organizer:
         with self.lock:
             self.orders.clear()
             self.cancelled.set()
+            self._keep_orders()
 
     def signed_in(self) -> None:
         """Go on with what could not be read without a valid sign-in."""
@@ -225,11 +250,26 @@ class Organizer:
                 self.ordered.wait()
 
     def _order(self, order: dict[str, Any]) -> dict[str, Any]:
+        self.start()  # which brings back what is left from the last time
         with self.lock:
             self.orders.append(order)
+            self._keep_orders()
             self.ordered.set()
-        self.start()
         return self.status()
+
+    def _keep_orders(self) -> None:
+        """Older messages are still fetched after the program was closed in between."""
+        waiting = [self.errand, *self.orders] if self.errand else self.orders
+        orders = [
+            {name: order[name] for name in ORDERED if name in order}
+            for order in waiting if order["kind"] == "history" and order.get("state") is None
+        ]
+        if orders or "orders" in self._settings():
+            self._save_settings(orders=orders)
+
+    @property
+    def resumes(self) -> bool:
+        return bool(self._settings().get("orders"))
 
     def _work(self, run: Callable[[dict[str, Any]], None], job: dict[str, Any]) -> None:
         place = "run" if job["kind"] == "messages" else "errand"
@@ -251,15 +291,20 @@ class Organizer:
             with self.lock:
                 self.last[job["kind"]] = job
                 setattr(self, place, None)
+                if place == "errand" and not (job["state"] == "cancelled" and self.stopping.is_set()):
+                    self._keep_orders()
 
     def _retry_soon(self, reason: Exception) -> None:
         if "HTTP 403" not in str(reason):  # that will not change by itself
             self.unfinished = True
             self.next_run = min(self.next_run, time.monotonic() + RETRY_SECONDS)
 
-    def _pause(self, job: dict[str, Any]) -> None:
+    def _pause(self, job: dict[str, Any], seconds: float | None = None) -> None:
         """Between two pages, so that the site is never asked without a rest."""
-        self.stopping.wait(PAGE_PAUSE_SECONDS)
+        until = time.monotonic() + (PAGE_PAUSE_SECONDS if seconds is None else seconds)
+        while (left := until - time.monotonic()) > 0 and not self.stopping.wait(min(left, 0.5)):
+            if job["kind"] != "messages" and self.cancelled.is_set():
+                break
         wanted = self.enabled if job["kind"] == "messages" else not self.cancelled.is_set()
         if self.stopping.is_set() or not wanted:
             raise Cancelled
@@ -275,9 +320,63 @@ class Organizer:
         return next((root for root in roots if root.is_dir()), roots[0])
 
     def _groups(self, service_id: str, token: str) -> list[dict[str, Any]]:
-        """Members whose messages this account may read."""
-        groups = visible_groups(self.client(token, service_id, 0).groups())
-        return [group for group in groups if isinstance(group.get("subscription"), dict)]
+        return readable_groups(self.client(token, service_id, 0).groups())
+
+    def _patiently(
+        self, job: dict[str, Any], service_id: str, group_id: int, request: Callable[[ApiClient], Any],
+        *, patience: Iterable[float] | None = None,
+    ) -> Any:
+        """Ask the site, and do not give up because the network was gone for a moment."""
+        waits = iter(PATIENCE if patience is None else patience)
+        used = ""
+        while True:
+            # The token is renewed about once an hour, which may be in between.
+            token = self.token(service_id)
+            try:
+                answer = request(self.client(token, service_id, group_id))
+                job.pop("trouble", None)
+                return answer
+            except DownloadError as exc:
+                reason = str(exc)
+                if "401" in reason and token not in {used, job.get("refused")}:
+                    used = token
+                    self._await_sign_in(job, service_id, token)
+                    if self.token(service_id) != token:
+                        continue
+                    job["refused"] = token  # nobody has to wait for that once more
+                wait_for = next(waits, None)
+                if wait_for is None or re.search(r"40[0-9]", reason):
+                    raise
+                job["trouble"] = "network"
+                self._pause(job, wait_for)
+
+    def _await_sign_in(self, job: dict[str, Any], service_id: str, token: str) -> None:
+        self.renew(service_id)
+        job["trouble"] = "sign-in"
+        until = time.monotonic() + SIGN_IN_SECONDS
+        while self.token(service_id) == token and time.monotonic() < until:
+            self._pause(job, 0.5)
+
+    def _read(
+        self, job: dict[str, Any], service_id: str, group: dict[str, Any], history: History, start: str
+    ) -> Iterator[Page]:
+        """Everything that was changed since a moment, which is kept page by page."""
+        group_id = int(group["id"])
+
+        def ask(position: str, count: int, *created: str) -> dict[str, Any]:
+            return self._patiently(
+                job, service_id, group_id, lambda client: client.timeline(position, count, *created)
+            )
+
+        count = self.client("", service_id, group_id).config.count
+        for page in read_timeline(ask, start, count):
+            self._count(job, "saved", self._keep(service_id, history, page.messages))
+            if page.is_cut:
+                job["problems"].append(f"官网没有给全{group['name']}在 {japan_day(page.position)} 更新的消息")
+            yield page
+            if page.messages:
+                self._progress(job, group, japan_day(message_sort_key(page.messages[-1])[0])[:7])
+            self._pause(job)
 
     def _organize_all(self, job: dict[str, Any]) -> None:
         work = []
@@ -300,8 +399,9 @@ class Organizer:
             try:
                 self._organize(job, service_id, group)
             except DownloadError as exc:
-                job["problems"].append(f"{group['name']}：{exc}")
-                self._retry_soon(exc)  # and go on where it stopped
+                if group.get("state") == "open" or not re.search(r"40[34]", str(exc)):
+                    job["problems"].append(f"{group['name']}：{exc}")
+                    self._retry_soon(exc)  # and go on where it stopped
             with self.lock:
                 job["now"] = {name: month for name, month in job["now"].items() if name != group["name"]}
             self._count(job, "done")
@@ -311,40 +411,49 @@ class Organizer:
             for _ in workers.map(one, work):
                 pass
         if not self.unfinished:
-            self._save_settings(finished_at=format_timestamp(datetime.now(tz=timezone.utc)))
+            self._save_settings(finished_at=format_timestamp(datetime.now(tz=timezone.utc)), reading=READING)
 
     def _progress(self, job: dict[str, Any], group: dict[str, Any], month: str) -> None:
         with self.lock:
             job["now"] = job["now"] | {group["name"]: month}
 
-    def _organize(self, job: dict[str, Any], service_id: str, group: dict[str, Any]) -> None:
-        """Go on reading where it stopped the last time."""
-        group_id = int(group["id"])
-        history = History(self._root(service_id, group_id))
+    def _organize(
+        self, job: dict[str, Any], service_id: str, group: dict[str, Any], *, again: bool = False
+    ) -> None:
+        """Go on reading where it stopped the last time, or once more from the first message."""
+        history = History(self._root(service_id, int(group["id"])))
         self._introduce(service_id, group, history.root)
-        cursor = str(history.state().get("cursor") or BEGINNING)
         self._progress(job, group, "")
-        while True:
-            # The token is renewed about once an hour, which may be in between.
-            client = self.client(self.token(service_id), service_id, group_id)
-            data = client.timeline(cursor)
-            page = self._page(data)
-            self._count(job, "saved", self._keep(service_id, history, page))
-            updated = [str(item["updated_at"]) for item in page if item.get("updated_at")]
-            if len(page) < client.config.count or not updated:
-                queried = data.get("queried_at")
-                if isinstance(queried, str) and queried:
-                    history.save_state(cursor=max(cursor, queried, key=parse_timestamp))
-                elif updated:
-                    history.save_state(cursor=next_timestamp(max(updated)))
-                return
-            following = next_timestamp(max(updated, key=parse_timestamp))
-            if parse_timestamp(following) <= parse_timestamp(cursor):
-                return
-            cursor = following
-            history.save_state(cursor=cursor)
-            self._progress(job, group, japan_day(message_sort_key(page[-1])[0])[:7])
-            self._pause(job)
+        self._read_before(job, service_id, group, history, again=again)
+        known = str(history.state().get("cursor") or "")
+        start = BEGINNING if again or not known else max(
+            BEGINNING, format_timestamp(parse_timestamp(known) - OVERLAP), key=parse_timestamp
+        )
+        reached = known or start
+        for page in self._read(job, service_id, group, history, start):
+            reached = max(reached, page.queried_at or page.position, key=parse_timestamp)
+            if not known:  # otherwise everything up to there is known to be here
+                history.save_state(cursor=page.position)
+        history.save_state(cursor=reached)
+
+    def _read_before(
+        self, job: dict[str, Any], service_id: str, group: dict[str, Any], history: History, *, again: bool
+    ) -> None:
+        """What was sent on the day before the subscription began."""
+        began = str(group["subscription"].get("start_at") or "-")
+        if not again and history.state().get("subscribed") == began:
+            return
+        try:
+            messages = self._patiently(
+                job, service_id, int(group["id"]), lambda client: client.past_messages(), patience=()
+            )
+        except DownloadError as exc:
+            # Everything else does not depend on these few.
+            if "401" in str(exc) or not re.search(r"40[0-9]", str(exc)):
+                return  # and ask again the next time
+            messages = []
+        self._count(job, "saved", self._keep(service_id, history, messages))
+        history.save_state(subscribed=began)
 
     def _introduce(self, service_id: str, group: dict[str, Any], root: Path) -> None:
         """Name and picture, without which the member would only be a number."""
@@ -353,16 +462,8 @@ class Organizer:
             members = self.client(self.token(service_id), service_id, group_id).members()
             Archive(root, group_id).save_group_info(group, members)
 
-    @staticmethod
-    def _page(data: dict[str, Any]) -> list[dict[str, Any]]:
-        messages = data.get("messages", [])
-        if not isinstance(messages, list):
-            raise DownloadError("官网返回的消息格式异常")
-        return [
-            item for item in messages if isinstance(item, dict) and isinstance(item.get("id"), int)
-        ]
-
     def _keep(self, service_id: str, history: History, page: list[dict[str, Any]]) -> int:
+        page = [item for item in page if isinstance(item.get("id"), int) and not is_withdrawn(item)]
         self._remember(service_id, history.root, page)
         directory = history.root / "metadata"
         return history.add(
@@ -384,15 +485,18 @@ class Organizer:
         group_id = int(order["group_id"])
         if self.subscribed(service.service_id) and group_id not in self.subscribed(service.service_id):
             raise DownloadError("没有订阅这位成员，官网不会给出以前的消息")
-        return self._order({
-            "kind": "history", "photo": "", "audio": False, "video": False, "last": "9999", "stage": "messages",
-            "found": 0, "now": {}, **order,
-        })
+        return self._order(NEW_ORDER | order)
 
     def _catch_up(self, job: dict[str, Any]) -> None:
         service_id, group_id = job["service_id"], int(job["group_id"])
-        token = self.token(service_id)
-        group = next((item for item in self._groups(service_id, token) if item["id"] == group_id), None)
+        if not self.token(service_id):  # the program has just been started
+            self._await_sign_in(job, service_id, "")
+        if not self.token(service_id):
+            raise DownloadError(f"请先登录{get_service_profile(service_id).name}")
+        groups = self._patiently(
+            job, service_id, group_id, lambda _: self._groups(service_id, self.token(service_id))
+        )
+        group = next((item for item in groups if item["id"] == group_id), None)
         if group is None:
             raise DownloadError("没有订阅这位成员，官网不会给出以前的消息")
         job["member"] = group["name"]
@@ -400,30 +504,23 @@ class Organizer:
         if job["first"]:
             self._read_since(job, service_id, group, job["first"])
         else:
-            self._organize(job, service_id, group)
+            self._organize(job, service_id, group, again=True)
+        job.update(self.library.extent(service_id, group_id, job["first"]))
         job.update(found=job["saved"], saved=0, stage="media")
         if job["photo"] or job["audio"] or job["video"]:
             self._cache_media(job)
 
     def _read_since(self, job: dict[str, Any], service_id: str, group: dict[str, Any], first: str) -> None:
-        group_id = int(group["id"])
-        history = History(self._root(service_id, group_id))
+        history = History(self._root(service_id, int(group["id"])))
         self._introduce(service_id, group, history.root)
-        cursor = format_timestamp(day_start(first))
-        while True:
-            client = self.client(self.token(service_id), service_id, group_id)
-            page = self._page(client.timeline(cursor))
-            self._count(job, "saved", self._keep(service_id, history, page))
-            updated = [str(item["updated_at"]) for item in page if item.get("updated_at")]
-            if len(page) < client.config.count or not updated:
-                break
-            following = next_timestamp(max(updated, key=parse_timestamp))
-            if parse_timestamp(following) <= parse_timestamp(cursor):
-                break
-            cursor = following
-            self._progress(job, group, japan_day(message_sort_key(page[-1])[0])[:7])
-            self._pause(job)
-        # Every message changes no earlier than it is sent, so these days are complete.
+        self._read_before(job, service_id, group, history, again=True)
+        start = format_timestamp(day_start(first))
+        if not [page for page in self._read(job, service_id, group, history, start) if page.is_cut]:
+            self._complete_since(history, first)
+
+    @staticmethod
+    def _complete_since(history: History, first: str) -> None:
+        """Every message changes no earlier than it is sent, so these days are complete."""
         today = japan_day(format_timestamp(datetime.now(tz=timezone.utc)))
         day, days = first, []
         while day < today:
@@ -449,8 +546,9 @@ class Organizer:
     def look_up(self, service_id: str, day: str, group_id: int = 0) -> dict[str, Any]:
         """Ask the site for everything that was sent on one day.
 
-        It can only be asked for changes since a moment.  A message that was
-        changed on a later day is therefore left to the run through everything.
+        It can only be asked for changes since a moment.  Messages of that day
+        that were changed much later are therefore left to the run through
+        everything, and the day does not count as complete.
         """
         service = get_service_profile(service_id)
         start, end = day_start(day), day_end(day)
@@ -485,28 +583,23 @@ class Organizer:
         group_id = int(group["id"])
         history = History(self._root(service_id, group_id))
         client = self.client(token, service_id, group_id)
-        cursor = format_timestamp(start)
-        found = 0
-        while True:
-            page = self._page(client.timeline(cursor))
-            wanted = [
-                item
-                for item in page
-                if start <= parse_timestamp(message_sort_key(item)[0]) < end
-            ]
-            if wanted:
+        found: set[int] = set()
+        further = 0
+        for page in read_timeline(client.timeline, format_timestamp(start), client.config.count):
+            if page.messages:
                 self._introduce(service_id, group, history.root)
-                self._keep(service_id, history, wanted)
-                found += len(wanted)
-            updated = [str(item["updated_at"]) for item in page if item.get("updated_at")]
-            if len(page) < client.config.count or not updated:
-                break
-            cursor = next_timestamp(max(updated, key=parse_timestamp))
-            if parse_timestamp(cursor) >= end:
-                break
-        if end <= datetime.now(tz=timezone.utc) and history.root.is_dir():
-            history.add_days([f"{start:%Y-%m-%d}"])
-        return found
+                self._keep(service_id, history, page.messages)
+            found.update(
+                item["id"] for item in page.messages
+                if isinstance(item.get("id"), int) and not is_withdrawn(item)
+                and start <= parse_timestamp(message_sort_key(item)[0]) < end
+            )
+            further += parse_timestamp(page.position) >= end
+            if further > PAGES_FURTHER:
+                return len(found)
+        if history.root.is_dir():
+            self._complete_since(history, f"{start:%Y-%m-%d}")
+        return len(found)
 
     # -- media that is not on this computer --------------------------------
 
@@ -516,7 +609,7 @@ class Organizer:
         with self.lock:
             for message in page:
                 urls = dict(media_candidates(message))
-                if urls:
+                if urls and isinstance(message.get("id"), int):
                     key = (service_id, group_id, message["id"])
                     self.addresses[key] = (time.monotonic(), urls)
                     self.addresses.move_to_end(key)
@@ -545,10 +638,33 @@ class Organizer:
                     )
                 moment = str(message.get("updated_at") or message.get("published_at") or "")
                 client = self.client(token, service_id, group_id)
-                self._remember(service_id, root, self._page(client.timeline(moment)))
+                self._search(client, service_id, root, group_id, moment, lambda: bool(known()))
             if not known():
                 raise DownloadError("官网上已经找不到这个文件")
             return known()
+
+    def _search(
+        self, client: ApiClient, service_id: str, root: Path, group_id: int, moment: str,
+        is_found: Callable[[], bool],
+    ) -> None:
+        """Read on until a message comes, which can have been changed since it was kept."""
+        member = (service_id, group_id)
+        with self.lock:
+            read_at, since = self.gone_through.get(member, (0.0, ""))
+        if since and time.monotonic() - read_at < ADDRESS_SECONDS and parse_timestamp(since) <= parse_timestamp(moment):
+            return  # it was not there
+        started = time.monotonic()
+        for number, page in enumerate(read_timeline(client.timeline, moment, client.config.count)):
+            self._remember(service_id, root, page.messages)
+            if number == 0 and not is_found():
+                try:
+                    self._remember(service_id, root, client.past_messages())
+                except DownloadError:
+                    pass  # it may still be among the others
+            if is_found():
+                return
+        with self.lock:
+            self.gone_through[member] = (started, moment)
 
     def media(
         self, service_id: str, group_id: int, message_id: int, key: str, *, original: bool = False
@@ -610,6 +726,7 @@ class Organizer:
         with self.lock:
             self.seen.clear()
             self.addresses.clear()
+            self.gone_through.clear()
         shutil.rmtree(self.preview_root, ignore_errors=True)
 
     # -- media to keep -----------------------------------------------------
@@ -648,28 +765,46 @@ class Organizer:
     def _cache_media(self, job: dict[str, Any]) -> None:
         items = self._missing(job)
         job["total"] = len(items)
-        failures = 0
-        started = time.monotonic()
+        for round_number in range(1, ROUNDS + 1):
+            items, reason = self._cache_all(items, job)
+            if not items or round_number == ROUNDS:
+                break
+            if "401" in reason and (token := self.token(job["service_id"])):
+                self._await_sign_in(job, job["service_id"], token)
+            job["trouble"] = "network"
+            self._pause(job, PATIENCE[0])
+        job.pop("trouble", None)
+        if items:
+            job["failed"] = len(items)
+            job["problems"].append(f"{len(items)} 个文件没有存好：{reason}")
+
+    def _cache_all(self, items: list[dict[str, Any]], job: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
+        """Gives back what did not work, and why the last of it did not."""
+        failed, reason = [], ""
+        started, tried = time.monotonic(), 0
         # Neighbours share an answer of the site, so one member comes after the
         # other, and never far ahead: the addresses only last some minutes.
         waiting = iter(items)
         with ThreadPoolExecutor(max_workers=FILES_AT_ONCE) as workers:
-            active = {workers.submit(self._cache, item, job) for item in islice(waiting, FILES_AT_ONCE)}
+            active = {
+                workers.submit(self._cache, item, job): item for item in islice(waiting, FILES_AT_ONCE)
+            }
             while active:
-                finished, active = wait(active, return_when=FIRST_COMPLETED)
-                for future in finished:
-                    result = future.result()
+                for future in wait(active, return_when=FIRST_COMPLETED).done:
+                    item, result = active.pop(future), future.result()
                     if isinstance(result, int):
                         job["saved"] += result
+                        job["done"] += 1
+                        job.pop("trouble", None)
                     else:
-                        failures += 1
+                        failed.append(item)
                         reason = result
-                    job["done"] += 1
+                    tried += 1
                     passed = time.monotonic() - started
-                    job["seconds_left"] = round(passed / job["done"] * (job["total"] - job["done"]))
-                    active |= {workers.submit(self._cache, item, job) for item in islice(waiting, 1)}
-        if failures:
-            job["problems"].append(f"{failures} 个文件没有缓存成功：{reason}")
+                    job["seconds_left"] = round(passed / tried * (len(items) - tried))
+                    for item in islice(waiting, 1):
+                        active[workers.submit(self._cache, item, job)] = item
+        return failed, reason
 
     def _cache(self, item: dict[str, Any], job: dict[str, Any]) -> int | str:
         """Returns the size of the new file, or why there is none."""

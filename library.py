@@ -59,6 +59,14 @@ def message_kind(message: dict[str, Any], file_name: str) -> str:
     return "photo" if file_name else "text"
 
 
+def is_empty(message: dict[str, Any]) -> bool:
+    """Taken back by the site, which leaves nothing to show."""
+    return not (
+        message.get("text") or message.get("file") or message.get("thumbnail")
+        or message.get("type") not in {"text", "picture", "video", "voice"}
+    )
+
+
 def fill_nickname(text: str, *, translated: bool) -> str:
     """The site puts the subscriber's nickname at this mark."""
     return text.replace("%%%", "你" if translated else "あなた")
@@ -121,7 +129,13 @@ class GroupArchive:
                 if old.get("text") == message.get("text"):
                     message = message | {"translation_zh": old["translation_zh"]}
             found[message["id"]] = message
-        self.messages = sorted(found.values(), key=message_sort_key)
+        self.messages = sorted(
+            (
+                message for message in found.values()
+                if not is_empty(message) or f"{message['id']}_file" in self.media
+            ),
+            key=message_sort_key,
+        )
         self.kinds = {}
         self.counts = dict.fromkeys(KINDS, 0)
         for message in self.messages:
@@ -616,6 +630,12 @@ class MessageLibrary:
                 day = japan_day(message_sort_key(message)[0])
                 if day and first <= day <= last:
                     yield archive, message, day
+
+    def extent(self, service_id: str, group_id: int, first: str) -> dict[str, Any]:
+        """How many messages of a member there are since a day, and when the first was sent."""
+        with self.lock:
+            days = [day for _, _, day in self._between(service_id, group_id, first, "9999")]
+        return {"count": len(days), "oldest": min(days, default="")}
 
     def calendar(self, service_id: str, group_id: int = 0) -> dict[str, int]:
         """How many messages there are on each day."""

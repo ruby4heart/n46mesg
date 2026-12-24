@@ -50,6 +50,7 @@ class LibraryCase(unittest.TestCase):
                 "group_id": archive.group_id,
                 "member_id": 7,
                 "type": "text",
+                "text": "おはよう",
                 "published_at": published_at,
                 "updated_at": published_at,
                 **values,
@@ -209,6 +210,14 @@ class MessageLibraryTests(LibraryCase):
         overview = self.library.overview({"nogizaka": groups, "hinatazaka": []})
         self.assertEqual([item["group_id"] for item in overview["members"]], [1, 2])
         self.assertEqual(overview["connected"], ["nogizaka"])
+
+    def test_messages_that_were_taken_back_are_not_shown_as_empty_ones(self):
+        archive = self.archive()
+        self.save(archive, 1, "2026-05-01T00:00:00Z")
+        self.save(archive, 2, "2026-05-02T00:00:00Z", text="", state="canceled")
+        self.save(archive, 3, "2026-05-03T00:00:00Z", text="", type="picture", media=".jpg")
+        self.assertEqual(self.ids(service_id="nogizaka", group_id=1), [1, 3])
+        self.assertEqual(self.library.extent("nogizaka", 1, "2026-05-02"), {"count": 1, "oldest": "2026-05-03"})
 
     def test_translation_is_kept_in_the_archive(self):
         archive = self.archive()

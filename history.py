@@ -46,6 +46,9 @@ FIELDS = (
     "is_silent",
 )
 SUFFIX = ".jsonl.gz"
+# What earlier versions noted as read can have gaps: they went past messages that
+# were changed at the same moment.  Their notes do not count any more.
+READING = 2
 # Files are replaced while the window may be reading them, which Windows forbids.
 FILES = threading.RLock()
 
@@ -188,11 +191,11 @@ class History:
             state = load_json(self.state_path)
         except (OSError, ValueError):
             return {}
-        return state if isinstance(state, dict) else {}
+        return state if isinstance(state, dict) and state.get("reading") == READING else {}
 
     def save_state(self, **values: Any) -> None:
         with FILES:
-            atomic_write_json(self.state_path, self.state() | values)
+            atomic_write_json(self.state_path, self.state() | values | {"reading": READING})
 
     def covers(self, day: str) -> bool:
         """Whether every message of this day is known to be here."""
