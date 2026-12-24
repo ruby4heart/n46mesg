@@ -400,16 +400,79 @@ class SingleInstanceTests(unittest.TestCase):
         url = f"http://127.0.0.1:{httpd.server_port}/"
         shown = threading.Event()
         try:
-            self.assertFalse(background.ask_running_instance(url, show=True))
+            self.assertFalse(background.show_running_copy(url))
             with patch.object(server, "SHOW_WINDOW", shown.set):
-                self.assertTrue(background.ask_running_instance(url, show=False))
+                self.assertEqual(background.running_version(url), server.APP_VERSION)
                 self.assertFalse(shown.is_set())
-                self.assertTrue(background.ask_running_instance(url, show=True))
+                self.assertTrue(background.show_running_copy(url))
         finally:
             httpd.shutdown()
             httpd.server_close()
         self.assertTrue(shown.is_set())
-        self.assertFalse(background.ask_running_instance(url, show=True))
+        self.assertIsNone(background.running_version(url))
+        self.assertFalse(background.show_running_copy(url))
+
+    def test_versions_are_compared_by_their_numbers(self):
+        self.assertTrue(background.is_older("1.9.0", "1.10.0"))
+        self.assertTrue(background.is_older("", "1.0.0"))
+        self.assertFalse(background.is_older("1.11.1", "1.11.1"))
+        self.assertFalse(background.is_older("1.12.0", "1.11.1"))
+
+    def start(self, versions, *, retry=True, start_hidden=False):
+        """Start the program while copies of these versions answer, one after the other."""
+        with (
+            patch.object(background, "running_version", side_effect=versions),
+            patch.object(background, "show_running_copy", return_value=True) as show,
+            patch.object(background, "ask_to_retry", return_value=retry) as ask,
+            patch.object(background, "redirect_output"),
+            patch.object(background, "give_way"),
+            patch.object(background.autostart, "repair") as repair,
+            patch.object(background, "show_error"),
+            patch.object(
+                server.LocalService, "start", side_effect=server.ServiceStartError("stop here")
+            ) as start,
+        ):
+            background.run(None, start_hidden=start_hidden)
+        return SimpleNamespace(show=show, ask=ask, repair=repair, start=start)
+
+    def test_older_version_has_to_be_quit_first(self):
+        calls = self.start(["1.10.0", "1.10.0", None])
+        self.assertEqual(calls.ask.call_count, 2)
+        self.assertIn("1.10.0", calls.ask.call_args.args[0])
+        calls.show.assert_not_called()
+        calls.start.assert_called_once()
+        # Otherwise the older one would be back after the next sign-in.
+        calls.repair.assert_called_once_with(take_over=True)
+
+    def test_older_version_may_stay(self):
+        calls = self.start(["1.10.0"], retry=False)
+        calls.show.assert_not_called()
+        calls.start.assert_not_called()
+        calls.repair.assert_not_called()
+
+    def test_same_or_newer_version_shows_its_window(self):
+        for version in (server.APP_VERSION, "99.0"):
+            calls = self.start([version])
+            calls.show.assert_called_once()
+            calls.ask.assert_not_called()
+            calls.start.assert_not_called()
+
+    def test_nothing_is_asked_when_windows_starts(self):
+        calls = self.start(["1.10.0"], start_hidden=True)
+        calls.ask.assert_not_called()
+        calls.start.assert_not_called()
+
+    def test_first_start_leaves_other_copies_alone(self):
+        calls = self.start([None])
+        calls.start.assert_called_once()
+        calls.repair.assert_called_once_with(take_over=False)
+
+    def test_new_folder_without_messages_is_pointed_out(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(background, "DATA_ROOT", Path(directory)):
+                self.assertIn("还没有你的消息", background.older_copy_text("1.10.0"))
+                (Path(directory) / "state").mkdir()
+                self.assertNotIn("还没有你的消息", background.older_copy_text("1.10.0"))
 
     def test_occupied_port_is_reported(self):
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)

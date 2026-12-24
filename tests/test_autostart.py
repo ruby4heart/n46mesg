@@ -75,6 +75,20 @@ class AutostartTests(unittest.TestCase):
         autostart.repair()
         self.assertEqual(autostart._read(autostart.RUN_KEY, "sakamichimsg"), autostart.command())
 
+    def test_older_copy_elsewhere_is_only_replaced_when_told(self):
+        import winreg
+
+        older = Path(self.folder.name) / "sakamichimsg.exe"
+        older.touch()
+        entry = f'"{older}" --minimized'
+        autostart.repair(take_over=True)
+        self.assertFalse(autostart.is_enabled())
+        self.write(r"\Run", "sakamichimsg", winreg.REG_SZ, entry)
+        autostart.repair()
+        self.assertEqual(autostart._read(autostart.RUN_KEY, "sakamichimsg"), entry)
+        autostart.repair(take_over=True)
+        self.assertEqual(autostart._read(autostart.RUN_KEY, "sakamichimsg"), autostart.command())
+
 
 class OtherSystemTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "for other systems")

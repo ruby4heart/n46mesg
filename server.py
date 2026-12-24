@@ -112,7 +112,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.11.0"
+APP_VERSION = "1.11.1"
 DOWNLOAD_ROOT = ROOT / "downloads"
 LOCAL_CONFIG_PATH = ROOT / "config.local.json"
 TOKEN_VAULT = TokenVault(ROOT / "state" / "message-tokens.dpapi.json")

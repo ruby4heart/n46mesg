@@ -38,3 +38,16 @@ def show_error(message: str) -> None:
     print(message)
     if os.name == "nt":
         ctypes.windll.user32.MessageBoxW(None, message, APP_NAME, 0x10)
+
+
+def ask_to_retry(message: str) -> bool:
+    """Whether the user, having done what the message says, wants to go on.
+
+    Nothing is printed: this comes before the log is open, and an output passed
+    on by another program may not be able to represent the text.
+    """
+    if os.name != "nt":
+        return False
+    retry_cancel, information, to_the_front, chose_retry = 0x5, 0x40, 0x10000, 4
+    kind = retry_cancel | information | to_the_front
+    return ctypes.windll.user32.MessageBoxW(None, message, APP_NAME, kind) == chose_retry

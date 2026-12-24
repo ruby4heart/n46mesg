@@ -86,8 +86,12 @@ def set_enabled(enabled: bool) -> None:
         _delete(RUN_KEY, APP_NAME)
 
 
-def repair() -> None:
-    """Take over the entry of an older version, or of a folder that was moved."""
+def repair(*, take_over: bool = False) -> None:
+    """Take over the entry of an older version, or of a folder that was moved.
+
+    With take_over also from a copy that still exists elsewhere, which would
+    otherwise be back after the next sign-in.
+    """
     if not supported():
         return
     try:
@@ -96,7 +100,7 @@ def repair() -> None:
             return
         registered = _read(RUN_KEY, APP_NAME)
         if isinstance(registered, str) and registered.count('"') >= 2:
-            if not Path(registered.split('"')[1]).exists():
+            if take_over or not Path(registered.split('"')[1]).exists():
                 _write_command()
     except OSError as exc:
         print(f"无法更新开机启动项：{exc}")

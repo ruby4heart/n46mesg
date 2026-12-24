@@ -9,6 +9,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -20,8 +21,8 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 import autostart
 import server
-from app_paths import APP_NAME
-from desktop_common import ICON_PATH, SHOW_AGAIN, redirect_output, show_error
+from app_paths import APP_NAME, DATA_ROOT
+from desktop_common import ICON_PATH, SHOW_AGAIN, ask_to_retry, redirect_output, show_error
 from library import fill_nickname
 
 
@@ -57,21 +58,46 @@ def give_way(enabled: bool) -> None:
         print(f"无法降低后台优先级：{exc}")
 
 
-def ask_running_instance(url: str, *, show: bool) -> bool:
-    """Whether another copy already runs; if wanted, let it show its window."""
-    request = Request(
-        url + ("api/app/show" if show else "api/status"),
-        data=b"{}" if show else None,
-        headers={"Content-Type": "application/json"},
-    )
-    if show:
-        allow_foreground(ANY_PROCESS)
+def _ask_running_copy(url: str, path: str, data: bytes | None = None) -> dict[str, Any]:
+    request = Request(url + path, data=data, headers={"Content-Type": "application/json"})
     try:
         with build_opener(ProxyHandler({})).open(request, timeout=3) as response:
             answer = json.loads(response.read())
-        return answer.get("shown") is True if show else "session_revision" in answer
-    except (OSError, ValueError, AttributeError):
-        return False
+    except (OSError, ValueError):
+        return {}
+    return answer if isinstance(answer, dict) else {}
+
+
+def running_version(url: str) -> str | None:
+    """The version of the copy that already runs, if there is one."""
+    status = _ask_running_copy(url, "api/status")
+    return str(status.get("version") or "") if "session_revision" in status else None
+
+
+def show_running_copy(url: str) -> bool:
+    allow_foreground(ANY_PROCESS)
+    return _ask_running_copy(url, "api/app/show", b"{}").get("shown") is True
+
+
+def is_older(version: str, than: str) -> bool:
+    def numbers(text: str) -> list[int]:
+        return [int(number) for number in re.findall(r"\d+", text)]
+
+    return numbers(version) < numbers(than)
+
+
+def older_copy_text(version: str) -> str:
+    """What to do about an older version, whose window would open instead of this one."""
+    text = (
+        f"旧版 {version} 还在后台运行，要先退出它，才能打开 {server.APP_VERSION}。\n\n"
+        "请右键屏幕右下角的托盘图标（可能收在“^”里），选“退出”，然后点“重试”。"
+    )
+    if not (DATA_ROOT / "state").is_dir():
+        text += (
+            "\n\n新版的位置还没有你的消息和设置。想接着用原来的，新版要放在旧版的文件夹里："
+            "免安装版把全部文件复制过去覆盖，安装版在安装时选那个文件夹。"
+        )
+    return text
 
 
 def notification_text(messages: list[dict[str, Any]]) -> str:
@@ -252,11 +278,20 @@ class BackgroundApp:
 
 def run(port: int | None, *, start_hidden: bool) -> int:
     service = server.LocalService(port=port or server.DEFAULT_PORT)
-    if ask_running_instance(service.url, show=not start_hidden):
-        return 0
+    replaces_older = False
+    while (found := running_version(service.url)) is not None:
+        if start_hidden:
+            return 0
+        if not is_older(found, server.APP_VERSION):
+            if show_running_copy(service.url):
+                return 0
+            break  # it has no window; starting will tell that the port is taken
+        if not ask_to_retry(older_copy_text(found)):
+            return 0
+        replaces_older = True
     redirect_output()
     give_way(start_hidden)
-    autostart.repair()
+    autostart.repair(take_over=replaces_older)
     try:
         service.start(watch=True)
     except server.ServiceStartError as exc:
