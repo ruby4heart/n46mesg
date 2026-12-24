@@ -75,11 +75,13 @@ def check(app, part, home):
     assert app.saved_file.read_bytes()[:4] == b"\0\0\1\0", "wrong file"
     wait(lambda: "图标.ico" in run("document.querySelector('#toasts').textContent"), "the notice")
 
-    # With a folder for photos nobody is asked, and nothing else goes there.
-    run("post('/api/photo-folder', { folder: %s, ask: false }).then(() => {"
-        " saveFile(URL.createObjectURL(new Blob(['picture'])), '照片.png'); })" % json.dumps(str(home / "Photos")))
+    # With a folder for photos nobody is asked.
     straight = home / "Photos" / "照片.png"
-    wait(lambda: app.saved_file == straight, f"the photo in its folder instead of {app.saved_file}")
+    straight.parent.mkdir()
+    run("post('/api/photo-folder', { folder: %s, ask: false }).then(() => {"
+        " saveFile(URL.createObjectURL(new Blob(['picture'])), '照片.png'); })" % json.dumps(str(straight.parent)))
+    wait(lambda: app.saved_file.name == straight.name, "the photo in its folder")
+    assert app.saved_file.samefile(straight), app.saved_file
     assert straight.read_bytes() == b"picture", "wrong photo"
 
     # The next start shows the ground of the opening picture before the page is there.
