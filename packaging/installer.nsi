@@ -161,7 +161,7 @@ Section "Uninstall"
     FileClose $R0
   ${EndIf}
   ${If} $R1 != ""
-    MessageBox MB_OK|MB_ICONINFORMATION "程序已卸载。$\r$\n$\r$\n保存的消息、照片和设置还留在你自己选的那个文件夹里（名字是 ${APP}）。$\r$\n$\r$\n不再需要时可以手动删除它。以后重新安装，会接着用那里的数据。" /SD IDOK
+    MessageBox MB_OK|MB_ICONINFORMATION "程序已卸载。$\r$\n$\r$\n保存的消息、照片和设置还留在你自己选的那个文件夹里。$\r$\n$\r$\n不再需要时可以手动删除它。以后重新安装，会接着用那里的数据。" /SD IDOK
   ${ElseIf} ${FileExists} "$LOCALAPPDATA\${APP}\*.*"
     MessageBox MB_OK|MB_ICONINFORMATION "程序已卸载。$\r$\n$\r$\n保存的消息、照片和设置还留在：$\r$\n$LOCALAPPDATA\${APP}$\r$\n$\r$\n不再需要时可以手动删除这个文件夹。" /SD IDOK
   ${EndIf}
