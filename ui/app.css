@@ -1124,6 +1124,15 @@ body:has(.memory:not([hidden]) .say-bar) .toasts { bottom: 92px; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .shelf-tools select:hover { background-color: var(--tint-line); }
+/* Where a list is drawn by the page, a long name would run below the arrow: it fades out before that. */
+@supports (appearance: base-select) {
+  .shelf-tools select { position: relative; background-image: none; --under: var(--tint); }
+  .shelf-tools select:hover { --under: var(--tint-line); }
+  .shelf-tools select::picker-icon {
+    display: block; position: absolute; inset: 0 0 0 auto; width: 34px; border-radius: inherit; content: "";
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%238a7f93' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 9px center, linear-gradient(90deg, transparent, var(--under) 34%);
+  }
+}
 .shelf-tools .chips { flex-wrap: nowrap; }
 .shelf-tools .chips button { white-space: nowrap; }
 .side-head .icon-button { width: 32px; height: 32px; }

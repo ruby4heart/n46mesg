@@ -40,7 +40,8 @@ from birthdays import next_birthdays
 from browser_login import BrowserLoginError
 from clipboard import Clipboard
 from connections import open_url
-from history import JAPAN, japan_day
+from history import JAPAN, History, japan_day
+from farewells import find_farewells
 from letters import LetterBox
 from library import MessageLibrary, fill_nickname, message_kind
 from nogizaka_downloader import (
@@ -3643,7 +3644,77 @@ def site_overview(service_id: str) -> dict[str, Any]:
         "upcoming": upcoming(service_id, today, until)[:8],
         "meets": MEETS.coming(service_id, today, f"{date.fromisoformat(today) + timedelta(days=45):%Y-%m-%d}"),
         "reminders": [item for item in REMINDERS.list() if item["service"] == service_id],
+        "farewells": [member for member in farewells_of(service_id) if not member["hidden"]],
     }
+
+
+def farewells_of(service_id: str) -> list[dict[str, Any]]:
+    """Which members the user follows are leaving, as far as the news say so."""
+    groups = {name: group for group, name in member_names(service_id).items()}
+    if not groups:
+        return []
+    found = find_farewells(get_blog_manager().store.goodbyes(service_id), groups, day_in_japan().isoformat())
+    hidden = LIBRARY.reader.seen
+    for member in found:
+        member["group_id"] = groups[member["name"]]
+        member["service"] = service_id
+        # Shows itself once more when the site has said until when.
+        member["hides"] = f"farewell-hidden:{service_id}:{member['group_id']}:{member['until']}"
+        member["hidden"] = member["hides"] in hidden
+    return found
+
+
+def everything_of(service_id: str, group_id: int) -> dict[str, Any]:
+    """What there is of a member, and what of it is on this computer."""
+    service_id = get_service_profile(service_id).service_id
+    name = member_names(service_id).get(group_id, "")
+    if not name:
+        raise DownloadError("没有这位成员")
+    archive = get_blog_manager().archive
+    state = History(next((root for root in archive_roots(service_id, group_id) if root.is_dir()),
+                         archive_root(service_id, group_id))).state()
+    files: dict[str, dict[str, int]] = {kind: {"total": 0, "original": 0, "any": 0} for kind in ("photo", "audio", "video")}
+    for item in LIBRARY.media_between(service_id, group_id, "", "9999"):
+        count = files[item["kind"]]
+        count["total"] += 1
+        count["original"] += item["original"]
+        count["any"] += item["original"] or item["small"]
+    stored = next(
+        (author["count"] for author in get_blog_manager().authors(f"{service_id}:blog")
+         if plain_name(author["name"]) == plain_name(name)), 0,
+    )
+    leaving = next((member for member in farewells_of(service_id) if member["group_id"] == group_id), None)
+    return {
+        "service": service_id, "group_id": group_id, "name": name, "leaving": leaving,
+        "signed_in": bool(SESSION.account(service_id)[0]),
+        "messages": {"have": LIBRARY.extent(service_id, group_id, "")["count"], "whole": bool(state.get("whole"))},
+        "files": files,
+        "letters": len(LETTERS.kept(service_id, group_id)),
+        "blogs": (archive.of(service_id, name) or {}) | {"have": stored},
+    }
+
+
+def collect_everything(body: dict[str, Any]) -> dict[str, Any]:
+    """Messages, files, letters and blogs of one member; both parts go on by themselves."""
+    service_id = get_service_profile(str(body.get("service") or "")).service_id
+    group_id, photo = int(body.get("group") or 0), "original" if body.get("photo") == "original" else "small"
+    name = member_names(service_id).get(group_id, "")
+    if not name:
+        raise DownloadError("没有这位成员")
+    problems = []
+    for order in (
+        lambda: ORGANIZER.order_history(media_order(
+            {"service_id": service_id, "group_id": group_id, "photo": photo, "audio": True, "video": True}
+        )),
+        lambda: get_blog_manager().archive.order(service_id, [name], photo),
+    ):
+        try:
+            order()
+        except (DownloadError, BlogRssError) as exc:
+            problems.append(str(exc))
+    if len(problems) == 2:
+        raise DownloadError("；".join(problems))
+    return {"problems": problems}
 
 
 def meets_of(service_id: str) -> dict[str, Any]:
@@ -3926,6 +3997,25 @@ def birthdays_of(service_id: str) -> list[dict[str, Any]]:
     return next_birthdays(service_id, day_in_japan(), member_names(service_id))
 
 
+def tell_farewell(member: dict[str, Any]) -> None:
+    """Once when it is announced, once when the site says until when, and once shortly before."""
+    today, until = day_in_japan(), member["until"]
+    key = f"{member['service']}:{member['group_id']}"
+    if DESKTOP_NOTICE is None or not LIBRARY.reader.may_notify(key, datetime.now()):
+        return
+    left = (date.fromisoformat(until) - today).days if until else None
+    if left is not None and left <= 3:
+        event, words = "soon", f"{member['name']}的博客{'今天' if not left else f'还有 {left} 天'}关闭，看看都收齐了没有"
+    elif today - date.fromisoformat(member["told"]) > timedelta(days=14):
+        return  # the user has not just missed it
+    elif until:
+        event, words = "closes", f"{member['name']}的博客 {int(until[5:7])}月{int(until[8:])}日关闭，可以先全部收下来"
+    else:
+        event, words = "announced", f"{member['name']}公布了毕业，消息和博客可以先收齐"
+    if LIBRARY.reader.first(f"farewell:{key}:{event}:{until}"):
+        DESKTOP_NOTICE(words, "毕业", {"service": member["service"], "group": member["group_id"]})
+
+
 class BirthdayNotice:
     """Tells the user on the day; looks at the calendar a few times an hour.
 
@@ -3961,13 +4051,19 @@ class BirthdayNotice:
             return
         for service in SERVICE_PROFILES:
             for item in birthdays_of(service):
-                if item["in_days"] or not item["group_id"]:
+                if item["in_days"] > 1 or not item["group_id"]:
                     continue
                 if not LIBRARY.reader.may_notify(f"{service}:{item['group_id']}", datetime.now()):
                     continue
-                if LIBRARY.reader.first(f"birthday:{item['day']}:{service}:{item['group_id']}"):
-                    place = {"service": service, "group": item["group_id"]}
+                place = {"service": service, "group": item["group_id"]}
+                mark = f"{item['day']}:{service}:{item['group_id']}"
+                if item["in_days"]:  # so that there is time to write a letter
+                    if LIBRARY.reader.first(f"birthday-eve:{mark}"):
+                        DESKTOP_NOTICE(f"明天是{item['name']}的生日，想写信的话可以先准备", "明天生日", place)
+                elif LIBRARY.reader.first(f"birthday:{mark}"):
                     DESKTOP_NOTICE(f"今天是{item['name']}的生日，记得说一声生日快乐！", "生日快乐", place)
+            for item in farewells_of(service):
+                tell_farewell(item)
         for member in LIBRARY.overview({})["members"]:
             whole = together_with(member)
             key = f"{member['service_id']}:{member['group_id']}"
@@ -4625,6 +4721,11 @@ class Handler(BaseHTTPRequestHandler):
                 query = parse_qs(parsed.query)
                 data = schedule_file(query.get("service", [""])[0], bool(query.get("mine")))
                 self._send_attachment(data, "schedule.ics", "text/calendar; charset=utf-8", 1)
+            elif parsed.path == "/api/library/everything":
+                params = parse_qs(parsed.query)
+                self._json(HTTPStatus.OK, everything_of(params.get("service", [""])[0], int(params.get("group", ["0"])[0])))
+            elif parsed.path == "/api/site/collecting":
+                self._json(HTTPStatus.OK, get_blog_manager().archive.status())
             elif parsed.path == "/api/site/picture":
                 params = parse_qs(parsed.query)
                 found = get_blog_manager().picture(
@@ -4879,9 +4980,22 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, site_article(entry_id))
             elif parsed.path == "/api/blog/portraits/trace":
                 self._json(HTTPStatus.OK, {"trace": PORTRAITS.trace(str(body.get("member") or ""))})
-            elif parsed.path == "/api/site/older":
+            elif parsed.path == "/api/library/everything":
+                self._json(HTTPStatus.ACCEPTED, collect_everything(body))
+            elif parsed.path == "/api/site/farewell":
+                hides = str(body.get("hides") or "")
+                if not hides.startswith("farewell-hidden:"):
+                    raise DownloadError("没有这条提醒")
+                LIBRARY.reader.first(hides)
+                self._json(HTTPStatus.OK, {"ok": True})
+            elif parsed.path == "/api/site/collect":
+                archive = get_blog_manager().archive
+                if body.get("stop"):
+                    self._json(HTTPStatus.OK, archive.cancel())
+                    return
                 service = service_of(site_source(f"{body.get('service')}:blog"))
-                self._json(HTTPStatus.OK, get_blog_manager().fetch_older(service, str(body.get("name") or "")))
+                names = [str(name) for name in body.get("names") or []]
+                self._json(HTTPStatus.OK, archive.order(service, names, str(body.get("pictures") or "")))
             elif parsed.path == "/api/site/read-all":
                 get_blog_manager().store.mark_read(source=site_source(str(body.get("source") or "")))
                 self._json(HTTPStatus.OK, {"ok": True})

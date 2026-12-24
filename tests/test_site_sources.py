@@ -15,8 +15,8 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(member_number("hinatazaka", "坂井新奈"), "41")
         self.assertEqual(member_number("hinatazaka", "川﨑 桜"), "")
         self.assertEqual(
-            feed_address("https://rss.example.test/", "k", "hinatazaka:blog", "41"),
-            "https://rss.example.test/hinatazaka46/blog/41?key=k",
+            feed_address("https://rss.example.test/", "k", "hinatazaka:blog"),
+            "https://rss.example.test/hinatazaka46/blog?key=k",
         )
 
     def test_a_server_is_understood_in_every_way_it_is_written(self):

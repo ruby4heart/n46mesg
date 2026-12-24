@@ -17,7 +17,6 @@ const newShelf = (kind) => ({
 const site = {
   blog: newShelf("blog"), news: newShelf("news"), overview: null, loaded: 0,
   view: "list", settings: null,
-  older: {}, gathering: "" /* what is left to read of single members */,
   forStudio: "" /* the article that the page for long pictures is to open */
 };
 
@@ -288,55 +287,6 @@ function drawArticles(shelf) {
   drawFront(shelf);
 }
 
-/* Below the last blog of a member: the server knows some more of them. */
-function endOfShelf(shelf) {
-  if (shelf.kind !== "blog" || !shelf.choice || shelf.choice === MINE || shelf.next || shelf.query || shelf.filter || !site.overview?.enabled) return [];
-  const oldest = site.older[`${app.world}:${shelf.choice}`];
-  if (oldest) return [h("p", { class: "shelf-end" }, `RSS 服务器最早只给到 ${Number(oldest.slice(0, 4))}年${Number(oldest.slice(5, 7))}月`)];
-  return [h("div", { class: "shelf-end" }, h("button", {
-    type: "button", class: "btn secondary",
-    onclick: async (event) => {
-      const button = event.currentTarget;
-      button.disabled = true;
-      button.textContent = "正在读取…";
-      const added = await gatherOlder([shelf.choice]);
-      if (added !== null) toast(added ? `又收进 ${added} 篇` : "没有更早的了");
-      if (site.blog === shelf) await loadShelf(shelf, true);
-    }
-  }, "收进更早的博客"))];
-}
-
-/* One member after the other; gives back how many blogs are new, or null if none could be read. */
-async function gatherOlder(names) {
-  const world = app.world;
-  let added = null;
-  let problem = "";
-  for (const [index, name] of names.entries()) {
-    site.gathering = `${index + 1}/${names.length}`;
-    try {
-      const found = await post("/api/site/older", { service: world, name });
-      site.older[`${world}:${name}`] = found.oldest;
-      added = (added || 0) + found.added;
-    } catch (error) {
-      problem = error.message;
-    }
-  }
-  site.gathering = "";
-  if (added === null) toast(problem, "error");
-  else if (world === app.world) await refreshSite(true);
-  return added;
-}
-
-async function gatherMine() {
-  const names = app.members.filter((member) => member.service_id === app.world).map((member) => member.name);
-  toast(`正在读取 ${names.length} 位成员以前的博客，可以继续做别的`);
-  const shelf = site.blog;
-  const added = await gatherOlder(names);
-  if (added === null) return;
-  toast(added ? `收进了 ${added} 篇以前的博客` : "以前的博客都已经收好了");
-  if (site.blog === shelf) await loadShelf(shelf, true);
-}
-
 function articleNode(shelf, article) {
   const isBlog = article.kind === "blog";
   const names = isBlog ? [] : article.members.map(siteMember).filter(Boolean);
@@ -394,8 +344,7 @@ function shelfMenu(shelf) {
     ...(isSchedule(shelf) ? ["-", ...planMenu(), "-"] : []),
     { label: "现在检查有没有更新", disabled: !site.overview?.enabled, run: () => void checkSite() },
     shelf.kind === "blog" && mine && {
-      label: site.gathering ? `正在收进以前的博客（${site.gathering}）` : "收进我的成员以前的博客",
-      disabled: !site.overview?.enabled || Boolean(site.gathering), run: () => void gatherMine()
+      label: "收齐我的成员的全部博客…", disabled: Boolean(collecting.status?.job), run: collectMine
     },
     "-", { label: "博客和新闻的设置", run: () => goTo("settings", "receive") }
   ];

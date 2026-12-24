@@ -208,7 +208,7 @@ class BirthdayTests(unittest.TestCase):
 
         reader = SimpleNamespace(may_notify=lambda key, moment: key != "nogizaka:9", first=first)
         today = [{"name": name, "day": "2026-12-23", "in_days": wait, "group_id": group}
-                 for name, wait, group in (("甲", 0, 5), ("乙", 0, 0), ("丙", 3, 6), ("丁", 0, 9))]
+                 for name, wait, group in (("甲", 0, 5), ("乙", 0, 0), ("丙", 3, 6), ("丁", 0, 9), ("己", 1, 11))]
         members = [{"service_id": "nogizaka", "group_id": group, "name": name, "chosen_day": "", "first_day": first_day}
                    for group, name, first_day in ((5, "甲", "2026-09-15"), (6, "丙", "2026-09-16"), (9, "丁", "2026-09-15"),
                                                   (8, "乃木坂46", "2026-09-15"), (7, "戊", ""))]
@@ -216,13 +216,31 @@ class BirthdayTests(unittest.TestCase):
         with patch.object(server, "LIBRARY", library), \
                 patch.object(server, "day_in_japan", lambda: date(2026, 12, 23)), \
                 patch.object(server, "DESKTOP_NOTICE", lambda text, title, place: notices.append((text, place))), \
+                patch.object(server, "farewells_of", lambda service: []), \
                 patch.object(server, "birthdays_of", lambda service: today if service == "nogizaka" else []):
             server.BirthdayNotice.look()
             server.BirthdayNotice.look()
         self.assertEqual(notices.pop(), ("今天是和甲一起的第 100 天", {"service": "nogizaka", "group": 5}))
-        self.assertEqual(len(notices), 1)
-        self.assertEqual(notices[0][1], {"service": "nogizaka", "group": 5})
-        self.assertIn("甲", notices[0][0])
+        self.assertEqual([place["group"] for _, place in notices], [5, 11])
+        self.assertIn("今天是甲", notices[0][0])
+        self.assertIn("明天是己", notices[1][0])
+
+    def test_a_member_who_leaves_is_told_at_the_right_moments(self):
+        notices, told = [], set()
+        reader = SimpleNamespace(
+            may_notify=lambda key, moment: True, first=lambda mark: mark not in told and not told.add(mark)
+        )
+        member = {"service": "nogizaka", "group_id": 5, "name": "甲", "told": "2026-09-09", "until": ""}
+        with patch.object(server, "LIBRARY", SimpleNamespace(reader=reader)), \
+                patch.object(server, "DESKTOP_NOTICE", lambda text, title, place: notices.append(text)):
+            for day, until in (("2026-09-10", ""), ("2026-09-11", ""), ("2026-09-12", "2026-09-30"),
+                               ("2026-09-20", "2026-09-30"), ("2026-09-28", "2026-09-30"), ("2026-09-29", "2026-09-30"),
+                               ("2026-10-20", "")):
+                with patch.object(server, "day_in_japan", lambda day=day: date.fromisoformat(day)):
+                    server.tell_farewell(member | {"until": until})
+        self.assertEqual(notices, [
+            "甲公布了毕业，消息和博客可以先收齐", "甲的博客 9月30日关闭，可以先全部收下来", "甲的博客还有 2 天关闭，看看都收齐了没有",
+        ])
 
 
 class ConnectTests(unittest.TestCase):

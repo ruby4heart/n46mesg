@@ -440,7 +440,7 @@ class Organizer:
             reached = max(reached, page.queried_at or page.position, key=parse_timestamp)
             if not known:  # otherwise everything up to there is known to be here
                 history.save_state(cursor=page.position)
-        history.save_state(cursor=reached)
+        history.save_state(cursor=reached, whole=format_timestamp(datetime.now(tz=timezone.utc)))
 
     def _read_before(
         self, job: dict[str, Any], service_id: str, group: dict[str, Any], history: History, *, again: bool

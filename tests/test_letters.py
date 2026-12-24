@@ -1,12 +1,16 @@
 import json
 import re
+import sys
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import letters
 import server
 from nogizaka_downloader import ApiClient, DownloadError
-from tests.test_organizer import PHOTO, OrganizerCase
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_organizer import PHOTO, OrganizerCase
 
 
 def letter(number, day, text="こんにちは", **more):

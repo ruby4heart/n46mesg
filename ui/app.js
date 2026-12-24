@@ -469,6 +469,7 @@ async function renderHome() {
     ),
     h("div", { class: "home" },
     faces(members),
+    farewellBlock(),
     h("div", { class: "home-columns" },
       h("div", {},
         h("section", { class: "home-block" },
@@ -1317,7 +1318,8 @@ function memberMenu(member) {
     { label: "看博客", run: () => openBlogOf(member.name, member.service_id) },
     { label: "看足迹", disabled: !member.count, run: () => openFootprint(member) },
     { label: "只看照片和视频", disabled: !member.count, run: () => { memories.group = String(member.group_id); goTo("album"); } },
-    { label: "补抓以前的消息…", disabled: isFetching(member), run: () => void fetchHistory(member) }
+    { label: "补抓以前的消息…", disabled: isFetching(member), run: () => void fetchHistory(member) },
+    { label: "消息和博客全部收齐…", run: () => void openGather(member) }
   ];
 }
 
@@ -1600,6 +1602,7 @@ function connectEvents() {
   connectPlaces();
   connectCard();
   connectLooks();
+  connectCollect();
   connectPoster();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) markChatRead(); });
 }
@@ -1632,6 +1635,7 @@ async function start() {
     await refreshLibrary();
     await refreshSettings();
     void followHistory(await localApi("/api/organizer")); /* it may have gone on without a window */
+    void askCollecting();
   } catch (error) {
     toast(error.message, "error");
   }

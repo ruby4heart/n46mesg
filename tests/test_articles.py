@@ -213,25 +213,6 @@ class CheckTests(ArticleCase):
         self.assertFalse(self.manager.detail("blog-1")["outdated"])
 
 
-class OlderTests(ArticleCase):
-    def test_older_blogs_of_a_member_are_taken_in_quietly(self):
-        self.feeds["nogizaka:blog"] = [article(1)]
-        self.check()
-        asked = []
-        older = [article(1), article(2, days=400), article(3, days=2000)]
-        self.manager.feed_fetcher = lambda url, **_options: asked.append(url) or {"entries": older}
-        found = self.manager.fetch_older("nogizaka", "久保 史緒里")
-        self.assertEqual(asked, ["https://rss.example.test/nogizaka46/blog/36753"])
-        self.assertEqual((found["added"], found["oldest"]), (2, japan_day(older[2]["publishedAt"])))
-        self.assertEqual(self.manager.fetch_older("nogizaka", "久保史绪里")["added"], 0)
-        self.assertEqual((self.announced, self.sent, self.for_qq), ([], [], []))
-        self.assertIsNotNone(self.row(3)["read_at"])
-
-    def test_a_member_without_a_number(self):
-        with self.assertRaises(BlogRssError):
-            self.manager.fetch_older("hinatazaka", "久保史緒里")
-
-
 class PictureTests(ArticleCase):
     def setUp(self):
         super().setUp()

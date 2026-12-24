@@ -471,6 +471,7 @@ class _ContentParser(HTMLParser):
             self._text.append(re.sub(r"[ \r\n\t\x1e\x1f]+", " ", data))
 
     def finish(self) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+        self.close()  # the parser keeps text back when it ends right behind an "&"
         self._flush()
         return self.blocks, self.images
 
@@ -507,6 +508,52 @@ def _clean_inline(value: str) -> str:
 def _stable_entry_id(key: str, title: str, published: str) -> str:
     identity = key or f"{title}\n{published}"
     return "blog-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24]
+
+
+def _entry(
+    *, title: str, link: str, published: str, key: str, guid: str, member: str, category: str,
+    links: list[dict[str, str]], blocks: list[dict[str, Any]], images: list[dict[str, str]],
+    feed_title: str, feed_link: str, source: str,
+) -> dict[str, Any]:
+    """An article in the form in which it is stored."""
+    return {
+        "id": _stable_entry_id(key, title, published),
+        "key": key,
+        "guid": guid,
+        "feedTitle": feed_title,
+        "feedLink": feed_link,
+        "member": member,
+        "title": title,
+        "link": link,
+        "published": published,
+        "publishedAt": utc_moment(published),
+        "category": category,
+        "links": links,
+        "contentText": "\n\n".join(str(block.get("text", "")) for block in blocks if block.get("type") == "text").strip(),
+        "contentTextMarked": "\n\n".join(
+            str(block.get("marker", "")) if block.get("type") == "image" else str(block.get("text", ""))
+            for block in blocks
+        ).strip(),
+        "contentBlocks": blocks,
+        "image": images[0]["url"] if images else "",
+        "images": images,
+        "sourceUrl": source,
+    }
+
+
+def entry_from_html(
+    content: str, *, title: str, link: str, published: str, author: str, source: str
+) -> dict[str, Any]:
+    """An article of the site itself, in the same form as those of a feed."""
+    parser = _ContentParser(link)
+    parser.feed(content)
+    blocks, images = parser.finish()
+    link = link.partition("?")[0]
+    return _entry(
+        title=_clean_inline(title) or "Untitled", link=link, published=published, key=article_key(link), guid=link,
+        member=_clean_inline(author), category="", links=parser.links, blocks=blocks, images=images,
+        feed_title="", feed_link="", source=source,
+    )
 
 
 def parse_feed(xml: str, feed_url: str, limit: int = MAX_FEED_ENTRIES) -> dict[str, Any]:
@@ -561,35 +608,11 @@ def parse_feed(xml: str, feed_url: str, limit: int = MAX_FEED_ENTRIES) -> dict[s
                 }
             )
             blocks.append({"type": "image", "imageIndex": len(images) - 1, "marker": marker, "gap": 1})
-        content_text = "\n\n".join(
-            str(block.get("text", "")) for block in blocks if block.get("type") == "text"
-        ).strip()
-        content_marked = "\n\n".join(
-            str(block.get("marker", "")) if block.get("type") == "image" else str(block.get("text", ""))
-            for block in blocks
-        ).strip()
-        entries.append(
-            {
-                "id": _stable_entry_id(key, title, published),
-                "key": key,
-                "guid": guid or f"{feed_url}#{index}",
-                "feedTitle": feed_title,
-                "feedLink": feed_link,
-                "member": author or feed_title,
-                "title": title,
-                "link": link,
-                "published": published,
-                "publishedAt": utc_moment(published),
-                "category": category,
-                "links": parser.links,
-                "contentText": content_text,
-                "contentTextMarked": content_marked,
-                "contentBlocks": blocks,
-                "image": images[0]["url"] if images else "",
-                "images": images,
-                "sourceUrl": feed_url,
-            }
-        )
+        entries.append(_entry(
+            title=title, link=link, published=published, key=key, guid=guid or f"{feed_url}#{index}",
+            member=author or feed_title, category=category, links=parser.links, blocks=blocks, images=images,
+            feed_title=feed_title, feed_link=feed_link, source=feed_url,
+        ))
     return {"feed": {"title": feed_title, "link": feed_link, "url": feed_url}, "entries": entries}
 
 

@@ -51,3 +51,36 @@
 .looks-side .actions { display: flex; gap: 8px; margin: 0; }
 .looks-side .actions .btn { flex: 1; }
 @media (max-width: 800px) { .looks[open] { grid-template-columns: minmax(0, 1fr) 280px; } .looks-stage { inset: 20px; } }
+
+/* ---------- everything of one member ---------- */
+
+.gather { position: fixed; width: min(500px, 94vw); padding: 0 0 22px; border: 0; border-radius: 20px; background: var(--raised); color: var(--ink); box-shadow: 0 30px 90px rgb(43 36 48 / .42); overflow: hidden; }
+.gather::backdrop { background: rgb(43 30 50 / .45); }
+.gather:focus { outline: none; }
+.gather[open] { animation: card-in .32s cubic-bezier(.2, .8, .3, 1); }
+.gather header { display: flex; align-items: center; gap: 16px; padding: 26px 28px 40px; background: linear-gradient(120deg, var(--shell-top), var(--shell)); color: #fff; clip-path: polygon(0 0, 100% 0, 100% 78%, 0 100%); }
+.gather header .avatar { width: 60px; height: 60px; border: 2px solid rgb(255 255 255 / .85); }
+.gather header small { font-size: 12px; letter-spacing: .08em; opacity: .85; }
+.gather header h2 { font-size: 24px; font-weight: 600; line-height: 1.35; }
+.gather .card-close { color: #fff; }
+.gather-note { margin: 6px 28px 10px; font-size: 13.5px; font-weight: 500; line-height: 1.6; }
+.gather ul { display: grid; margin: 0 28px; padding: 0; list-style: none; }
+.gather li { display: grid; grid-template-columns: 20px 1fr auto 18px; align-items: center; gap: 4px 12px; padding: 11px 0 9px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.gather li > svg { width: 18px; height: 18px; color: var(--accent); }
+.gather li > svg:nth-of-type(2) { width: 16px; height: 16px; }
+.gather li b { font-weight: 500; }
+.gather li span { color: var(--muted); font-size: 12.5px; }
+.gather li .thin-bar { grid-column: 2 / -1; height: 3px; }
+.gather .hint { min-height: 20px; margin: 8px 28px 0; }
+.gather .actions { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin: 12px 28px 0; }
+.gather .actions select { width: auto; margin-right: auto; }
+
+.farewells { display: grid; gap: 10px; }
+.farewell { display: flex; align-items: center; gap: 14px; padding: 13px 14px 13px 18px; border-radius: 14px; background: linear-gradient(100deg, var(--tint), var(--raised) 78%); box-shadow: inset 0 0 0 1px var(--line); }
+.farewell .avatar { width: 42px; height: 42px; }
+.farewell div { flex: 1; min-width: 0; }
+.farewell b { font-size: 14px; font-weight: 600; }
+.farewell p { margin-top: 1px; color: var(--muted); font-size: 12.5px; }
+.farewell .btn { min-height: 34px; }
+.shelf-end .link { margin-left: 8px; font-size: 12px; }
+.shelf-end p { margin-bottom: 10px; line-height: 1.6; }

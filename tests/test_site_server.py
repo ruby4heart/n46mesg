@@ -11,6 +11,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
@@ -21,6 +22,7 @@ from PIL import Image
 import blog_rss
 import server
 from history import JAPAN
+from letters import LetterBox
 from library import MessageLibrary
 from meets import Meets
 from nogizaka_downloader import atomic_write_json, format_timestamp
@@ -54,6 +56,7 @@ class SiteCase(ArticleCase):
             "LIBRARY": self.library,
             "DESKTOP_NOTICE": self.take_notice,
             "member_names": lambda service: NAMES[service],
+            "DOWNLOAD_ROOT": self.root / "downloads",
             "SESSION": server.SessionState(),
             "SCHEDULE": OfficialSchedule(self.root / "state" / "schedule.json", self.no_connection),
         }.items():
@@ -229,6 +232,68 @@ class PagesTests(SiteCase):
             self.assertLess(len(response.read()), len(PICTURE))
         with urlopen(self.address + "/api/site/picture?id=blog-1&n=1&original=1", timeout=5) as response:
             self.assertEqual(response.read(), PICTURE)
+
+    def test_the_former_photos_are_asked_for_by_name(self):
+        with patch.object(server, "PORTRAITS", SimpleNamespace(trace=lambda name: {"member": name})):
+            answer = self.ask("/api/blog/portraits/trace", {"member": "井上 和"})
+        self.assertEqual(answer["trace"], {"member": "井上 和"})
+
+    def test_letters_of_a_member(self):
+        root = self.root / "downloads" / "nogizaka" / "group-7"
+        root.mkdir(parents=True)
+        atomic_write_json(root / "letters.json", {"letters": [{"id": 3, "text": "こんにちは", "sent_at": "2026-01-02T03:04:05Z"}]})
+        with patch.object(server, "LETTERS", LetterBox(server.archive_root, None)):
+            [letter] = self.ask("/api/library/letters?service=nogizaka&group=7")["letters"]
+            self.assertEqual((letter["text"], letter["picture"]), ("こんにちは", False))
+            with self.assertRaises(HTTPError):
+                self.ask("/api/library/letter?service=nogizaka&group=7&id=3")
+
+    def test_blogs_are_collected_on_demand(self):
+        asked = []
+        with patch.object(self.manager.archive, "order", lambda *order: asked.append(order)), \
+                patch.object(self.manager.archive, "cancel", lambda: asked.append("stop")):
+            self.ask("/api/site/collect", {"service": "nogizaka", "names": ["井上 和"], "pictures": "small"})
+            self.ask("/api/site/collect", {"stop": True})
+        self.assertEqual(asked, [("nogizaka", ["井上 和"], "small"), "stop"])
+        self.assertEqual(self.ask("/api/site/collecting")["waiting"], 0)
+
+    def test_a_member_who_is_leaving(self):
+        day, last = japanese(9)
+        self.feeds["nogizaka:news"].insert(0, article(
+            13, title="久保史緒里のブログクローズに関しまして", text=f"{day}の正午を目処に作業を行い、クローズさせていただきます。",
+        ))
+        self.manager.check(self.manager.settings())
+        [member] = self.ask("/api/site/overview?service=nogizaka")["farewells"]
+        self.assertEqual((member["name"], member["group_id"], member["until"]), ("久保 史緒里", 5, last))
+        self.assertEqual(member["dates"]["blog"]["time"], "12:00")
+        self.assertEqual(self.ask("/api/site/overview?service=hinatazaka")["farewells"], [])
+        self.ask("/api/site/farewell", {"hides": member["hides"]})
+        self.assertEqual(self.ask("/api/site/overview?service=nogizaka")["farewells"], [])
+        with self.assertRaises(HTTPError):
+            self.ask("/api/site/farewell", {"hides": "something else"})
+        # What there is of the member still says so.
+        everything = self.ask("/api/library/everything?service=nogizaka&group=5")
+        self.assertEqual(everything["leaving"]["until"], last)
+        self.assertEqual(everything["blogs"]["have"], 1)
+        self.assertEqual(everything["messages"], {"have": 0, "whole": False})
+        self.assertFalse(everything["signed_in"])
+        with self.assertRaises(HTTPError):
+            self.ask("/api/library/everything?service=nogizaka&group=99")
+
+    def test_everything_of_a_member_is_collected_in_one_go(self):
+        blogs, history = [], []
+
+        def not_signed_in(order):
+            raise server.DownloadError("请先登录")
+
+        with patch.object(self.manager.archive, "order", lambda *order: blogs.append(order)), \
+                patch.object(server.ORGANIZER, "order_history", history.append):
+            self.assertEqual(self.ask("/api/library/everything", {"service": "nogizaka", "group": 7, "photo": "original"}), {"problems": []})
+            with patch.object(server.ORGANIZER, "order_history", not_signed_in):
+                self.assertEqual(self.ask("/api/library/everything", {"service": "nogizaka", "group": 7})["problems"], ["请先登录"])
+        self.assertEqual(blogs, [("nogizaka", ["井上 和"], "original"), ("nogizaka", ["井上 和"], "small")])
+        [order] = history
+        self.assertEqual((order["photo"], order["audio"], order["video"], order["first"]), ("original", True, True, ""))
 
     def test_the_overview_and_the_schedule(self):
         overview = self.ask("/api/site/overview?service=nogizaka")

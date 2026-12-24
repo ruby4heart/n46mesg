@@ -41,8 +41,8 @@ CATEGORIES = {
         r"リリース|release|photo_?book|シングル|アルバム|発売|配信|\bcd\b|dvd|blu-?ray|\bmv\b|ミュージックビデオ|写真集|discography|music",
     ),
 }
-# The number of each member on the official sites, by which a server offers the
-# older blogs of one member.  From the lists of members, December 2026.
+# The number of each member on the official sites, by which they offer the
+# blogs of one member.  From the lists of members, December 2026.
 _NUMBERS = {
     "nogizaka": (
         "253生田絵梨花 254生駒里奈 255市來玲奈 256伊藤寧々 257伊藤万理華 258井上小百合 260衛藤美彩 261柏幸奈 "
@@ -116,9 +116,9 @@ def member_number(service: str, name: str) -> str:
     return ""
 
 
-def feed_address(server: str, key: str, source: str, number: str = "") -> str:
-    """One of the four sources, or the blogs of the member with this number."""
-    address = f"{server.rstrip('/')}/{service_of(source)}46/{kind_of(source)}" + (f"/{number}" if number else "")
+def feed_address(server: str, key: str, source: str) -> str:
+    """One of the four sources."""
+    address = f"{server.rstrip('/')}/{service_of(source)}46/{kind_of(source)}"
     return f"{address}?{urlencode({'key': key})}" if key else address
 
 

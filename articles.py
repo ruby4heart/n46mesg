@@ -25,6 +25,7 @@ from typing import Any, Callable, Iterable
 from urllib.parse import quote, urlparse
 
 from app_paths import RESOURCE_ROOT
+from blog_archive import BlogArchive
 from blog_rss import (
     BlogDeliveryUncertainError,
     BlogImageRenderer,
@@ -43,13 +44,12 @@ from names import plain_name
 from nogizaka_downloader import format_timestamp, parse_timestamp
 from organizer import shrink
 from official_schedule import OfficialSchedule
-from portraits import Portraits
+from portraits import Portraits, fetch
 from site_sources import (
     CATEGORY_NAMES,
     SERVICES,
     SOURCES,
     article_key,
-    feed_address,
     kind_of,
     member_number,
     news_category,
@@ -67,6 +67,7 @@ LATE_DAYS = 3
 FRESH_DAYS = 2  # unread when a source is read for the first time
 PAGE_SIZE = 40
 THUMB_EDGE = 300
+ORIGINALS = ".originals"  # lies beside pictures that were kept as they are
 MAX_THUMBS = 1500
 SEEN_BYTES = 60_000_000
 RETRY_SECONDS = (60, 300, 900, 1800, 3600, 21600)
@@ -209,17 +210,21 @@ class ArticleStore:
         with self.lock, self._connect() as db, db:
             db.execute("INSERT OR REPLACE INTO blog_metadata VALUES (?, ?)", (f"checked:{source}", str(moment)))
 
-    def discover(self, entries: Iterable[dict[str, Any]], source: str, last_checked: float = 0.0) -> int:
+    def discover(
+        self, entries: Iterable[dict[str, Any]], source: str, last_checked: float = 0.0, *, only_new: bool = False
+    ) -> int:
         """Take in the articles of a feed that are not known yet.
 
         A new one is "pending" if it was published since the last look at this
         source, and else only there to be read.  Gives back how many are new.
         """
         with self.lock, self._connect() as db, db:
-            return sum(self._discover(db, entry, source, last_checked) for entry in entries)
+            return sum(self._discover(db, entry, source, last_checked, only_new) for entry in entries)
 
     @staticmethod
-    def _discover(db: sqlite3.Connection, entry: dict[str, Any], source: str, last_checked: float) -> bool:
+    def _discover(
+        db: sqlite3.Connection, entry: dict[str, Any], source: str, last_checked: float, only_new: bool
+    ) -> bool:
         now = time.time()
         entry_id, key = str(entry["id"]), str(entry.get("key") or entry["id"])
         published = str(entry.get("publishedAt") or "") or format_timestamp(datetime.now(UTC))
@@ -235,6 +240,8 @@ class ArticleStore:
         ).fetchone()
         if row:
             known = _json(row["entry_json"], dict)
+            if only_new and article_text(known):
+                return False
             # A server that cannot read the article itself only sends the title.
             if article_text(entry) and any(
                 of(entry) != of(known) for of in (article_text, _spaces, lambda one: one.get("title"))
@@ -399,6 +406,11 @@ class ArticleStore:
             raise BlogRssError("找不到这篇文章")
         return dict(row)
 
+    def ids_of(self, keys: list[str]) -> list[str]:
+        with self.lock, self._connect() as db:
+            known = dict(db.execute("SELECT article_key, entry_id FROM blog_entries").fetchall())
+        return [known[key] for key in keys if key in known]
+
     def select(
         self, where: list[str], values: list[Any], *, limit: int = PAGE_SIZE, before: str = ""
     ) -> list[dict[str, Any]]:
@@ -457,6 +469,16 @@ class ArticleStore:
     def set_favorite(self, entry_id: str, favorite: bool) -> None:
         self._change(entry_id, favorite_at=time.time() if favorite else None)
 
+    def goodbyes(self, service: str) -> list[dict[str, Any]]:
+        """News that may be about a member who is leaving."""
+        since = f"{datetime.now(UTC) - timedelta(days=400):%Y-%m-%d}"
+        titles = " OR ".join(f"title LIKE '%{word}%'" for word in ("卒業", "クローズ", "終了", "辞退", "解除"))
+        rows = self.select(["source=?", "published_at >= ?", f"({titles})"], [f"{service}:news", since], limit=300)
+        return [
+            {"entry_id": row["entry_id"], "title": row["title"], "published_at": row["published_at"],
+             "text": str(_json(row["entry_json"], dict).get("contentText") or "")} for row in rows
+        ]
+
     def with_dates(self, service: str, first_day: str) -> list[dict[str, Any]]:
         """News that talks about a day from this one on."""
         since = f"{datetime.fromisoformat(first_day) - timedelta(days=200):%Y-%m-%d}"
@@ -482,6 +504,7 @@ class ArticleManager:
         translator_factory: Callable[[BlogTranslationSettings], BlogTranslator] = BlogTranslator,
         renderer_factory: Callable[[Path, BlogSettings], BlogImageRenderer] = BlogImageRenderer,
         portraits: Portraits | None = None, schedule: OfficialSchedule | None = None,
+        page_fetcher: Callable[..., Any] = fetch,
     ) -> None:
         self.root = root
         self.config_provider = config_provider
@@ -501,6 +524,7 @@ class ArticleManager:
         self.store = ArticleStore(root / "state" / "blog-rss.sqlite3")
         self.archive_root = root / "downloads" / "blog"
         self.thumb_root = root / "state" / "article-thumbs"
+        self.archive = BlogArchive(self, root / "state" / "blog-archive.json", page_fetcher, self.member_number)
         self.stop_event = threading.Event()
         self.wake_event = threading.Event()
         self.run_lock = threading.Lock()
@@ -529,12 +553,14 @@ class ArticleManager:
             if self.thread and self.thread.is_alive():
                 return
             self.stop_event.clear()
+            self.archive.go_on()
             self.thread = threading.Thread(target=self._loop, name="sakamichimsg-articles", daemon=True)
             self.thread.start()
 
     def stop(self) -> None:
         self.stop_event.set()
         self.wake_event.set()
+        self.archive.stop()
         if self.thread and self.thread.is_alive():
             self.thread.join(timeout=15)
 
@@ -631,19 +657,9 @@ class ArticleManager:
         if started - self.store.last_checked(source) > 3600:
             self.store.set_checked(source, started)
 
-    def fetch_older(self, service: str, name: str) -> dict[str, Any]:
-        """Take in what the server still has of one member; nothing of it is announced."""
-        settings, source = self.settings(), f"{service}:blog"
-        if not settings.server:
-            raise BlogRssError("请先填写 RSS 服务器")
-        number = member_number(service, name)
-        if not number:
-            raise BlogRssError(f"还不知道 {name} 在官网的编号，读不到以前的博客")
-        feed = self.feed_fetcher(feed_address(settings.server, settings.server_key, source, number), own_server=True)
-        entries = feed["entries"] if feed else []
-        added = self.store.discover(reversed(entries), source)
-        days = [japan_day(entry["publishedAt"]) for entry in entries if entry.get("publishedAt")]
-        return {"added": added, "oldest": min(days, default="")}
+    def member_number(self, service: str, name: str) -> str:
+        """The number of a member on the official site; who is new is only in the list there."""
+        return member_number(service, name) or (self.portraits.number(service, name) if self.portraits else "")
 
     def _note(self, source: str, **values: Any) -> None:
         with self.lock:
@@ -829,6 +845,7 @@ class ArticleManager:
                 (directory / name).write_text(text, encoding="utf-8")
         self.store.set_archive(entry_id, directory)
         kept = self._kept(directory)
+        before = len(kept)
         media = directory / "media"
         media.mkdir(exist_ok=True)
         for index, picture in enumerate(entry.get("images") or []):
@@ -843,7 +860,20 @@ class ArticleManager:
             if known and known != path:
                 known.unlink(missing_ok=True)
             kept[index] = path
+        if pictures == "original" and (again or not before) and len(kept) >= len(entry.get("images") or []):
+            (directory / ORIGINALS).touch()
         return kept
+
+    def lacks_pictures(self, entry_id: str, *, original: bool) -> bool:
+        """Whether something of an article is still only on the site."""
+        row = self.store.get(entry_id)
+        images = len(_json(row["entry_json"], dict).get("images") or [])
+        if not images:
+            return False
+        directory = Path(row["archive_directory"]) if row["archive_directory"] else None
+        if directory is None or len(self._kept(directory)) < images:
+            return True
+        return original and not (directory / ORIGINALS).is_file()
 
     def _keep_seen(self, entry_id: str, index: int, picture: dict[str, Any], found: tuple[bytes, str]) -> None:
         """What has been read once is here the next time, if the user keeps pictures at all."""

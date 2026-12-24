@@ -260,6 +260,11 @@ class ReaderState:
             atomic_write_json(self.path, data)
             return True
 
+    @property
+    def seen(self) -> set[str]:
+        """Everything that first() was asked about."""
+        return {event for event in self._load().get("seen") or [] if isinstance(event, str)}
+
     def _set(self, **values: Any) -> None:
         with self.lock:
             atomic_write_json(self.path, self._load() | values)

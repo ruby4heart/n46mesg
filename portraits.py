@@ -301,6 +301,11 @@ class Portraits:
         )
         return True
 
+    def number(self, service: str, name: str) -> str:
+        """The number a member has on the official site, "" for whoever is not in its list."""
+        member = self._index(service)["members"].get(plain_name(name)) or {}
+        return next(iter(re.findall(r"\d+$", str(member.get("profile") or ""))), "")
+
     def _paused(self, what: str) -> bool:
         until = self.pauses.get(what)
         return until is not None and self.now() < until

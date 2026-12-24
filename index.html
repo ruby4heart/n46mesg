@@ -260,6 +260,7 @@
           <select id="blogChoice" aria-label="成员"></select>
           <div class="chips" id="blogChips"></div>
         </div>
+        <div class="fetch-strip" id="collectStrip" role="status" hidden></div>
         <div class="side-list" id="blogShelf" role="listbox" aria-label="文章"></div>
       </div>
       <div class="reader" id="reader">
@@ -903,6 +904,15 @@
     </div>
     <button type="button" class="icon-button card-close" id="cardClose" title="关闭（Esc）" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
   </dialog>
+  <dialog class="gather" id="gather" aria-labelledby="gatherName" tabindex="-1">
+    <header><span id="gatherFace"></span><div><small id="gatherLabel"></small><h2 id="gatherName" lang="ja"></h2></div></header>
+    <p class="gather-note" id="gatherNote"></p>
+    <ul id="gatherRows"></ul>
+    <p class="hint" id="gatherHint" role="status"></p>
+    <div class="actions"><select id="gatherPhoto" aria-label="照片"><option value="original">照片存原图</option><option value="small">照片存小图</option></select>
+      <button type="button" class="btn secondary" id="gatherStop" hidden>停止</button><button type="button" class="btn" id="gatherStart">全部收齐</button></div>
+    <button type="button" class="icon-button card-close" id="gatherClose" title="关闭（Esc）" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
+  </dialog>
   <dialog class="looks" id="looks" aria-labelledby="looksName" tabindex="-1">
     <div class="looks-left">
       <div class="looks-stage" id="looksStage"></div>
@@ -972,6 +982,7 @@
   <script src="/ui/subtitles.js"></script>
   <script src="/ui/finder.js"></script>
   <script src="/ui/site.js"></script>
+  <script src="/ui/collect.js"></script>
   <script src="/ui/front.js"></script>
   <script src="/ui/schedule.js"></script>
   <script src="/ui/app.js"></script>
