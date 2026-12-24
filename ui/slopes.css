@@ -1,0 +1,49 @@
+/* The slope both groups are named after, as a quiet sign through the whole program:
+   before headings, on the days of the plan, at the foot of the lists, and where there is
+   nothing to show yet.  The messages and the blog keep the look of their own sites. */
+
+:root { --rise: polygon(0 100%, 100% 0, 100% 100%); }
+
+/* ---------- before a heading ---------- */
+
+:is(.home-block, .front, .group > header, .foot-card > header, .moment-head) :is(h2, h3)::before,
+.album > h2::before, .page-studio .card > h2::before {
+  content: ""; display: inline-block; width: .62em; height: .62em; margin-right: .5em;
+  background: linear-gradient(120deg, var(--slope-near), var(--accent)); clip-path: var(--rise);
+}
+
+/* ---------- days ---------- */
+
+.coming .coming-day {
+  background-image: linear-gradient(159deg, transparent 63%, color-mix(in srgb, currentcolor 13%, transparent) 63.6%);
+}
+
+/* ---------- where one is ---------- */
+
+.tabs button[aria-current="true"]::after { border-radius: 0; clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%); }
+
+/* ---------- at the foot of the lists ---------- */
+
+.side, .dock { position: relative; }
+.side::before, .side::after, .dock::before, .dock::after { content: ""; position: absolute; inset: auto 0 0; pointer-events: none; }
+.side::before { height: 168px; background: linear-gradient(90deg, transparent, var(--tint-line)); clip-path: polygon(0 74%, 24% 74%, 44% 46%, 66% 46%, 100% 0, 100% 100%, 0 100%); opacity: .42; }
+.side::after { height: 104px; background: linear-gradient(90deg, transparent, var(--tint-line)); clip-path: polygon(0 90%, 34% 90%, 56% 54%, 78% 54%, 100% 22%, 100% 100%, 0 100%); opacity: .62; }
+.side > * { position: relative; z-index: 1; }
+.dock::before { height: 190px; background: linear-gradient(0deg, var(--slope-far), transparent); clip-path: polygon(0 48%, 100% 0, 100% 100%, 0 100%); opacity: .3; }
+.dock::after { height: 108px; background: linear-gradient(0deg, var(--slope-near), transparent); clip-path: polygon(0 60%, 100% 0, 100% 100%, 0 100%); opacity: .2; }
+.dock > * { position: relative; z-index: 1; }
+
+/* ---------- nothing here yet ---------- */
+
+.memory-empty::before, .blank:not(.media-open)::before {
+  content: ""; width: 216px; height: 116px; border-radius: 18px;
+  background:
+    linear-gradient(168deg, transparent 71%, color-mix(in srgb, var(--slope-near) 62%, transparent) 71.5%),
+    linear-gradient(157deg, transparent 57%, color-mix(in srgb, var(--slope-far) 40%, transparent) 57.5%),
+    radial-gradient(circle at 66% 34%, #fffdf6 0 15px, rgb(255 253 246 / .22) 15.6px 21px, transparent 21.6px),
+    linear-gradient(200deg, color-mix(in srgb, var(--glow) 46%, var(--tint)), var(--tint) 62%);
+}
+.memory-empty > svg:first-child, .blank:not(.media-open) > svg:first-child {
+  position: relative; box-sizing: border-box; width: 54px; height: 54px; margin-top: -40px; padding: 13px;
+  border-radius: 50%; background: var(--raised); box-shadow: 0 4px 14px rgb(43 36 48 / .12); color: var(--accent); stroke-width: 1.7;
+}

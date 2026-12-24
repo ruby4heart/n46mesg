@@ -372,6 +372,7 @@ input[type="range"] {
 
 .entry-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
 }
 
@@ -409,6 +410,7 @@ input[type="range"] {
 }
 
 .entry-meta {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -443,6 +445,7 @@ input[type="range"] {
 }
 
 #sourceLink {
+  flex: none;
   color: var(--violet);
   font-weight: 700;
   text-decoration: none;
@@ -790,6 +793,25 @@ input[type="range"] {
 .empty-state strong {
   color: var(--ink);
   font-size: 24px;
+}
+
+/* A narrow window: slimmer panes, and the preview gets smaller instead of tighter. */
+@media (min-width: 761px) and (max-width: 1080px) {
+  .app-shell {
+    grid-template-columns: 244px minmax(0, 1fr);
+  }
+
+  .workspace {
+    grid-template-columns: 184px minmax(0, 1fr);
+  }
+
+  .preview-pane {
+    padding: 20px;
+  }
+
+  .blog-card {
+    zoom: 0.62;
+  }
 }
 
 @media (max-width: 760px) {

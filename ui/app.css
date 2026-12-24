@@ -1067,7 +1067,7 @@ body:has(.memory:not([hidden]) .say-bar) .toasts { bottom: 92px; }
 /* ---------- album ---------- */
 
 .album { padding: 0 32px 40px; }
-.album h2 { position: sticky; top: 0; z-index: 1; padding: 10px 0 10px; background: var(--paper); font-size: 15px; font-weight: 700; }
+.album > h2 { position: sticky; top: 0; z-index: 1; padding: 10px 0 10px; background: var(--paper); font-size: 15px; font-weight: 700; }
 .album-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 6px; }
 
 /* ---------- viewer ---------- */
@@ -1210,7 +1210,7 @@ body:has(.memory:not([hidden]) .say-bar) .toasts { bottom: 92px; }
 .headline:hover img { transform: scale(1.03); }
 .headline-words { display: grid; align-content: center; justify-items: start; gap: 10px; padding: 28px 32px 28px 8px; }
 .headline-words small { color: rgb(255 255 255 / .82); font-size: 13px; }
-.headline-words b { display: -webkit-box; overflow: hidden; font-size: 25px; font-weight: 700; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
+.headline-words b { display: -webkit-box; max-width: 100%; overflow: hidden; overflow-wrap: anywhere; font-size: 25px; font-weight: 700; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
 .headline-words .btn, .front-day .btn { margin-top: 8px; background: #fff; color: var(--fill-dark); }
 .headline.fresh small::before { display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: var(--glow); content: ""; vertical-align: 2px; }
 .front-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 26px 20px; margin-top: 28px; }
@@ -1692,6 +1692,8 @@ progress.thin::-webkit-progress-value { border-radius: 2px; background: var(--fi
   .shelf-tools .chips button { padding-inline: 9px; }
   .page-settings .side { width: 206px; }
   .cover-words { min-width: 250px; }
+  /* The messages reach the edge here, so the years wait until they are asked for. */
+  .time-ruler:not(.dragging, :hover, :focus-visible) span { opacity: 0; }
   .strip:nth-child(5) { display: none; }
   .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .stat:nth-child(4) { border-left: 0; }

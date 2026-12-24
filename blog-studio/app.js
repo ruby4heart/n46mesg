@@ -537,7 +537,7 @@ function renderEntries() {
       return `
         <button class="entry-item ${entry.id === state.selectedId ? "is-selected" : ""} ${translated ? "is-translated" : ""}" data-id="${escapeHtml(entry.id)}" type="button">
           <span class="entry-title" lang="ja">${escapeHtml(title)}</span>
-          <span class="entry-meta">${escapeHtml(entry.member || entry.feedTitle)} · ${escapeHtml(formatDate(entry.published))}${imageMeta}</span>
+          <span class="entry-meta">${escapeHtml(entry.member || entry.feedTitle)} · ${escapeHtml(formatDate(entry.published).replace(`${new Date().getFullYear()}/`, ""))}${imageMeta}</span>
         </button>
       `;
     })
