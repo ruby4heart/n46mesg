@@ -148,7 +148,8 @@ class Organizer:
 
     def _settings(self) -> dict[str, Any]:
         try:
-            data = load_json(self.state_path)
+            with self.lock:  # Windows does not replace a file that is being read
+                data = load_json(self.state_path)
         except (OSError, ValueError):
             return {}
         return data if isinstance(data, dict) else {}
@@ -265,7 +266,10 @@ class Organizer:
             for order in waiting if order["kind"] == "history" and order.get("state") is None
         ]
         if orders or "orders" in self._settings():
-            self._save_settings(orders=orders)
+            try:
+                self._save_settings(orders=orders)
+            except OSError as exc:  # fetching itself does not depend on it
+                print(f"没有记下要补抓的消息：{exc}")
 
     @property
     def resumes(self) -> bool:
@@ -289,10 +293,10 @@ class Organizer:
         finally:
             job["finished_at"] = format_timestamp(datetime.now(tz=timezone.utc))
             with self.lock:
-                self.last[job["kind"]] = job
-                setattr(self, place, None)
                 if place == "errand" and not (job["state"] == "cancelled" and self.stopping.is_set()):
                     self._keep_orders()
+                self.last[job["kind"]] = job
+                setattr(self, place, None)
 
     def _retry_soon(self, reason: Exception) -> None:
         if "HTTP 403" not in str(reason):  # that will not change by itself
