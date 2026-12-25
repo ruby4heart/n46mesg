@@ -14,6 +14,7 @@ let qqShown = "";
 async function changeQq(body, done = "") {
   try {
     renderQq(await post("/api/qq", body));
+    drawSettingsList();
     if (done) toast(done);
   } catch (error) {
     toast(error.message, "error");
@@ -111,7 +112,7 @@ async function changeQqPlace(values) {
   for (const wait of [700, 1500, 3000, 5000]) {
     await new Promise((resolve) => { window.setTimeout(resolve, wait); });
     if (app.page !== "settings" || !set.qq.remote || set.qq.connected) return;
-    await localApi("/api/qq").then(renderQq).catch(() => {});
+    await localApi("/api/qq").then((data) => { renderQq(data); drawSettingsList(); }).catch(() => {});
   }
 }
 
