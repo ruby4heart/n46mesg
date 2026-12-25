@@ -124,11 +124,13 @@ async function changeQqPlace(values) {
 async function retryQq() {
   $("qqRetry").disabled = true;
   await changeQq({ again: true });
-  /* The same answer may be back at once; without this a click would seem to do nothing. */
-  $("qqState").textContent = "正在重新连接…";
-  $("qqState").dataset.tone = "";
-  qqShown = "";
-  await followQq(() => Boolean(set.qq.link_problem));
+  if (!set.qq.connected) {
+    /* The same answer may be back at once; without this a click would seem to do nothing. */
+    $("qqState").textContent = "正在重新连接…";
+    $("qqState").dataset.tone = "";
+    qqShown = "";
+    await followQq(() => Boolean(set.qq.link_problem));
+  }
   $("qqRetry").disabled = false;
   if (set.qq.connected) toast("已连接服务器");
 }
