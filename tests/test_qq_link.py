@@ -370,7 +370,10 @@ class WholeWayTests(unittest.TestCase):
             port = free.getsockname()[1]
         with patch.object(qq_link, "PAUSES", (60,)):
             server.change_qq_settings({"remote": True, "address": f"127.0.0.1:{port}"})
-            until(lambda: self.link.problem, "the problem")
+            wait, resting = self.link.wake.wait, threading.Event()
+            with patch.object(self.link.wake, "wait", lambda seconds: (self.link.wake.is_set() or resting.set(), wait(seconds))):
+                self.link.try_now()
+                self.assertTrue(resting.wait(20))  # Windows takes its time to refuse a connection
             there = Server(self.root / "astrbot", server.QQ_BOT.secret, port)
             self.addCleanup(there.stop)
             time.sleep(0.3)

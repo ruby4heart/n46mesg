@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 
 from PIL import Image
 
+import library
 import server
 from history import History
 from library import MessageLibrary
@@ -267,6 +268,33 @@ class MessageLibraryTests(LibraryCase):
             self.assertEqual(message["translation_zh"], "自己写的")
         with self.assertRaises(DownloadError):
             self.library.keep_translation("nogizaka", 1, 3, "没有这条")
+
+    def test_two_changes_within_one_tick_of_the_clock(self):
+        """Windows gives both the same time; the second one counts all the same."""
+        archive = self.archive()
+        self.save(archive, 1, moment(hours=1), text="おはよう")
+        History(archive.root).add([
+            {"id": 2, "type": "text", "text": "おやすみ", "published_at": "2024-05-01T00:00:00Z", "updated_at": "2024-05-01T00:00:00Z"}
+        ])
+        files = {1: archive.metadata_dir / "1.json", 2: next((archive.root / "history").iterdir())}
+        for number, path in files.items():
+            self.library.keep_translation("nogizaka", 1, number, "以前写的")
+            tick = path.stat().st_mtime_ns
+            for text in ("机器写的", "自己写的"):
+                self.library.keep_translation("nogizaka", 1, number, text)
+                os.utime(path, ns=(tick, tick))
+                self.assertEqual(self.library.find("nogizaka", 1, number)[1]["translation_zh"], text)
+
+    def test_what_has_not_changed_is_read_once(self):
+        archive = self.archive()
+        self.save(archive, 1, moment(hours=1))
+        for path in (archive.metadata_dir / "1.json", archive.metadata_dir):
+            os.utime(path, (1_700_000_000, 1_700_000_000))
+        self.library.find("nogizaka", 1, 1)
+        self.save(archive, 2, moment(hours=1))
+        with patch("library.load_json", side_effect=library.load_json) as read:
+            self.library.find("nogizaka", 1, 2)
+        self.assertEqual([Path(call.args[0]).name for call in read.call_args_list if "metadata" in str(call.args[0])], ["2.json"])
 
     def test_profile_pictures_outlive_their_signed_address(self):
         archive = self.archive()

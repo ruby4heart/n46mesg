@@ -42,8 +42,9 @@ MAX_PAGE_SIZE = 200
 # Messages older than this never count as unread for a member not opened yet,
 # so a large existing archive does not start out with thousands of them.
 UNREAD_WINDOW = timedelta(days=3)
-# A directory changed this recently may change again without a new timestamp.
+# What was changed this recently may change again without a new timestamp.
 SETTLE_NS = 2_000_000_000
+UNSETTLED = -1
 AUDIO_TYPES = {"audio", "voice", "sound"}
 AUDIO_EXTENSION = re.compile(r"\.(?:aac|flac|m4a|mp3|ogg|opus|wav)$", re.IGNORECASE)
 CLOCK_TIME = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
@@ -52,6 +53,11 @@ QUIET_HOURS = {"enabled": False, "from": "23:00", "until": "08:00"}
 GROUP_DIRECTORY = re.compile(r"group-(\d+)")
 # What is said in the voice messages and videos of a member, by message ID.
 SPOKEN = "spoken.json"
+
+
+def settled(modified: int) -> int:
+    """The time of a change, if another change would show a different one."""
+    return modified if abs(time.time_ns() - modified) > SETTLE_NS else UNSETTLED
 
 
 def message_kind(message: dict[str, Any], file_name: str) -> str:
@@ -100,10 +106,9 @@ class GroupArchive:
     @staticmethod
     def _stamp(directory: Path) -> int:
         try:
-            modified = directory.stat().st_mtime_ns
+            return settled(directory.stat().st_mtime_ns)
         except OSError:
             return 0
-        return modified if time.time_ns() - modified > SETTLE_NS else -1
 
     def refresh(self) -> None:
         changed = False
@@ -152,17 +157,13 @@ class GroupArchive:
 
     def _read_history(self) -> bool:
         history = History(self.root)
-        stamps = history.stamps()
-        changed = {
-            month for month, stamp in stamps.items() if self._months.get(month, (0,))[0] != stamp
-        }
-        if not changed and len(stamps) == len(self._months):
-            return False
-        self._months = {
-            month: (stamp, history.read(month)) if month in changed else self._months[month]
-            for month, stamp in stamps.items()
-        }
-        return True
+        months: dict[str, tuple[int, list[dict[str, Any]]]] = {}
+        for month, modified in history.stamps().items():
+            stamp, known = settled(modified), self._months.get(month)
+            months[month] = known if known and known[0] == stamp != UNSETTLED else (stamp, history.read(month))
+        changed = months != self._months
+        self._months = months
+        return changed
 
     def _read_messages(self) -> bool:
         files: dict[str, tuple[int, dict[str, Any]]] = {}
@@ -174,16 +175,15 @@ class GroupArchive:
             if not entry.name.endswith(".json"):
                 continue
             try:
-                modified = entry.stat().st_mtime_ns
-                known = self._files.get(entry.name)
-                if known and known[0] == modified:
+                stamp, known = settled(entry.stat().st_mtime_ns), self._files.get(entry.name)
+                if known and known[0] == stamp != UNSETTLED:
                     files[entry.name] = known
                     continue
                 message = load_json(Path(entry.path))
             except (OSError, ValueError):
                 continue
             if isinstance(message, dict) and isinstance(message.get("id"), int):
-                files[entry.name] = (modified, message)
+                files[entry.name] = (stamp, message)
         changed = files != self._files
         self._files = files
         return changed
