@@ -9,6 +9,7 @@ AstrBot nor this program needs to be running when the other one starts.
 from __future__ import annotations
 
 import io
+import itertools
 import json
 import re
 import secrets
@@ -35,6 +36,8 @@ RETRY_SECONDS = (60, 300, 1800, 7200)
 PERMISSION_RETRY_SECONDS = 30 * 60
 CONNECTED_SECONDS = 60
 MAX_WAIT_SECONDS = 25
+MENU_VERSION = (1, 2)  # of the plugin, which passes on questions to a robot since then
+ROBOT_SECONDS = 25
 NIGHT_HOURS = 6  # official robots may not start a conversation before 6:00
 
 NO_PERMISSION = re.compile(r"4003410[05]|40034035|主动消息.*无权限|无权限.*主动消息")
@@ -137,6 +140,8 @@ class QqBotQueue:
         self.seen = 0.0
         self.waiting = 0
         self.plugin: dict[str, Any] = {}
+        self.errands: dict[int, dict[str, Any]] = {}  # questions to a robot, numbered below zero
+        self.numbers = itertools.count(-1, -1)
         self.ready = False
 
     def _connect(self) -> closing[sqlite3.Connection]:
@@ -328,7 +333,7 @@ class QqBotQueue:
                 while True:
                     if not still_there():
                         return None
-                    job = self._claim(robots)
+                    job = self._errand(robots) or self._claim(robots)
                     remaining = deadline - time.monotonic()
                     if job or remaining <= 0:
                         return job
@@ -336,6 +341,48 @@ class QqBotQueue:
             finally:
                 self.waiting -= 1
                 self.seen = self.clock()
+
+    # -- the robot itself --------------------------------------------------
+
+    @property
+    def knows_menus(self) -> bool:
+        """Whether the plugin is new enough to pass on questions to a robot."""
+        numbers = re.findall(r"\d+", str(self.plugin.get("version") or ""))
+        return tuple(map(int, numbers)) >= MENU_VERSION
+
+    def ask_robot(self, robot: str, method: str, route: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Have the plugin ask QQ something about a robot, and wait for the answer."""
+        number = next(self.numbers)
+        errand = {"id": number, "kind": "robot", "robot": robot, "method": method, "route": route, "body": body}
+        deadline = time.monotonic() + ROBOT_SECONDS
+        with self.changed:
+            self.errands[number] = {"job": errand, "given": False}
+            self.changed.notify_all()
+            try:
+                while "result" not in self.errands[number]:
+                    if (remaining := deadline - time.monotonic()) <= 0:
+                        raise DownloadError("机器人没有回应，请确认它在线，稍后再试")
+                    self.changed.wait(remaining)
+                result = self.errands[number]["result"]
+            finally:
+                del self.errands[number]
+        if not result.get("ok"):
+            raise DownloadError(" ".join(str(result.get("error") or "没有成功").split())[:300])
+        return result["answer"] if isinstance(result.get("answer"), dict) else {}
+
+    def _errand(self, robots: list[str]) -> dict[str, Any] | None:
+        for errand in self.errands.values():
+            if not errand["given"] and errand["job"]["robot"] in robots and self.knows_menus:
+                errand["given"] = True
+                return errand["job"]
+        return None
+
+    def answered(self, number: int, result: dict[str, Any]) -> None:
+        with self.changed:
+            self.seen = self.clock()
+            if number in self.errands:
+                self.errands[number]["result"] = result
+                self.changed.notify_all()
 
     def received(self, last: Any) -> None:
         """The plugin names the last job it got; whatever else is on the way never arrived."""
@@ -347,6 +394,9 @@ class QqBotQueue:
 
     def give_back(self, job_id: int) -> None:
         """The job never reached the plugin."""
+        if job_id in self.errands:
+            self.errands[job_id]["given"] = False
+            return
         with self.changed, self._connect() as db, db:
             db.execute(
                 "UPDATE jobs SET status = 'waiting' WHERE id = ? AND status = 'sending'", (job_id,)

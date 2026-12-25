@@ -191,6 +191,8 @@ def understand(text: str, today: date) -> Wish:
     if not rest and first.lower() in COMMANDS:
         return Wish(COMMANDS[first.lower()])
     needle = ""
+    if first.startswith(("搜索", "查找")) and len(first) > 2:  # "搜索圣诞"
+        first, rest = first[:2], f"{first[2:]} {rest}".strip()
     if first.lower() in SEARCH:
         needle, _, text = rest.partition(" ")
         if not needle:

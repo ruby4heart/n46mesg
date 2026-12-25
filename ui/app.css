@@ -1546,6 +1546,14 @@ body:has(.memory:not([hidden]) .say-bar) .toasts { bottom: 92px; }
 .rows { border: 1px solid var(--line); border-radius: 12px; background: var(--raised); }
 .rows > * + * { border-top: 1px solid var(--line); }
 .rows > .operation-copy { padding: 16px 18px; }
+/* The menu of the robot, as it lies below a chat in QQ. */
+.qq-menu-below { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 2px 24px; align-content: start; min-height: 100px; padding: 14px 18px; }
+.qq-menu-below p { display: flex; align-items: baseline; gap: 12px; margin: 0; font-size: 13px; line-height: 1.9; }
+.qq-menu-below b { flex: none; min-width: 7em; font-weight: 500; }
+.qq-menu-below span { min-width: 0; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
+.qq-menu-bar { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px; border-top: 1px solid var(--line); border-radius: 0 0 12px 12px; background: var(--soft); }
+.qq-menu-bar button { padding: 5px 13px; border: 1px solid var(--line); border-radius: 9px; background: var(--raised); font-size: 13px; white-space: nowrap; }
+.qq-menu-bar button[aria-pressed="true"] { border-color: var(--tint-line); background: var(--tint); color: var(--accent-dark); font-weight: 600; }
 progress.thin { display: block; width: calc(100% - 36px); height: 4px; margin: -4px 18px 14px; border: 0; border-radius: 2px; background: var(--tint); overflow: hidden; appearance: none; }
 progress.thin[hidden] { display: none; }
 progress.thin::-webkit-progress-bar { background: var(--tint); }

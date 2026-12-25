@@ -809,12 +809,22 @@
                 <li><b>创建机器人</b>在 AstrBot 里点“机器人”→“创建机器人”，选“QQ 官方机器人（WebSocket）”和“扫码一键创建”，用手机 QQ 扫码后保存。</li>
                 <li><b>装上插件</b>先在这里保存插件文件，再到 AstrBot 的“插件”页点右下角的“+”，选“从文件安装”。换了安装的地方或端口，要重新保存、重新安装。<span data-qq-at="remote" hidden>文件里有只属于你的连接密钥，不要发给别人。</span><button class="btn secondary" id="qqPlugin" type="button">保存插件文件</button></li>
                 <li><b>加进群里</b>在手机 QQ 的机器人资料页点“添加到群聊”（需要是群主或管理员），再到群的机器人设置里打开“机器人主动在群聊内发言”。</li>
-                <li><b>订阅</b>在群里 @机器人 并发送“/坂道 订阅”，然后回到这里点“允许”。私聊机器人时直接发送同一句。允许以后发“/坂道 帮助”，看怎么按日期查消息和博客。</li>
+                <li><b>订阅</b>在群里 @机器人 并发送“/坂道 订阅”，然后回到这里点“允许”。私聊机器人时直接发送同一句。允许以后，可以在这里把菜单放到 QQ 里，点一下就能查消息和博客。</li>
               </ol>
             </details>
             <section class="group">
               <header><h2>发送到</h2></header>
               <div class="rows" id="qqChats" aria-live="polite"></div>
+            </section>
+            <section class="group" id="qqMenu" hidden>
+              <header><h2>QQ 里的菜单</h2></header>
+              <div class="rows">
+                <div class="setting"><span class="setting-name">菜单和指令面板<small id="qqMenuState" aria-live="polite"></small></span><span class="with-unit" id="qqMenuActions"></span></div>
+                <div class="qq-menu" role="group" aria-label="菜单里有什么">
+                  <div class="qq-menu-below" id="qqMenuBelow" aria-live="polite"></div>
+                  <div class="qq-menu-bar" id="qqMenuBar"></div>
+                </div>
+              </div>
             </section>
             <section class="group">
               <header><h2>自动转发</h2></header>

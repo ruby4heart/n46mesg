@@ -194,7 +194,7 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(qq_bot.split_text("  "), [])
 
 
-class ServiceTests(unittest.TestCase):
+class ServiceCase(unittest.TestCase):
     """Requests as the plugin and the settings page make them."""
 
     def setUp(self):
@@ -249,6 +249,8 @@ class ServiceTests(unittest.TestCase):
         body = {"umo": GROUP, "text": value, "platform": "qq_official", "scene": "group", "name": "群"}
         return self.request("POST", "/api/qq/plugin/command", body)["parts"]
 
+
+class ServiceTests(ServiceCase):
     def test_from_the_subscription_to_the_delivery(self):
         self.assertIn("还没有订阅", self.command("最新")[0]["text"])
         self.assertIn("允许", self.command("订阅")[0]["text"])

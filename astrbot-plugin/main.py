@@ -8,6 +8,7 @@ program; on another machine the program comes here, see link.py.
 import asyncio
 import json
 import os
+import re
 import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -21,9 +22,10 @@ from astrbot.api.star import Context, Star, StarTools
 
 from .link import Link, NotHere
 
-VERSION = "1.1.1"
+VERSION = "1.2.0"
 NAME = "astrbot_plugin_sakamichimsg"
 OFFICIAL = {"qq_official", "qq_official_webhook"}
+MENU_ROUTES = re.compile(r"/v2/(menu|panels(/[\w-]+)?(\?[\w=&%.-]+)?)", re.ASCII)
 WAIT_SECONDS = 25
 FILE_SECONDS = 15 * 60
 RETRY_SECONDS = 15
@@ -155,7 +157,8 @@ class SakamichiMessage(Star):
                 if answer.get("job"):
                     self.got = answer["job"]["id"]
                     await self._report(await self._run(answer["job"]))
-                    await asyncio.sleep(PAUSE_SECONDS)
+                    if answer["job"]["kind"] != "robot":
+                        await asyncio.sleep(PAUSE_SECONDS)
             except asyncio.CancelledError:
                 raise
             except NotHere:
@@ -180,15 +183,39 @@ class SakamichiMessage(Star):
     async def _run(self, job: dict) -> dict:
         result = {"id": job["id"], "ok": False}
         try:
-            await self._send(job)
+            if job["kind"] == "robot":
+                result["answer"] = await self._ask_robot(job)
+            else:
+                await self._send(job)
             result["ok"] = True
         except (Unconfirmed, asyncio.TimeoutError) as exc:
             result |= {"uncertain": True, "error": str(exc) or "等待 QQ 回应超时"}
         except Exception as exc:
             result["error"] = str(exc) or type(exc).__name__
         if not result["ok"]:
-            logger.warning(f"消息没有发到 {job['umo']}：{result['error']}")
+            what = "机器人的菜单没有改好" if job["kind"] == "robot" else f"消息没有发到 {job['umo']}"
+            logger.warning(f"{what}：{result['error']}")
         return result
+
+    async def _ask_robot(self, job: dict) -> dict:
+        """Look at or change the menu in QQ, and nothing else; what is in it the program decides."""
+        platform = self.context.get_platform_inst(job["robot"])
+        if platform is None or platform.meta().name not in OFFICIAL:
+            raise RuntimeError("AstrBot 里没有这个 QQ 官方机器人")
+        if not MENU_ROUTES.fullmatch(job["route"]):
+            raise RuntimeError("不支持的操作")
+        from botpy.http import Route  # comes with AstrBot, for the official robots
+
+        body = {} if job.get("body") is None else {"json": job["body"]}
+        answer = await platform.client.http.request(Route(job["method"], job["route"]), **body)
+        if isinstance(answer, str):
+            answer = json.loads(answer or "{}")
+        if not isinstance(answer, dict):
+            # This also comes when the time was up, and must not be taken for an empty menu.
+            if job["method"] != "DELETE":
+                raise RuntimeError("QQ 没有回应，请再试一次")
+            answer = {}
+        return answer
 
     async def _send(self, job: dict):
         platform = self.context.get_platform_inst(job["umo"].split(":", 1)[0])
@@ -234,9 +261,10 @@ class SakamichiMessage(Star):
 
     # -- commands ------------------------------------------------------------
 
-    @filter.command("坂道", alias={"sakamichi"})
+    # With a slash of its own, in case QQ puts another one in front of the command.
+    @filter.command("坂道", alias={"/坂道", "sakamichi"})
     async def command(self, event: AstrMessageEvent):
-        """坂道消息：最新 [名字]、博客 [名字]、新闻 [名字]、日程、状态、订阅、帮助"""
+        """坂道消息：最新、今天、照片、博客、新闻、日程、搜索，加上名字和日期；发“/坂道 帮助”看全部"""
         words = event.message_str.split(maxsplit=1)
         platform = self.context.get_platform_inst(event.get_platform_id())
         scenes = getattr(platform, "_session_scene", {})

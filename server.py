@@ -26,6 +26,7 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
+from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -75,6 +76,7 @@ from meets import Meets, is_meeting, short_event, split_talk, worth_telling
 from moving import Mover, left_behind, note
 from photo_folder import PhotoFolder
 from portraits import Portraits
+import qq_menu
 from qq_answers import QqAnswers, article_text
 from qq_bot import PLUGIN_NAME, QqBotQueue, message_parts, plugin_archive
 from qq_link import QqLink, chosen_address, in_words, split_address
@@ -131,7 +133,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.18.0"
+APP_VERSION = "1.19.0"
 MENDED = mending.mend(ROOT)  # before anything below opens its files
 KEEPER = mending.Keeper(ROOT)
 DOWNLOAD_ROOT = ROOT / "downloads"
@@ -4425,6 +4427,9 @@ def for_qq_plugin(part: dict[str, Any]) -> dict[str, Any]:
 
 
 def handle_qq_plugin(action: str, body: dict[str, Any]) -> dict[str, Any]:
+    if action == "result" and int(body.get("id") or 0) < 0:
+        QQ_BOT.answered(int(body["id"]), body)
+        return {"ok": True}
     if action == "result":
         QQ_BOT.finish(
             int(body.get("id") or 0),
@@ -4483,7 +4488,55 @@ def qq_status() -> dict[str, Any]:
         status["connected"] = status["connected"] and QQ_LINK.connected
     return status | {
         "remote": remote, "address": QQ_BOT.setting("address"), "reached": QQ_LINK.connected, "link_problem": QQ_LINK.problem,
+        "menu": qq_menu_status(status),
     }
+
+
+def qq_menu_members() -> dict[str, list[str]]:
+    """Whom the menu names: pinned members first, then the subscribed ones, by group."""
+    pinned, chosen = LIBRARY.reader.flagged("pinned"), {}
+    for service, group in SITE_SERVICES.items():
+        followed = {item["id"] for item in readable_groups(SESSION.account(service)[1])}
+        names = member_names(service)
+        order = sorted(names, key=lambda number: (f"{service}:{number}" not in pinned, number not in followed, number))
+        chosen[group] = [names[number] for number in order]
+    return chosen
+
+
+def qq_menu_robots(status: dict[str, Any]) -> list[str]:
+    """The official robots that are signed in and talk to a chat the user has allowed."""
+    allowed = {chat["umo"].partition(":")[0] for chat in status["chats"] if chat["state"] != "pending"}
+    robots = status["plugin"].get("robots") or [] if status["connected"] else []
+    return [robot["id"] for robot in robots if robot["id"] in allowed and str(robot.get("name")).startswith("qq_official")]
+
+
+def qq_menu_status(status: dict[str, Any]) -> dict[str, Any]:
+    """Whether the menu can be put up in QQ, and whether the one that is there is still right."""
+    if not (robots := qq_menu_robots(status)):
+        return {"state": ""}
+    wanted = qq_menu.buttons(qq_menu_members())
+    known = json.loads(QQ_BOT.setting("menu") or "{}")
+    prints = [known.get(robot) for robot in robots]
+    state = "none" if not all(prints) else "set" if set(prints) == {qq_menu.fingerprint(wanted)} else "old"
+    return {"state": state, "outdated_plugin": not QQ_BOT.knows_menus, "buttons": wanted}
+
+
+def change_qq_menu(put_up: bool) -> dict[str, Any]:
+    status = QQ_BOT.status()
+    if not (robots := qq_menu_robots(status)):
+        raise DownloadError("没有在线的 QQ 官方机器人")
+    if not QQ_BOT.knows_menus:
+        raise DownloadError("AstrBot 里的插件是旧版，请先重新保存、安装一次插件文件")
+    wanted, others = qq_menu.buttons(qq_menu_members()), 0
+    for robot in robots:
+        ask = partial(QQ_BOT.ask_robot, robot)
+        others += qq_menu.put_up(ask, wanted) if put_up else qq_menu.take_down(ask)
+        known = json.loads(QQ_BOT.setting("menu") or "{}")
+        known.pop(robot, None)
+        if put_up:
+            known[robot] = qq_menu.fingerprint(wanted)
+        QQ_BOT.keep_setting("menu", json.dumps(known))
+    return qq_status() | {"others": others}
 
 
 def saved_qq_plugin() -> bytes:
@@ -4505,6 +4558,8 @@ def change_qq_settings(body: dict[str, Any]) -> dict[str, Any]:
         QQ_LINK.try_now()
     if "send_media" in body:
         QQ_BOT.set_send_media(body["send_media"] is True)
+    if "menu" in body:
+        return change_qq_menu(body["menu"] is True)
     if "umo" in body:
         QQ_BOT.change_chat(str(body["umo"]), str(body.get("action") or ""))
     if "retry" in body:

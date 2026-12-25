@@ -135,6 +135,66 @@ async function retryQq() {
   if (set.qq.connected) toast("已连接服务器");
 }
 
+/* ---------- the menu in QQ ---------- */
+
+let qqMenuOpen = "";
+
+async function changeQqMenu(wanted) {
+  const buttons = [...$("qqMenuActions").querySelectorAll("button")];
+  buttons.forEach((button) => { button.disabled = true; });
+  $("qqMenuState").textContent = wanted ? "正在放到 QQ 里…" : "正在从 QQ 里拿掉…";
+  try {
+    const data = await post("/api/qq", { menu: wanted });
+    qqShown = "";
+    renderQq(data);
+    const kept = data.others ? `，原来的 ${data.others} 个按钮都还在` : "";
+    toast(wanted ? `放好了${kept}。重新打开和机器人的聊天就能看到` : `已经拿掉${kept}`);
+  } catch (error) {
+    drawQqMenu(set.qq);
+    toast(error.message, "error");
+  }
+}
+
+function savePlugin() {
+  if (set.qq?.remote && !set.qq.address) {
+    toast("先填服务器地址，插件文件里要写上它的端口", "error");
+    $("qqAddress").focus();
+    return;
+  }
+  void saveFile("/api/qq/plugin.zip", "astrbot_plugin_sakamichimsg.zip");
+}
+
+/* Drawn the way it looks below a chat in QQ; a click shows what a button writes. */
+function drawQqMenuButtons(buttons) {
+  const open = buttons.find((button) => button.name === qqMenuOpen) || buttons[0];
+  const entries = open.sub_menu_items || [open];
+  $("qqMenuBelow").replaceChildren(...entries.map((entry) => h("p", {}, h("b", {}, entry.name), h("span", {}, entry.send_message.trim()))));
+  $("qqMenuBar").replaceChildren(...buttons.map((button) => h("button", {
+    type: "button", "aria-pressed": String(button === open),
+    onclick: () => {
+      qqMenuOpen = button.name;
+      drawQqMenuButtons(buttons);
+      $("qqMenuBar").querySelector('[aria-pressed="true"]').focus();
+    }
+  }, button.name)));
+}
+
+function drawQqMenu({ menu }) {
+  $("qqMenu").hidden = !menu.state;
+  if (!menu.state) return;
+  const [text, tone, ...actions] = menu.outdated_plugin
+    ? ["AstrBot 里的插件是旧版。保存新的插件文件，重新安装一次就能用", "warn", ["保存插件文件", "secondary", savePlugin]]
+    : {
+        none: ["私聊窗口底部的菜单，还有私聊和群里的指令面板", "", ["放到 QQ 里", "", () => changeQqMenu(true)]],
+        old: ["成员或指令有变化，更新以后 QQ 里才是新的", "warn", ["拿掉", "secondary", () => changeQqMenu(false)], ["更新", "", () => changeQqMenu(true)]],
+        set: ["已经在 QQ 里了，点一下就会写好指令，再按发送", "ok", ["拿掉", "secondary", () => changeQqMenu(false)]]
+      }[menu.state];
+  $("qqMenuState").textContent = text;
+  $("qqMenuState").dataset.tone = tone;
+  $("qqMenuActions").replaceChildren(...actions.map(([label, kind, run]) => h("button", { type: "button", class: `btn ${kind}`.trim(), onclick: () => void run() }, label)));
+  drawQqMenuButtons(menu.buttons);
+}
+
 function renderQq(data) {
   set.qq = data;
   /* Drawing again would take the focus away from a button for nothing. */
@@ -148,6 +208,7 @@ function renderQq(data) {
   $("qqRetry").hidden = !data.remote || !data.address || data.connected;
   if ((!data.chats.length || (data.remote && !data.address)) && !$("qqGuide").dataset.seen) $("qqGuide").open = true;
   $("qqGuide").dataset.seen = "1";
+  drawQqMenu(data);
   $("qqMediaSwitch").checked = data.send_media;
   $("qqChats").replaceChildren(...(data.chats.length
     ? data.chats.map((chat) => qqChat(chat, data))
@@ -160,14 +221,7 @@ function renderQq(data) {
 }
 
 function connectQq() {
-  $("qqPlugin").addEventListener("click", () => {
-    if (set.qq?.remote && !set.qq.address) {
-      toast("先填服务器地址，插件文件里要写上它的端口", "error");
-      $("qqAddress").focus();
-      return;
-    }
-    void saveFile("/api/qq/plugin.zip", "astrbot_plugin_sakamichimsg.zip");
-  });
+  $("qqPlugin").addEventListener("click", savePlugin);
   $("qqWhere").addEventListener("click", (event) => {
     const { where } = event.target.dataset;
     if (where && (where === "remote") !== set.qq?.remote) void changeQqPlace({ remote: where === "remote" });
