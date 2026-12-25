@@ -18,7 +18,11 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m pip install -r requirements.txt
+      # What AstrBot brings along, for the tests of the plugin only; kept out of the package.
+      - run: python -m pip install --target test-packages aiohttp cryptography
       - run: python -m unittest discover -s tests -v
+        env:
+          PYTHONPATH: test-packages
       - run: choco install nsis --yes --no-progress
       - run: ./build.ps1
         shell: pwsh
