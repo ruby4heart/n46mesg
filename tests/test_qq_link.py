@@ -102,7 +102,8 @@ class Server:
         threading.Thread(target=self.loop.run_forever, daemon=True).start()
         self.link = self.module.Link(port, secret, folder)
         self.do(self.link.start())
-        self.port = self.link.runner.addresses[0][1]
+        # Asked for any port, Windows gives IPv6 another one than IPv4.
+        self.port = next(port for host, port, *_ in self.link.runner.addresses if ":" not in host)
 
     def do(self, work, seconds=20):
         return asyncio.run_coroutine_threadsafe(work, self.loop).result(seconds)
@@ -306,7 +307,7 @@ class WholeWayTests(unittest.TestCase):
             server.change_qq_settings({"remote": True}) and server.saved_qq_plugin()
         self.there = Server(self.root / "astrbot", server.QQ_BOT.secret)
         self.addCleanup(self.there.stop)
-        status = server.change_qq_settings({"address": f"localhost:{self.there.port}"})
+        status = server.change_qq_settings({"address": f"127.0.0.1:{self.there.port}"})
         self.assertEqual((status["remote"], status["connected"]), (True, False))
         with zipfile.ZipFile(io.BytesIO(server.saved_qq_plugin())) as archive:
             self.assertEqual(json.loads(archive.read(f"{qq_bot.PLUGIN_NAME}/link.json")), {"port": self.there.port, "secret": server.QQ_BOT.secret})
