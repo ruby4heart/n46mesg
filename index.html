@@ -786,14 +786,28 @@
             </div>
           </div>
           <div data-forward="qq" hidden>
-            <p class="lead">由同一台电脑上的 AstrBot 连接 QQ 官方机器人，新消息会自动发到群或私聊。</p>
+            <p class="lead">由 AstrBot 连接 QQ 官方机器人，新消息会自动发到群或私聊。</p>
             <p class="said" id="qqState"></p>
+            <section class="group">
+              <div class="rows">
+                <div class="setting">
+                  <span class="setting-name">AstrBot 装在哪里</span>
+                  <div class="segmented" id="qqWhere" role="group" aria-label="AstrBot 装在哪里"><button type="button" data-where="here">这台电脑</button><button type="button" data-where="remote">VPS 或别的电脑</button></div>
+                </div>
+                <div class="setting" data-qq-at="remote" hidden>
+                  <label class="setting-name" for="qqAddress">服务器地址<small>IP 或域名。由这台电脑主动连过去，家里不用公网 IP</small></label>
+                  <input id="qqAddress" maxlength="200" placeholder="1.2.3.4" spellcheck="false" autocapitalize="off">
+                </div>
+              </div>
+            </section>
             <details class="group" id="qqGuide">
               <summary>怎么连接</summary>
               <ol class="steps">
-                <li><b>准备 AstrBot</b>在电脑上安装并打开 AstrBot（4.26 或更新的版本）。</li>
+                <li data-qq-at="here"><b>准备 AstrBot</b>在电脑上安装并打开 AstrBot（4.26 或更新的版本）。</li>
+                <li data-qq-at="remote" hidden><b>准备 AstrBot</b>在服务器上安装并打开 AstrBot（4.26 或更新的版本），把服务器的 IP 或域名填在上面。</li>
+                <li data-qq-at="remote" hidden><b>放行端口</b>在服务器的防火墙和安全组里放行 TCP <span data-qq-port>6190</span> 端口。用 Docker 运行 AstrBot 的，再加上端口映射 <span data-qq-port>6190</span>:<span data-qq-port>6190</span>。</li>
                 <li><b>创建机器人</b>在 AstrBot 里点“机器人”→“创建机器人”，选“QQ 官方机器人（WebSocket）”和“扫码一键创建”，用手机 QQ 扫码后保存。</li>
-                <li><b>装上插件</b>先在这里保存插件文件，再到 AstrBot 的“插件”页点右下角的“+”，选“从文件安装”。<button class="btn secondary" id="qqPlugin" type="button">保存插件文件</button></li>
+                <li><b>装上插件</b>先在这里保存插件文件，再到 AstrBot 的“插件”页点右下角的“+”，选“从文件安装”。换了安装的地方或端口，要重新保存、重新安装。<span data-qq-at="remote" hidden>文件里有只属于你的连接密钥，不要发给别人。</span><button class="btn secondary" id="qqPlugin" type="button">保存插件文件</button></li>
                 <li><b>加进群里</b>在手机 QQ 的机器人资料页点“添加到群聊”（需要是群主或管理员），再到群的机器人设置里打开“机器人主动在群聊内发言”。</li>
                 <li><b>订阅</b>在群里 @机器人 并发送“/坂道 订阅”，然后回到这里点“允许”。私聊机器人时直接发送同一句。</li>
               </ol>
@@ -1055,6 +1069,7 @@
   <script src="/ui/pictures.js"></script>
   <script src="/ui/backdrop.js"></script>
   <script src="/ui/meets.js"></script>
+  <script src="/ui/signups.js"></script>
   <script src="/ui/cue.js"></script>
   <script src="/ui/player.js"></script>
   <script src="/ui/subtitles.js"></script>

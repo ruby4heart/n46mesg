@@ -32,6 +32,7 @@ STAGES = ("applied", "won", "lost")  # nothing at all is also possible
 # Both as the user reads them on the ticket site, in Japanese time.
 CLOCK = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
 RESULT_NEWS = timedelta(days=2)
+SIGN_UP = re.compile(r"[\w\-]{1,60}")  # an event of the ticket site, see fortune.py
 
 # -- the events of the official schedule -----------------------------------
 
@@ -181,6 +182,10 @@ def _plans(values: dict[str, Any]) -> dict[str, Any]:
         "stage": stage, "time": clock if CLOCK.fullmatch(clock) else "", "paid": values.get("paid") is True,
         "result_at": _moment(values.get("result_at")), "pay_by": _moment(values.get("pay_by")),
     }
+    # The round at the ticket site, which knows both of these times.
+    sign_up = str(values.get("signup") or "")
+    if stage and SIGN_UP.fullmatch(sign_up):
+        plans |= {"signup": sign_up, "round": _words(values.get("round"), 20)}
     return {name: value for name, value in plans.items() if value}
 
 

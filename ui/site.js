@@ -811,7 +811,7 @@ function upcomingBlock() {
       const mark = h("span", { class: `coming-day ${daysUntil(item.day) ? "" : "now"}` }, h("b", {}, String(day)), h("small", {}, `${month}月`));
       const { official } = item;
       if (official) {
-        return h("button", { type: "button", class: "coming", onclick: () => openPlan(item.day, `${official.id}|${item.day}|${item.time}`) }, mark,
+        return h("button", { type: "button", class: "coming", onclick: () => (official.signup ? void showSignUps() : openPlan(item.day, `${official.id}|${item.day}|${item.time}`)) }, mark,
           h("span", { class: "coming-words" }, h("b", { lang: "ja" }, official.title),
             h("span", { lang: "ja" }, [item.time, official.where || PLAN_KINDS[official.kind][0], official.members.slice(0, 3).join("、")].filter(Boolean).join(" · "))));
       }

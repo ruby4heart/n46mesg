@@ -36,6 +36,7 @@ from urllib.request import Request, getproxies, urlopen
 
 import autostart
 import backup
+import fortune
 import mending
 import wording
 from app_paths import DATA_ROOT, DEFAULT_PORT, RESOURCE_ROOT, program_folder, usual_root
@@ -75,6 +76,7 @@ from moving import Mover, left_behind, note
 from photo_folder import PhotoFolder
 from portraits import Portraits
 from qq_bot import PLUGIN_NAME, QqBotQueue, message_parts, plugin_archive
+from qq_link import QqLink, in_words, split_address
 from reminders import Reminders, due_text
 from secure_store import DPAPI_SECRET_MARKER, TokenStoreError, TokenVault
 from speech import LONGEST, SpeechKit
@@ -128,7 +130,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.16.0"
+APP_VERSION = "1.17.0"
 MENDED = mending.mend(ROOT)  # before anything below opens its files
 KEEPER = mending.Keeper(ROOT)
 DOWNLOAD_ROOT = ROOT / "downloads"
@@ -698,7 +700,9 @@ DESKTOP_NOTICE: Callable[[str, str, dict[str, Any] | None], None] | None = None
 NEXT_PLACE: dict[str, Any] | None = None
 REMINDERS = Reminders(ROOT / "state" / "reminders.json")
 MEETS = Meets(ROOT / "state" / "meets.json", ROOT / "downloads" / "meets")
+FORTUNE = fortune.FortuneMusic(ROOT / "state" / "fortune.json", lambda: sign_ups_in_news())
 QQ_BOT = QqBotQueue(ROOT / "state" / "qq-bot.sqlite3")
+QQ_LINK = QqLink(lambda action, body, still_there: answer_remote_plugin(action, body, still_there))
 CONFIG_WRITE_LOCK = threading.RLock()
 
 
@@ -3728,14 +3732,51 @@ def meets_of(service_id: str) -> dict[str, Any]:
     """The reports, and the events of the official schedule they may be about."""
     service_id = get_service_profile(service_id).service_id
     SCHEDULE.refresh_soon(service_id)
+    checking = FORTUNE.refresh_soon()
     events: dict[str, list[str]] = {}
     for item in SCHEDULE.items(service_id):
         if item["kind"] in {"event", "other"} and is_meeting(item["title"]):
             names = events.setdefault(item["day"], [])
             if (name := short_event(item["title"])) not in names:
                 names.append(name)
+    signups = sign_ups_of(service_id)
+    for event in signups:  # the shop knows the days months ahead of the schedule
+        for day in event["days"]:
+            events.setdefault(day, [event["title"]])
     MEETS.tidy()
-    return {"meets": MEETS.list(service_id), "events": events}
+    return {
+        "meets": MEETS.list(service_id), "events": events, "signups": signups, "checking": checking,
+        "tell": "signups" not in LIBRARY.reader.flagged("muted"),
+    }
+
+
+def sign_ups_in_news() -> dict[str, str]:
+    """Events of the ticket shop that the official news link to, each with its group."""
+    return {
+        name: service for service, text in get_blog_manager().store.linking_to("fortunemusic.jp", 150)
+        for name in fortune.pages_in(text)
+    }
+
+
+def sign_ups_of(service_id: str) -> list[dict[str, Any]]:
+    """Events one can apply for, with the own members who take part."""
+    own = list(member_names(service_id).values())
+    return [event | {"own": fortune.takes_part(event, own)} for event in FORTUNE.events(service_id)]
+
+
+def applied_rounds(service_id: str) -> set[tuple[str, str]]:
+    return {(meet["signup"], meet.get("round", "")) for meet in MEETS.list(service_id) if meet.get("signup")}
+
+
+def sign_up_dates(service_id: str, first_day: str, last_day: str) -> list[dict[str, Any]]:
+    """When the rounds begin and end, like entries of the official schedule."""
+    now = f"{datetime.now(JAPAN):%Y-%m-%dT%H:%M}"
+    groups = {plain_name(name): group for group, name in member_names(service_id).items()}
+    return [
+        item | {"groups": [groups[plain_name(name)] for name in event["own"]]}
+        for event in sign_ups_of(service_id) for item in fortune.as_schedule(event, now)
+        if first_day <= item["day"] <= last_day
+    ]
 
 
 def change_meet(action: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -3764,14 +3805,17 @@ def official_schedule(service_id: str, first_day: str, last_day: str = "9999") -
     for item in SCHEDULE.items(service_id, first_day, last_day):
         about = [plain_name(name) for name in item["members"]] or [plain_name(item["title"])]
         found.append(item | {"groups": [group for group, name in names.items() if any(name in text for text in about)]})
-    return found
+    found += sign_up_dates(service_id, first_day, last_day)
+    return sorted(found, key=lambda item: (item["day"], bool(item["time"]), item["time"]))
 
 
 def news_dates(service_id: str, first_day: str, official: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """What only the news tell, above all until when something can be ordered."""
+    rounds = {(item["day"], item["time"]) for item in official if "signup" in item}
     return [
         item for item in get_blog_manager().schedule(service_id, first_day, member_names(service_id))
         if not is_told(item, item["article"]["category"], official)
+        and not ((item["day"], item["time"]) in rounds and is_meeting(item["article"]["title"]))
     ]
 
 
@@ -3779,9 +3823,11 @@ def upcoming(service_id: str, first_day: str, last_day: str) -> list[dict[str, A
     """The few dates worth knowing without looking: own members, concerts and deadlines."""
     now = f"{datetime.now(JAPAN):%Y-%m-%d %H:%M}"
     official = official_schedule(service_id, first_day, last_day)
+    done = applied_rounds(service_id)
     chosen = [
         {"day": item["day"], "time": item["time"], "official": item}
-        for item in official if item["groups"] or item["kind"] in {"live", "event", "release"}
+        for item in official if (item["groups"] or item["kind"] in {"live", "event", "release"} or "signup" in item)
+        and ("signup" not in item or (item["signup"]["event"], item["signup"]["round"]) not in done)
     ]
     chosen += [item for item in news_dates(service_id, first_day, official) if item["day"] <= last_day]
     coming = [item for item in chosen if not item["time"] or f"{item['day']} {item['time']}" >= now]
@@ -3871,7 +3917,7 @@ def change_reminder(body: dict[str, Any]) -> dict[str, Any]:
         REMINDERS.remove(str(body["remove"]))
         return {"reminders": REMINDERS.list()}
     wanted = str(body.get("id") or "")
-    if item := SCHEDULE.find(wanted, str(body.get("day") or "")):
+    if item := SCHEDULE.find(wanted, str(body.get("day") or "")) or FORTUNE.find(wanted):
         title = " ".join(part for part in (item["where"], item["title"]) if part)
         article = {"entry_id": wanted, "service": wanted.partition(":")[0], "title": title, "title_zh": ""}
     else:
@@ -4035,6 +4081,20 @@ def tell_meets(service: str) -> None:
             DESKTOP_NOTICE(news[2], news[1], {"service": service, "meet": meet["id"]})
 
 
+def tell_sign_ups(service: str) -> None:
+    """That a round has begun, and shortly before it ends, unless the user has applied."""
+    names, done = member_names(service), applied_rounds(service)
+    if not names:
+        return
+    for event in sign_ups_of(service):
+        if event["members"] and not event["own"]:
+            continue  # nobody the user follows
+        rounds = {name for signup, name in done if signup == event["id"]}
+        for mark, title, words in fortune.worth_telling(event, FORTUNE.japan, rounds):
+            if LIBRARY.reader.may_notify("signups", datetime.now()) and LIBRARY.reader.first(f"signup:{mark}"):
+                DESKTOP_NOTICE(words, title, {"service": service, "signups": True})
+
+
 class BirthdayNotice:
     """Tells the user on the day; looks at the calendar a few times an hour.
 
@@ -4084,6 +4144,8 @@ class BirthdayNotice:
             for item in farewells_of(service):
                 tell_farewell(item)
             tell_meets(service)
+            tell_sign_ups(service)
+        FORTUNE.refresh_soon()
         for member in LIBRARY.overview({})["members"]:
             whole = together_with(member)
             key = f"{member['service_id']}:{member['group_id']}"
@@ -4334,7 +4396,8 @@ def schedule_for_qq(name: str = "") -> list[dict[str, str]]:
                 and (not item["time"] or f"{item['day']} {item['time']}" >= now)
             ]
         else:
-            found = upcoming(service, today, until)
+            # What the ticket shop says is for the user alone.
+            found = [item for item in upcoming(service, today, until) if "signup" not in (item.get("official") or {})]
         for item in found:
             official = item.get("official")
             title = " ".join(part for part in (official["where"], official["title"]) if part) if official else (
@@ -4463,14 +4526,84 @@ def handle_qq_plugin(action: str, body: dict[str, Any]) -> dict[str, Any]:
     raise DownloadError("不支持的操作")
 
 
+OFFERED: dict[str, Path] = {}  # the files the plugin on another machine may ask for, and no others
+MOST_OFFERED = 500
+
+
+def for_remote_plugin(part: dict[str, Any]) -> dict[str, Any]:
+    """Where a file lies on this computer is nobody's business there."""
+    offered = for_qq_plugin(part)
+    if part.get("path"):
+        OFFERED.pop(offered["url"], None)
+        OFFERED[offered["url"]] = Path(part["path"])
+        while len(OFFERED) > MOST_OFFERED:
+            OFFERED.pop(next(iter(OFFERED)), None)
+    return offered | {"path": ""}
+
+
+def answer_remote_plugin(action: str, body: dict[str, Any], still_there: Callable[[], bool]) -> dict[str, Any] | Path:
+    """The same questions as from this computer, see _send_qq_job() and handle_qq_plugin()."""
+    if action == "next":
+        job = next_qq_job(body, still_there)
+        return {"job": for_remote_plugin(job) if job else None}
+    if action == "untaken":
+        QQ_BOT.give_back(int(body["id"]))
+        return {}
+    if action == "file":
+        path = OFFERED.get(str(body.get("url") or ""))
+        if path is None or not path.is_file():
+            raise DownloadError("这个文件已经不在电脑上了")
+        return path
+    if action == "command":
+        return {"parts": [for_remote_plugin(part) for part in qq_command(body)]}
+    return handle_qq_plugin(action, body)
+
+
+def next_qq_job(body: dict[str, Any], still_there: Callable[[], bool]) -> dict[str, Any] | None:
+    QQ_BOT.received(body.get("got"))
+    plugin = body.get("plugin")
+    return QQ_BOT.next_job(float(body.get("wait") or 0), plugin if isinstance(plugin, dict) else {}, still_there)
+
+
+def qq_place() -> tuple[str, int, str] | None:
+    """Where AstrBot is, unless it is on this computer."""
+    address = QQ_BOT.setting("address")
+    return (*split_address(address), QQ_BOT.secret) if QQ_BOT.setting("remote") == "1" and address else None
+
+
+def qq_status() -> dict[str, Any]:
+    status = QQ_BOT.status()
+    remote = QQ_BOT.setting("remote") == "1"
+    if remote:
+        status["connected"] = status["connected"] and QQ_LINK.connected
+    return status | {
+        "remote": remote, "address": QQ_BOT.setting("address"), "reached": QQ_LINK.connected, "link_problem": QQ_LINK.problem,
+    }
+
+
+def saved_qq_plugin() -> bytes:
+    place = qq_place()
+    if place is None and QQ_BOT.setting("remote") == "1":
+        raise DownloadError("先填服务器的地址，再保存插件文件")
+    return plugin_archive(RESOURCE_ROOT / "astrbot-plugin", {"port": place[1], "secret": place[2]} if place else None)
+
+
 def change_qq_settings(body: dict[str, Any]) -> dict[str, Any]:
+    if "address" in body:
+        address = str(body["address"] or "").strip()
+        QQ_BOT.keep_setting("address", in_words(*split_address(address)) if address else "")
+    if "remote" in body:
+        QQ_BOT.keep_setting("remote", "1" if body["remote"] is True else "0")
+    if "address" in body or "remote" in body:
+        QQ_LINK.use(qq_place())
+        QQ_LINK.try_now()
     if "send_media" in body:
         QQ_BOT.set_send_media(body["send_media"] is True)
     if "umo" in body:
         QQ_BOT.change_chat(str(body["umo"]), str(body.get("action") or ""))
     if "retry" in body:
         QQ_BOT.retry(int(body["retry"]))
-    return QQ_BOT.status()
+    return qq_status()
 
 
 def lost_key() -> bool:
@@ -4760,10 +4893,10 @@ class Handler(BaseHTTPRequestHandler):
                 service_id = parse_qs(parsed.query).get("service", [""])[0]
                 self._json(HTTPStatus.OK, ORGANIZER.storage(service_id))
             elif parsed.path == "/api/qq":
-                self._json(HTTPStatus.OK, QQ_BOT.status())
+                self._json(HTTPStatus.OK, qq_status())
             elif parsed.path == "/api/qq/plugin.zip":
                 self._send_attachment(
-                    plugin_archive(RESOURCE_ROOT / "astrbot-plugin"),
+                    saved_qq_plugin(),
                     f"{PLUGIN_NAME}.zip",
                     "application/zip",
                     1,
@@ -5116,6 +5249,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, archive.order(service, names, str(body.get("pictures") or "")))
             elif parsed.path == "/api/site/read-all":
                 get_blog_manager().store.mark_read(source=site_source(str(body.get("source") or "")))
+                self._json(HTTPStatus.OK, {"ok": True})
+            elif parsed.path == "/api/meets/signups":
+                LIBRARY.reader.flag("muted", "signups", body.get("tell") is not True)
                 self._json(HTTPStatus.OK, {"ok": True})
             elif parsed.path in {f"/api/meets/{action}" for action in ("save", "remove", "split", "translate", "prepare", "picture")}:
                 self._json(HTTPStatus.OK, change_meet(parsed.path.rpartition("/")[2], body))
@@ -5649,12 +5785,7 @@ class Handler(BaseHTTPRequestHandler):
             return False
 
     def _send_qq_job(self, body: dict[str, Any]) -> None:
-        plugin = body.get("plugin")
-        job = QQ_BOT.next_job(
-            float(body.get("wait") or 0),
-            plugin if isinstance(plugin, dict) else {},
-            self._still_connected,
-        )
+        job = next_qq_job(body, self._still_connected)
         try:
             self._json(HTTPStatus.OK, {"job": for_qq_plugin(job) if job else None})
         except OSError:
@@ -5799,6 +5930,7 @@ class LocalService:
         PHOTO_FOLDER.start()
         ORGANIZER.release()  # what a crash may have left behind
         KEEPER.start()
+        QQ_LINK.start(qq_place())
         if watch:
             get_background_watcher().start()
             get_blog_manager().start()
@@ -5822,6 +5954,7 @@ class LocalService:
         REMINDERS.stop()
         BIRTHDAYS.stop()
         PHOTO_FOLDER.stop()
+        QQ_LINK.stop()
         get_background_watcher().stop()
         ORGANIZER.stop()
         KEEPER.stop()

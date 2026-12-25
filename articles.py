@@ -479,6 +479,12 @@ class ArticleStore:
              "text": str(_json(row["entry_json"], dict).get("contentText") or "")} for row in rows
         ]
 
+    def linking_to(self, site: str, days: int) -> list[tuple[str, str]]:
+        """The group and the content of news with a link to a site, the latest first."""
+        since = f"{datetime.now(UTC) - timedelta(days=days):%Y-%m-%d}"
+        rows = self.select(["source LIKE '%:news'", "published_at >= ?", "entry_json LIKE ?"], [since, f"%{site}/%"], limit=200)
+        return [(row["source"].partition(":")[0], row["entry_json"]) for row in rows]
+
     def with_dates(self, service: str, first_day: str) -> list[dict[str, Any]]:
         """News that talks about a day from this one on."""
         since = f"{datetime.fromisoformat(first_day) - timedelta(days=200):%Y-%m-%d}"

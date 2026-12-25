@@ -81,21 +81,51 @@ function qqRecord(record) {
       : null);
 }
 
+/* What to say about the connection, and how. */
+function qqConnection(data) {
+  const known = data.chats.length > 0;
+  if (data.remote && !data.connected) {
+    if (!data.address) return ["填上服务器地址，把插件文件装到那边的 AstrBot，就会自动连上。", ""];
+    if (data.link_problem) return [`${data.link_problem}。`, "error"];
+    return [data.reached ? "已连上服务器，正在等机器人回应…" : "正在连接服务器…", ""];
+  }
+  if (!data.connected) return [known ? "AstrBot 没有连接。请先打开 AstrBot，并确认“坂道消息”插件已启用。" : "还没有连接。", known ? "error" : ""];
+  const robots = (data.plugin.robots || []).map((robot) => robot.id);
+  return robots.length ? [`已连接${data.remote ? `服务器 ${data.address} 上的` : ""} AstrBot，在线的机器人：${robots.join("、")}`, "ok"]
+    : ["已连接 AstrBot，但是还没有机器人登录。请在 AstrBot 的“机器人”页面里创建或启用。", "error"];
+}
+
+function drawQqPlace(data) {
+  const at = data.remote ? "remote" : "here";
+  document.querySelectorAll("[data-qq-at]").forEach((node) => { node.hidden = node.dataset.qqAt !== at; });
+  $("qqWhere").querySelectorAll("button").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.where === at)));
+  if (document.activeElement !== $("qqAddress")) $("qqAddress").value = data.address;
+  const port = /:(\d+)$/.exec(data.address.replace(/\[.*\]/, ""))?.[1] || "6190";
+  document.querySelectorAll("[data-qq-port]").forEach((node) => { node.textContent = port; });
+}
+
+/* Soon after a change there is more to say; the page itself looks less often. */
+async function changeQqPlace(values) {
+  await changeQq(values);
+  if (!set.qq.connected) $("qqGuide").open = true; // the plugin has to be installed again
+  for (const wait of [700, 1500, 3000, 5000]) {
+    await new Promise((resolve) => { window.setTimeout(resolve, wait); });
+    if (app.page !== "settings" || !set.qq.remote || set.qq.connected) return;
+    await localApi("/api/qq").then(renderQq).catch(() => {});
+  }
+}
+
 function renderQq(data) {
   set.qq = data;
   /* Drawing again would take the focus away from a button for nothing. */
   const now = JSON.stringify(data);
   if (now === qqShown) return;
   qqShown = now;
-  const robots = (data.plugin.robots || []).map((robot) => robot.id);
-  const [text, tone] = !data.connected
-    ? [data.chats.length ? "AstrBot 没有连接。请先打开 AstrBot，并确认“坂道消息”插件已启用。" : "还没有连接。", data.chats.length ? "error" : ""]
-    : robots.length
-      ? [`已连接 AstrBot，在线的机器人：${robots.join("、")}`, "ok"]
-      : ["已连接 AstrBot，但是还没有机器人登录。请在 AstrBot 的“机器人”页面里创建或启用。", "error"];
+  const [text, tone] = qqConnection(data);
+  drawQqPlace(data);
   $("qqState").textContent = text;
   $("qqState").dataset.tone = tone;
-  if (!data.chats.length && !$("qqGuide").dataset.seen) $("qqGuide").open = true;
+  if ((!data.chats.length || (data.remote && !data.address)) && !$("qqGuide").dataset.seen) $("qqGuide").open = true;
   $("qqGuide").dataset.seen = "1";
   $("qqMediaSwitch").checked = data.send_media;
   $("qqChats").replaceChildren(...(data.chats.length
@@ -109,6 +139,18 @@ function renderQq(data) {
 }
 
 function connectQq() {
-  $("qqPlugin").addEventListener("click", () => saveFile("/api/qq/plugin.zip", "astrbot_plugin_sakamichimsg.zip"));
+  $("qqPlugin").addEventListener("click", () => {
+    if (set.qq?.remote && !set.qq.address) {
+      toast("先填服务器地址，插件文件里要写上它的端口", "error");
+      $("qqAddress").focus();
+      return;
+    }
+    void saveFile("/api/qq/plugin.zip", "astrbot_plugin_sakamichimsg.zip");
+  });
+  $("qqWhere").addEventListener("click", (event) => {
+    const { where } = event.target.dataset;
+    if (where && (where === "remote") !== set.qq?.remote) void changeQqPlace({ remote: where === "remote" });
+  });
+  $("qqAddress").addEventListener("change", () => void changeQqPlace({ address: $("qqAddress").value }));
   $("qqMediaSwitch").addEventListener("change", (event) => void changeQq({ send_media: event.target.checked }));
 }

@@ -219,6 +219,8 @@ class BirthdayTests(unittest.TestCase):
                 patch.object(server, "day_in_japan", lambda: date(2026, 12, 23)), \
                 patch.object(server, "DESKTOP_NOTICE", lambda text, title, place: notices.append((text, place))), \
                 patch.object(server, "farewells_of", lambda service: []), \
+                patch.object(server, "tell_sign_ups", lambda service: None), \
+                patch.object(server, "FORTUNE", SimpleNamespace(refresh_soon=lambda: False)), \
                 patch.object(server, "birthdays_of", lambda service: today if service == "nogizaka" else []):
             server.BirthdayNotice.look()
             server.BirthdayNotice.look()

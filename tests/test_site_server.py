@@ -21,6 +21,7 @@ from PIL import Image
 
 import blog_rss
 import server
+from fortune import FortuneMusic
 from history import JAPAN
 from letters import LetterBox
 from library import MessageLibrary
@@ -59,6 +60,7 @@ class SiteCase(ArticleCase):
             "DOWNLOAD_ROOT": self.root / "downloads",
             "SESSION": server.SessionState(),
             "SCHEDULE": OfficialSchedule(self.root / "state" / "schedule.json", self.no_connection),
+            "FORTUNE": FortuneMusic(self.root / "state" / "fortune.json", fetcher=lambda address, **_: self.no_connection(address)),
         }.items():
             context.enter_context(patch.object(server, name, value))
         day, self.day = japanese(6)
@@ -147,7 +149,9 @@ class PagesTests(SiteCase):
             {"kind": "event", "day": soon, "title": "42ndシングル『X』発売記念 オンラインミート＆グリート"},
             {"kind": "event", "day": soon, "title": "写真展"},
         ]):
-            self.assertEqual(self.ask("/api/meets?service=nogizaka"), {"meets": [], "events": {soon: ["42nd「X」オンラインミーグリ"]}})
+            found = self.ask("/api/meets?service=nogizaka")
+            self.assertEqual((found["meets"], found["signups"], found["tell"]), ([], [], True))
+            self.assertEqual(found["events"], {soon: ["42nd「X」オンラインミーグリ"]})
         lines = self.ask("/api/meets/split", {"text": "僕「やあ」\n和「はい！」", "member": "井上 和"})["lines"]
         self.assertEqual([line["who"] for line in lines], ["me", "member"])
         meet = self.ask("/api/meets/save", {"service": "nogizaka", "member": "井上 和", "day": soon, "lines": lines})["meet"]

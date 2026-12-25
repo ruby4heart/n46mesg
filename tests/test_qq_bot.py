@@ -314,7 +314,7 @@ class ServiceTests(unittest.TestCase):
             metadata = archive.read(f"{qq_bot.PLUGIN_NAME}/metadata.yaml").decode()
             code = archive.read(f"{qq_bot.PLUGIN_NAME}/main.py").decode()
         self.assertEqual(
-            names, {f"{qq_bot.PLUGIN_NAME}/{name}" for name in ("main.py", "metadata.yaml", "_conf_schema.json")}
+            names, {f"{qq_bot.PLUGIN_NAME}/{name}" for name in ("main.py", "link.py", "metadata.yaml", "_conf_schema.json")}
         )
         self.assertIn(f"name: {qq_bot.PLUGIN_NAME}", metadata.splitlines())
         version = code.split('VERSION = "')[1].split('"')[0]

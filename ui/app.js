@@ -1520,6 +1520,7 @@ async function followNotice() {
   if (place.page) { goTo(place.page, place.tab); return true; }
   if (place.service !== app.world) setWorld(place.service);
   if (place.meet) void visitMeet(place.meet);
+  else if (place.signups) void showSignUps();
   else if (place.article) visitArticle({ service: place.service, kind: place.kind, entry_id: place.article });
   else if (place.kind) {
     if (place.kind === "news") site.view = "list";

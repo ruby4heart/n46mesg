@@ -226,7 +226,7 @@ function planDetails(item) {
     item.members?.length > 6 ? h("p", { lang: "ja" }, item.members.join("、")) : null,
     item.about ? h("p", { lang: "ja" }, item.about) : null,
     h("div", { class: "actions" },
-      item.article ? h("button", { type: "button", class: "btn secondary", onclick: () => openFromPlan(item.article) }, "看这条新闻") : link(item.page, "官网说明"),
+      item.article ? h("button", { type: "button", class: "btn secondary", onclick: () => openFromPlan(item.article) }, "看这条新闻") : link(item.page, item.signup ? `打开 ${SHOP}` : "官网说明"),
       (item.links || []).slice(0, 2).map((address) => link(address, new URL(address).hostname.replace(/^www\./, "")))));
 }
 

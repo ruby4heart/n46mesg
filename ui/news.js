@@ -1,9 +1,8 @@
 /* After an update, once: whether anybody has to sign in again, and what is new. */
 
 const NEWS = [
-  ["person", "登录能一直保持", "改用官方网页自己的续期方式，不会再因为续期出错掉线。账号页会写明能保持到哪天"],
-  ["translate", "译文可以自己改", "消息的“・・・”里选“改译文…”。昵称和口头禅写进设置的“固定译法”，以后都照着译"],
-  ["sound", "语音可以反复听、定时停", "点播放条上的倍速，睡前听的话到时间会慢慢变轻再停"]
+  ["ticket", "咪咕力报名会提醒", "“回忆 → 咪咕力”里有 forTUNE music 的报名时间。开始时和截止前各提醒一次，报名后点“我申请了”"],
+  ["share", "QQ 转发能用 VPS 上的 AstrBot", "在“设置 → 转发 → QQ”里选 AstrBot 装在哪里。装在这台电脑上的不用改"]
 ];
 
 function loginNews(world) {

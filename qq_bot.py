@@ -9,7 +9,9 @@ AstrBot nor this program needs to be running when the other one starts.
 from __future__ import annotations
 
 import io
+import json
 import re
+import secrets
 import sqlite3
 import threading
 import time
@@ -110,13 +112,18 @@ def night_end(now: float) -> float:
     return local.replace(hour=NIGHT_HOURS, minute=1, second=0, microsecond=0).timestamp()
 
 
-def plugin_archive(directory: Path) -> bytes:
-    """The plugin as the zip file that AstrBot installs."""
+def plugin_archive(directory: Path, link: dict[str, Any] | None = None) -> bytes:
+    """The plugin as the zip file that AstrBot installs.
+
+    For another machine it says where to wait for this program, see qq_link.py.
+    """
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(directory.iterdir()):
             if path.is_file():
                 archive.write(path, f"{PLUGIN_NAME}/{path.name}")
+        if link:
+            archive.writestr(f"{PLUGIN_NAME}/link.json", json.dumps(link))
     return buffer.getvalue()
 
 
@@ -144,17 +151,31 @@ class QqBotQueue:
 
     # -- settings ----------------------------------------------------------
 
+    def setting(self, name: str, usual: str = "") -> str:
+        if not self.path.exists():
+            return usual
+        with self.changed, self._connect() as db:
+            row = db.execute("SELECT value FROM settings WHERE name = ?", (name,)).fetchone()
+        return usual if row is None else row["value"]
+
+    def keep_setting(self, name: str, value: str) -> None:
+        with self.changed, self._connect() as db, db:
+            db.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (name, value))
+
     @property
     def send_media(self) -> bool:
-        with self.changed, self._connect() as db:
-            row = db.execute("SELECT value FROM settings WHERE name = 'send_media'").fetchone()
-        return row is None or row["value"] == "1"
+        return self.setting("send_media", "1") == "1"
 
     def set_send_media(self, enabled: bool) -> None:
-        with self.changed, self._connect() as db, db:
-            db.execute(
-                "INSERT OR REPLACE INTO settings VALUES ('send_media', ?)", ("1" if enabled else "0",)
-            )
+        self.keep_setting("send_media", "1" if enabled else "0")
+
+    @property
+    def secret(self) -> str:
+        """Known to this program and to the plugin file it saves for another machine."""
+        with self.changed:
+            if not self.setting("secret"):
+                self.keep_setting("secret", secrets.token_hex(32))
+            return self.setting("secret")
 
     # -- chats -------------------------------------------------------------
 
@@ -315,6 +336,14 @@ class QqBotQueue:
             finally:
                 self.waiting -= 1
                 self.seen = self.clock()
+
+    def received(self, last: Any) -> None:
+        """The plugin names the last job it got; whatever else is on the way never arrived."""
+        if not isinstance(last, int):
+            return  # it has been started since and cannot know
+        with self.changed, self._connect() as db, db:
+            if db.execute("SELECT 1 FROM jobs WHERE status = 'sending' AND id != ?", (last,)).fetchone():
+                db.execute("UPDATE jobs SET status = 'waiting' WHERE status = 'sending' AND id != ?", (last,))
 
     def give_back(self, job_id: int) -> None:
         """The job never reached the plugin."""

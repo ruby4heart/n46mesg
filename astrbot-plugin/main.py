@@ -1,24 +1,31 @@
 """Sends what the program sakamichimsg receives to QQ, and passes on commands.
 
 Everything is decided by the program.  This plugin asks it for the next thing to
-send, sends it and reports the outcome.
+send, sends it and reports the outcome.  On the same computer it goes to the
+program; on another machine the program comes here, see link.py.
 """
 
 import asyncio
+import json
 import os
 import tempfile
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import aiohttp
 
 import astrbot.api.message_components as Comp
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, MessageChain, filter
-from astrbot.api.star import Context, Star
+from astrbot.api.star import Context, Star, StarTools
 
-VERSION = "1.0.0"
+from .link import Link, NotHere
+
+VERSION = "1.1.0"
+NAME = "astrbot_plugin_sakamichimsg"
 OFFICIAL = {"qq_official", "qq_official_webhook"}
 WAIT_SECONDS = 25
+FILE_SECONDS = 15 * 60
 RETRY_SECONDS = 15
 PAUSE_SECONDS = 1.5  # between two messages, so that QQ does not see a flood
 # The program only answers requests addressed to this computer.
@@ -35,8 +42,15 @@ class SakamichiMessage(Star):
         self.config = config
         self.session: aiohttp.ClientSession | None = None
         self.task: asyncio.Task | None = None
+        self.link: Link | None = None
+        self.got: int | None = None  # the last thing to send that arrived here
 
     async def initialize(self):
+        # Only in a plugin file that was saved for another machine.
+        place = Path(__file__).with_name("link.json")
+        if place.is_file():
+            values = json.loads(place.read_text("utf-8"))
+            self.link = Link(int(values["port"]), str(values["secret"]), Path(StarTools.get_data_dir(NAME)))
         self.session = aiohttp.ClientSession(headers=HEADERS)
         self.task = asyncio.create_task(self._work())
 
@@ -44,6 +58,8 @@ class SakamichiMessage(Star):
         if self.task:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
+        if self.link:
+            await self.link.stop()
         if self.session:
             await self.session.close()
 
@@ -53,6 +69,11 @@ class SakamichiMessage(Star):
         return str(self.config.get("address") or "http://127.0.0.1:5173").rstrip("/") + path
 
     async def _call(self, action: str, body: dict) -> dict:
+        if self.link:
+            answer = await self.link.call(action, body, WAIT_SECONDS + 20)
+            if answer.get("error"):
+                raise RuntimeError(answer["error"])
+            return answer
         timeout = aiohttp.ClientTimeout(total=WAIT_SECONDS + 20)
         async with self.session.post(
             self._url(f"/api/qq/plugin/{action}"), json=body, timeout=timeout
@@ -69,15 +90,45 @@ class SakamichiMessage(Star):
             path = part["path"]
             if not os.path.isfile(path):  # AstrBot runs somewhere else, for example in Docker
                 path = os.path.join(folder, os.path.basename(part["url"]))
-                with open(path, "wb") as target:
-                    async with self.session.get(self._url(part["url"])) as response:
-                        response.raise_for_status()
-                        async for chunk in response.content.iter_chunked(1 << 16):
-                            target.write(chunk)
+                await self._fetch(part["url"], path)
             if part["kind"] == "audio":
                 wave = os.path.join(folder, "voice.wav")
                 path = wave if await convert_audio(path, wave) else path
             yield path
+
+    async def _fetch(self, url: str, path: str):
+        if self.link:
+            answer = await self.link.call("file", {"url": url}, FILE_SECONDS, path)
+            if answer.get("error"):
+                raise RuntimeError(answer["error"])
+            return
+        with open(path, "wb") as target:
+            async with self.session.get(self._url(url)) as response:
+                response.raise_for_status()
+                async for chunk in response.content.iter_chunked(1 << 16):
+                    target.write(chunk)
+
+    async def _wait_for_program(self):
+        """On another machine there is nothing to do until the program has come."""
+        try:
+            await self.link.start()
+        except OSError as exc:
+            raise RuntimeError(f"端口 {self.link.port} 用不了，可能被别的程序占用：{exc}") from exc
+        if self.link.here:
+            return
+        logger.info(f"正在 {self.link.port} 端口等待电脑上的 sakamichimsg 连接")
+        while not self.link.here:
+            await asyncio.sleep(1)
+        logger.info("电脑上的 sakamichimsg 已连接")
+
+    async def _report(self, result: dict):
+        """Until the program knows, or the message might be sent a second time."""
+        while True:
+            try:
+                await self._call("result", result)
+                return
+            except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
+                await asyncio.sleep(3)
 
     # -- sending -------------------------------------------------------------
 
@@ -85,6 +136,8 @@ class SakamichiMessage(Star):
         reachable = True
         while True:
             try:
+                if self.link:
+                    await self._wait_for_program()
                 robots = self._robots()
                 answer = await self._call(
                     "next",
@@ -92,17 +145,21 @@ class SakamichiMessage(Star):
                         # Soon after the start some may still be signing in.
                         "wait": WAIT_SECONDS if robots else 3,
                         "plugin": {"version": VERSION, "robots": robots},
+                        "got": self.got,
                     },
                 )
                 reachable = True
                 if answer.get("job"):
-                    await self._call("result", await self._run(answer["job"]))
+                    self.got = answer["job"]["id"]
+                    await self._report(await self._run(answer["job"]))
                     await asyncio.sleep(PAUSE_SECONDS)
             except asyncio.CancelledError:
                 raise
+            except NotHere:
+                await asyncio.sleep(1)
             except Exception as exc:
                 if reachable:
-                    logger.warning(f"连不上 sakamichimsg，会一直重试：{exc}")
+                    logger.warning(f"连不上 sakamichimsg，会一直重试：{exc or type(exc).__name__}")
                 reachable = False
                 await asyncio.sleep(RETRY_SECONDS)
 
@@ -192,8 +249,8 @@ class SakamichiMessage(Star):
                     "name": getattr(group, "group_name", "") or "",
                 },
             )
-        except (aiohttp.ClientConnectionError, asyncio.TimeoutError):
-            yield plain_text_only(event.plain_result("电脑上的 sakamichimsg 没有运行，请先打开它。"))
+        except (aiohttp.ClientConnectionError, asyncio.TimeoutError, NotHere):
+            yield plain_text_only(event.plain_result("电脑上的 sakamichimsg 没有运行或没有联网，请先打开它。"))
             return
         except Exception as exc:
             yield plain_text_only(event.plain_result(f"没有成功：{exc}"))

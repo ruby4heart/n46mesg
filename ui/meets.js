@@ -1,7 +1,7 @@
 /* Meet-and-greets: a report is written like a chat, kept at once and made into a
    picture.  Uses the helpers of app.js, days.js, memories.js, review.js and pictures.js. */
 
-const meets = { world: "", list: [], events: {}, people: [], open: null, choosing: false, who: "", saving: Promise.resolve(), timer: 0 };
+const meets = { world: "", list: [], events: {}, people: [], signups: [], tell: true, fresh: null, open: null, choosing: false, who: "", saving: Promise.resolve(), timer: 0 };
 
 const SPEAKERS = { me: "我", member: "成员", staff: "工作人员", thought: "心里话" };
 const MOST_PARTS = 8;
@@ -18,7 +18,8 @@ const partWords = (meet) => (meet.part ? `第${meet.part}部` : "");
 const meetsWith = (name, year = "") => meets.list.filter((meet) => samePerson(meet.member, name) && meet.day.startsWith(year) && hasHappened(meet));
 
 function resetMeets() {
-  Object.assign(meets, { world: "", list: [], events: {}, people: [], open: null, choosing: false, who: "" });
+  window.clearTimeout(meets.wait);
+  Object.assign(meets, { world: "", list: [], events: {}, people: [], signups: [], fresh: null, open: null, choosing: false, who: "" });
 }
 
 /* For the home page, which may be drawn before the reports were read. */
@@ -33,7 +34,14 @@ async function loadMeets() {
   if (world !== app.world) return;
   const { open } = meets;
   meets.list = data.meets.map((meet) => (open && meet.id === open.id ? open : meet));
-  Object.assign(meets, { events: data.events, world });
+  Object.assign(meets, { events: data.events, signups: data.signups, tell: data.tell, world });
+  window.clearTimeout(meets.wait);
+  /* The shop is being read; once it has answered, its rounds are shown. */
+  if (data.checking) meets.wait = window.setTimeout(() => void loadMeets().then(showNews).catch(() => {}), SHOP_LOOK_AGAIN);
+}
+
+function showNews() {
+  if (app.page === "memories" && memories.place === "meets" && !meets.open && !meets.choosing) drawMeetPane();
 }
 
 const meetsLoaded = async () => { if (meets.world !== app.world) await loadMeets(); };
@@ -84,7 +92,7 @@ const faceOf = (meet) => avatar(photoOf(meet), meet.member);
 const wordsIn = (meet) => meet.lines.filter((line) => line.who !== "cut" && line.who !== "picture");
 
 /* The own members first, then those met before, then everybody else. */
-function peopleToMeet() {
+function peopleToMeet(others = []) {
   const found = new Map();
   const add = (name, near) => {
     const plain = plainName(name);
@@ -93,6 +101,7 @@ function peopleToMeet() {
   };
   worldMembers().forEach(({ name }) => add(name, true));
   meets.list.forEach(({ member }) => add(member, true));
+  others.forEach((name) => add(name, false));
   meets.people.filter(({ active }) => active).forEach(({ name }) => add(name, false));
   (app.birthdays?.[app.world] || []).forEach(({ name }) => add(name, false));
   meets.people.filter(({ active }) => !active).forEach(({ name }) => add(name, null));
@@ -171,6 +180,7 @@ const meetLine = (meet, note = "") => h("button", { type: "button", class: "blog
 /* ---------- a new one: first whom, then what ---------- */
 
 function newMeet() {
+  if (meets.open) meets.fresh = null;
   if (!meets.open || meets.open.id) meets.open = null;
   meets.choosing = true;
   drawMeets();
@@ -192,8 +202,10 @@ function drawPeople() {
     } else {
       const day = likelyDay();
       meets.open = {
-        id: "", member: name, day, photo: "", event: eventOf(day), part: 0, tickets: 1, cost: 0, lines: [], note: "", created: ""
+        id: "", member: name, day, photo: "", event: eventOf(day), part: 0, tickets: 1, cost: 0, lines: [], note: "", created: "", ...meets.fresh
       };
+      if (meets.fresh) { meets.open.touched = true; void saveMeet(meets.open); }
+      meets.fresh = null;
     }
     drawMeets();
     $("meetPane").querySelector(".say-bar textarea").focus();
@@ -207,7 +219,9 @@ function drawPeople() {
       list.querySelector("button")?.click();
     }
   });
-  const all = peopleToMeet();
+  /* Only who can be met there, unless somebody else is looked for. */
+  const there = meets.fresh && meets.signups.find((event) => event.id === meets.fresh.signup)?.members || [];
+  const all = there.length ? peopleToMeet(there).map((person) => (there.some((name) => samePerson(name, person.name)) ? person : { ...person, near: null })) : peopleToMeet();
   const draw = (text) => {
     const needle = plainName(text);
     const read = (name) => `${memberCalled(name)?.roman || ""} ${meets.people.find((person) => samePerson(person.name, name))?.kana || ""}`;
@@ -218,9 +232,9 @@ function drawPeople() {
   };
   draw("");
   $("meetPane").replaceChildren(
-    h("header", { class: "meet-head" }, h("h2", {}, meets.open ? "改成哪位成员？" : "和谁见面了？"),
+    h("header", { class: "meet-head" }, h("h2", {}, meets.open ? "改成哪位成员？" : meets.fresh ? "申请了哪位成员？" : "和谁见面了？"),
       h("label", { class: "search" }, icon("search"), field),
-      h("button", { type: "button", class: "icon-button", title: "取消", "aria-label": "取消", onclick: () => { meets.choosing = false; drawMeets(); } }, icon("close"))),
+      h("button", { type: "button", class: "icon-button", title: "取消", "aria-label": "取消", onclick: () => { Object.assign(meets, { choosing: false, fresh: null }); drawMeets(); } }, icon("close"))),
     h("div", { class: "scroll" }, list));
   field.focus();
 }
@@ -230,8 +244,9 @@ function drawPeople() {
 function drawMeetPane() {
   if (meets.open) { drawMeetEditor(meets.open); return; }
   const past = meets.list.filter((meet) => hasHappened(meet) && (!meets.who || samePerson(meet.member, meets.who)));
+  const signUps = meets.who ? null : signUpCard();
   if (!past.length) {
-    $("meetPane").replaceChildren(h("div", { class: "scroll" }, h("div", { class: "memory-empty" }, icon("chat"),
+    $("meetPane").replaceChildren(h("div", { class: "scroll" }, signUps ? h("div", { class: "footprint meet-front" }, signUps) : "", h("div", { class: "memory-empty" }, icon("chat"),
       h("h2", {}, "记下每一次见面"),
       h("p", {}, "和谁见了面、说了什么，像聊天一样一句句写下来，可以做成图片发给朋友。只保存在这台电脑上。"),
       h("button", { type: "button", class: "btn", onclick: newMeet }, "写第一篇 repo"))));
@@ -257,7 +272,7 @@ function drawMeetPane() {
     tile("记下的话", number(past.reduce((total, meet) => total + wordsIn(meet).length, 0)), "句"),
     cost ? tile("花费", number(cost), "日元", `平均每次 ${number(Math.round(cost / past.length))}`) : null
   ].filter(Boolean);
-  $("meetPane").replaceChildren(h("div", { class: "scroll" }, h("div", { class: "footprint meet-front" },
+  $("meetPane").replaceChildren(h("div", { class: "scroll" }, h("div", { class: "footprint meet-front" }, signUps,
     h("header", { class: "foot-hero" }, slopeArt(),
       meets.who ? meetFace(meets.who, today()) : null,
       h("div", {},
@@ -336,14 +351,25 @@ function meetFacts(meet) {
     if (when) { meet.day = when; day.value = when; }
     changed();
   };
+  const known = isPlanned(meet) ? eventOfMeet(meet) : null;
+  const starts = known?.parts || {};
+  const parts = Math.max(meet.part, Object.keys(starts).length || MOST_PARTS);
+  const setPart = (part) => {
+    /* The time goes along, unless the user has written another one. */
+    if (starts[part] && (!meet.time || Object.values(starts).includes(meet.time))) meet.time = starts[part];
+    meet.part = part;
+    changed();
+    $("meetPane").querySelector(".meet-plan")?.replaceWith(meetPlan(meet));
+  };
   const facts = h("div", { class: "meet-facts" },
-    h("div", { class: "meet-day" }, day),
-    h("select", { "aria-label": "第几部", onchange: (happened) => { meet.part = Number(happened.target.value); changed(); } },
-      h("option", { value: "0" }, "第几部"), Array.from({ length: Math.max(MOST_PARTS, meet.part) }, (_, index) => h("option", { value: String(index + 1), selected: meet.part === index + 1 }, `第${index + 1}部`))),
+    known?.id === meet.signup && known.days.length ? eventDayChoice(meet, known, changed) : h("div", { class: "meet-day" }, day),
+    h("select", { class: known ? "meet-parts" : null, "aria-label": "第几部", onchange: (happened) => setPart(Number(happened.target.value)) },
+      h("option", { value: "0" }, "第几部"), Array.from({ length: parts }, (_, index) => h("option", { value: String(index + 1), selected: meet.part === index + 1 },
+        `第${index + 1}部${starts[index + 1] ? ` ${starts[index + 1]}` : ""}`))),
     amount("tickets", "张数", "张", 3), amount("cost", "花费", "日元", 8),
     h("div", { class: "meet-event" }, event,
       h("button", { type: "button", class: "icon-button", title: "从官网日程里选", "aria-label": "从官网日程里选", onclick: (happened) => menuBelow(happened.currentTarget, eventMenu(meet, setEvent)) }, icon("calendar"))));
-  momentField(day);
+  if (facts.contains(day)) momentField(day);
   return facts;
 }
 
@@ -356,13 +382,20 @@ function meetPlan(meet) {
     const input = h("input", { type: "hidden", value: meet[name] || "", "data-optional": true, "data-empty": empty, "data-usual": usual, onchange: () => { meet[name] = input.value; changed(); draw(); } });
     return h("div", { class: "meet-moment" }, input);
   };
+  const event = eventOfMeet(meet);
+  const setStage = (stage) => {
+    meet.stage = stage;
+    if (stage === "applied" && event && !meet.signup) joinRound(meet, event, roundNow(event));
+    changed();
+    draw();
+  };
   const draw = () => {
     const late = meet.stage === "won" && !meet.paid && meet.pay_by && !waitsForPayment(meet);
     box.classList.toggle("due", waitsForPayment(meet) || Boolean(late));
     box.replaceChildren(...[
-      h("select", { "aria-label": "状态", onchange: (event) => { meet.stage = event.target.value; changed(); draw(); } },
+      h("select", { "aria-label": "状态", onchange: (happened) => setStage(happened.target.value) },
         h("option", { value: "" }, "还没申请"), Object.entries(STAGES).map(([value, label]) => h("option", { value, selected: meet.stage === value }, label))),
-      ...(meet.stage === "applied" ? [h("span", {}, "结果"), moment("result_at", "什么时候公布", "18:00")] : []),
+      ...(meet.stage === "applied" ? [event && meet.signup ? roundChoice(meet, event, () => { changed(); draw(); }) : null, h("span", {}, "结果"), moment("result_at", "什么时候公布", "18:00")] : []),
       ...(meet.stage === "won" ? [
         h("label", { class: "choice" }, h("input", { type: "checkbox", checked: Boolean(meet.paid), onchange: (event) => { meet.paid = event.target.checked; changed(); draw(); } }), "已付款"),
         ...(meet.paid ? [] : [h("span", {}, "付款截止"), moment("pay_by", "填一下，会提醒你", "23:00")]),
