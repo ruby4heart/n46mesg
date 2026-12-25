@@ -8,6 +8,9 @@ import asyncio
 import importlib.util
 import io
 import json
+import os
+import socket
+import struct
 import tempfile
 import threading
 import time
@@ -26,7 +29,7 @@ from nogizaka_downloader import DownloadError
 HERE = Path(__file__).resolve().parent.parent / "astrbot-plugin"
 SECRET = "5a" * 32
 GROUP = "qqbot:GroupMessage:G1"
-PLUGIN = {"version": "1.1.0", "robots": [{"id": "qqbot", "name": "qq_official"}]}
+PLUGIN = {"version": "1.1.1", "robots": [{"id": "qqbot", "name": "qq_official"}]}
 WITH_ASTRBOT = all(importlib.util.find_spec(name) for name in ("aiohttp", "cryptography"))
 
 
@@ -51,6 +54,13 @@ class AddressTests(unittest.TestCase):
             with self.assertRaises(DownloadError):
                 qq_link.split_address(text)
 
+    def test_the_port_of_the_page_of_astrbot_is_refused(self):
+        for text in ("1.2.3.4:6185", "http://bot.example.com:6185/#/extension"):
+            with self.assertRaisesRegex(DownloadError, "网页的端口"):
+                qq_link.chosen_address(text)
+        self.assertEqual(qq_link.chosen_address("1.2.3.4"), ("1.2.3.4", 6190))
+        self.assertEqual(qq_link.split_address("1.2.3.4:6185"), ("1.2.3.4", 6185))  # saved by 1.17.0
+
     def test_the_file_for_another_machine_carries_the_secret(self):
         def files(link):
             with zipfile.ZipFile(io.BytesIO(qq_bot.plugin_archive(HERE, link))) as archive:
@@ -66,6 +76,59 @@ class AddressTests(unittest.TestCase):
             (ValueError(), "别的程序"), (qq_link.Refused(qq_link.OTHER_PLUGIN), "重新保存"), (OSError(), "断了"),
         ):
             self.assertIn(words, qq_link.problem_with(exc, 7000))
+
+    def told_about(self, handle):
+        """What the user reads when this answers at the port."""
+        waiting = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(waiting.close)
+
+        def serve():
+            while True:
+                try:
+                    line, _ = waiting.accept()
+                    with line:
+                        handle(line)
+                except OSError:
+                    if waiting.fileno() < 0:
+                        return
+
+        threading.Thread(target=serve, daemon=True).start()
+        port = waiting.getsockname()[1]
+        with self.assertRaises(qq_link.Stranger) as caught:
+            qq_link.Line("127.0.0.1", port, SECRET)
+        return qq_link.problem_with(caught.exception, port).replace(str(port), "PORT")
+
+    def test_a_port_that_leads_to_a_page(self):
+        def page(line):
+            line.recv(4096)
+            line.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+
+        def page_that_hangs_up(line):
+            if line.recv(4096).startswith(b"GET /"):
+                line.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+
+        for handle in (page, page_that_hangs_up):
+            told = self.told_about(handle)
+            self.assertIn("通到了一个网页", told)
+            self.assertIn("不能写 PORT:6185", told)
+        self.assertIn("只写 IP", qq_link.problem_with(qq_link.Stranger(ValueError(), True), 6185))
+
+    def test_a_port_with_nobody_behind_it(self):
+        """Docker takes the connection and ends it when nothing listens inside."""
+        def reset(line):
+            line.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii" if os.name != "nt" else "hh", 1, 0))
+
+        for handle in (lambda line: None, lambda line: line.recv(4096), reset):
+            told = self.told_about(handle)
+            self.assertIn("一连上就断开", told)
+            self.assertIn("PORT:PORT", told)
+
+    def test_a_port_with_something_else(self):
+        def ssh(line):
+            line.sendall(b"SSH-2.0-OpenSSH_9.6\r\n")
+            line.recv(4096)
+
+        self.assertIn("别的程序", self.told_about(ssh))
 
 
 class QueueTests(unittest.TestCase):
@@ -211,7 +274,7 @@ class LinkTests(unittest.TestCase):
         self.link.start(("127.0.0.1", other.server_port, SECRET))
         with patch.object(http.server.SimpleHTTPRequestHandler, "log_message", lambda *_: None):
             until(lambda: self.link.problem, "a problem")
-        self.assertIn("别的程序", self.link.problem)
+        self.assertIn("通到了一个网页", self.link.problem)
 
     def test_a_plugin_that_was_started_again(self):
         self.connect()

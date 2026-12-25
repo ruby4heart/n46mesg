@@ -76,7 +76,7 @@ from moving import Mover, left_behind, note
 from photo_folder import PhotoFolder
 from portraits import Portraits
 from qq_bot import PLUGIN_NAME, QqBotQueue, message_parts, plugin_archive
-from qq_link import QqLink, in_words, split_address
+from qq_link import QqLink, chosen_address, in_words, split_address
 from reminders import Reminders, due_text
 from secure_store import DPAPI_SECRET_MARKER, TokenStoreError, TokenVault
 from speech import LONGEST, SpeechKit
@@ -130,7 +130,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.17.0"
+APP_VERSION = "1.17.1"
 MENDED = mending.mend(ROOT)  # before anything below opens its files
 KEEPER = mending.Keeper(ROOT)
 DOWNLOAD_ROOT = ROOT / "downloads"
@@ -4591,7 +4591,7 @@ def saved_qq_plugin() -> bytes:
 def change_qq_settings(body: dict[str, Any]) -> dict[str, Any]:
     if "address" in body:
         address = str(body["address"] or "").strip()
-        QQ_BOT.keep_setting("address", in_words(*split_address(address)) if address else "")
+        QQ_BOT.keep_setting("address", in_words(*chosen_address(address)) if address else "")
     if "remote" in body:
         QQ_BOT.keep_setting("remote", "1" if body["remote"] is True else "0")
     if "address" in body or "remote" in body:

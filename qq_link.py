@@ -30,9 +30,11 @@ from nogizaka_downloader import DownloadError
 
 
 DEFAULT_PORT = 6190
+ASTRBOT_PAGE = 6185  # where the page of AstrBot itself is, unless somebody changed it
 WAIT_SECONDS = 25
 TIMEOUT = WAIT_SECONDS + 15
 CONNECT_TIMEOUT = 12
+PROBE_TIMEOUT = 5
 IDLE_SECONDS = 30  # the other side closes a connection nobody uses
 KEPT_LINES = 3
 PAUSES = (2, 5, 10, 20, 30)
@@ -48,6 +50,28 @@ class Refused(Exception):
     """Reached, but it is not our plugin."""
 
 
+class Stranger(Exception):
+    """Something took the connection, but does not talk like the plugin."""
+
+    def __init__(self, exc: Exception, page: bool) -> None:
+        super().__init__(f"{type(exc).__name__}: {exc}")
+        self.page = page
+        self.hung_up = isinstance(exc, (ssl.SSLEOFError, ssl.SSLZeroReturnError, ConnectionError))
+
+
+def answers_like_a_page(host: str, port: int) -> bool:
+    """The port of AstrBot's own page is easily taken for the port of the plugin."""
+    line = http.client.HTTPConnection(host, port, timeout=PROBE_TIMEOUT)
+    try:
+        line.request("GET", "/")
+        line.getresponse()
+        return True
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        line.close()
+
+
 def split_address(text: str) -> tuple[str, int]:
     """ "1.2.3.4", "bot.example.com:7000", also when a whole address was copied."""
     text = "".join(text.split()).replace("：", ":").replace("。", ".")
@@ -61,6 +85,14 @@ def split_address(text: str) -> tuple[str, int]:
         raise DownloadError("这个地址不对，应该像 1.2.3.4 或 bot.example.com:6190") from exc
     if not host or "." not in host and ":" not in host and host != "localhost":
         raise DownloadError("这个地址不对，应该像 1.2.3.4 或 bot.example.com:6190")
+    return host, port
+
+
+def chosen_address(text: str) -> tuple[str, int]:
+    """What the user types in; the port goes into the plugin file, so it has to be a free one."""
+    host, port = split_address(text)
+    if port == ASTRBOT_PAGE:
+        raise DownloadError(f"{port} 是 AstrBot 网页的端口，插件要用另外一个。这里只写 IP 或域名，不写端口")
     return host, port
 
 
@@ -83,8 +115,20 @@ def problem_with(exc: Exception, port: int) -> str:
         return f"服务器没有在 {port} 端口上等待：看看 AstrBot 有没有打开、插件有没有启用；用 Docker 的话要映射 {port} 端口"
     if isinstance(exc, (TimeoutError, socket.timeout)):
         return f"服务器没有回应：在服务器的防火墙和安全组里放行 TCP {port} 端口"
-    if isinstance(exc, (ssl.SSLError, http.client.HTTPException, ValueError)):
-        return f"服务器的 {port} 端口上是别的程序，不是坂道消息插件"
+    if port == ASTRBOT_PAGE and isinstance(exc, Stranger):
+        return f"{port} 是 AstrBot 网页的端口，插件要用另外一个。地址里只写 IP 或域名，再重新保存、安装插件"
+    if isinstance(exc, Stranger) and exc.page:
+        return (
+            f"服务器的 {port} 端口通到了一个网页，多半是 AstrBot 自己的。用 Docker 的话，端口映射要写 {port}:{port}，"
+            f"不能写 {port}:{ASTRBOT_PAGE}；不用 Docker 的话，在地址后面写上别的端口，再重新保存、安装插件"
+        )
+    if isinstance(exc, Stranger) and exc.hung_up:
+        return (
+            f"服务器的 {port} 端口一连上就断开，后面没有插件在等。用 Docker 的话，端口映射要写 {port}:{port}，改完要重建容器；"
+            f"这台电脑开着代理软件的话，让这个地址直连"
+        )
+    if isinstance(exc, (Stranger, ssl.SSLError, http.client.HTTPException, ValueError)):
+        return f"服务器的 {port} 端口上是别的程序，不是坂道消息插件。在地址后面写上别的端口，再重新保存、安装插件"
     return "和服务器的连接断了，正在重试"
 
 
@@ -103,6 +147,9 @@ class Line:
             self.http.connect()
             self._hello(secret)
             self.http.sock.settimeout(TIMEOUT)
+        except (ssl.SSLError, http.client.HTTPException, ConnectionResetError, ConnectionAbortedError, BrokenPipeError, ValueError) as exc:
+            self.close()
+            raise Stranger(exc, answers_like_a_page(host, port)) from exc
         except BaseException:
             self.close()
             raise
@@ -264,7 +311,10 @@ class QqLink:
                     if self.place != place or self.stopping:
                         continue
                     if failures > 1 or not self.connected:
-                        self.connected, self.problem = False, problem_with(exc, place[1])
+                        problem = problem_with(exc, place[1])
+                        if problem != self.problem:
+                            print(f"连不上服务器上的 AstrBot 插件（端口 {place[1]}）：{type(exc).__name__}: {exc}")
+                        self.connected, self.problem = False, problem
                 self.wake.wait(PAUSES[min(failures, len(PAUSES)) - 1])
             finally:
                 self.listening = None

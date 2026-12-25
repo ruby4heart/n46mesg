@@ -21,7 +21,7 @@ from astrbot.api.star import Context, Star, StarTools
 
 from .link import Link, NotHere
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 NAME = "astrbot_plugin_sakamichimsg"
 OFFICIAL = {"qq_official", "qq_official_webhook"}
 WAIT_SECONDS = 25
@@ -113,7 +113,10 @@ class SakamichiMessage(Star):
         try:
             await self.link.start()
         except OSError as exc:
-            raise RuntimeError(f"端口 {self.link.port} 用不了，可能被别的程序占用：{exc}") from exc
+            raise RuntimeError(
+                f"端口 {self.link.port} 已经被占用。请在电脑上的 sakamichimsg 里把服务器地址改成别的端口，"
+                f"例如 1.2.3.4:6191，再重新保存、安装插件文件（{exc}）"
+            ) from exc
         if self.link.here:
             return
         logger.info(f"正在 {self.link.port} 端口等待电脑上的 sakamichimsg 连接")
