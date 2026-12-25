@@ -1126,6 +1126,24 @@ class ArticleManager:
             found[day] = [self._card(row) for row in reversed(rows)]
         return found
 
+    def chosen(
+        self, kind: str, *, author: str = "", first: str = "", last: str = "", query: str = "", limit: int = 1
+    ) -> list[dict[str, Any]]:
+        """The newest blogs or news of both groups, from days in Japan if there are any."""
+        where, values = ["source IN (?, ?)"], [f"{service}:{kind}" for service in SERVICES]
+        if author:
+            names = [
+                name for source in values for name, _ in self.store.authors(source) if plain_name(author) in plain_name(name)
+            ]
+            where, values = [*where, f"member_name IN ({', '.join('?' * len(names))})"], [*values, *names]
+        if query := plain_name(query):
+            where, values = [*where, "instr(search, ?)"], [*values, query]
+        if first:
+            start, end = (datetime.fromisoformat(f"{day}T00:00:00+09:00") for day in (first, last))
+            where += ["published_at >= ?", "published_at < ?"]
+            values += [format_timestamp(start), format_timestamp(end + timedelta(days=1))]
+        return [self._card(row) for row in self.store.select(where, values, limit=limit)]
+
     def schedule(self, service: str, first_day: str, names: dict[int, str]) -> list[dict[str, Any]]:
         """The dates of the news from this day on, each with its article."""
         names = {group: plain_name(name) for group, name in names.items()}

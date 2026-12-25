@@ -228,6 +228,9 @@ class ServiceTests(unittest.TestCase):
             patcher = patch.object(server, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        patcher = patch.object(server.ORGANIZER, "library", library)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.httpd = server.LocalHttpServer(("127.0.0.1", 0), server.Handler)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.addCleanup(self.httpd.server_close)
@@ -240,7 +243,7 @@ class ServiceTests(unittest.TestCase):
         data = response.read()
         connection.close()
         self.assertEqual(response.status, status, data)
-        return data if path.endswith(".zip") or path.startswith("/archive") else json.loads(data)
+        return data if path.endswith(".zip") or path.startswith(("/archive", "/qq-file")) else json.loads(data)
 
     def command(self, value):
         body = {"umo": GROUP, "text": value, "platform": "qq_official", "scene": "group", "name": "群"}
@@ -275,6 +278,20 @@ class ServiceTests(unittest.TestCase):
         newest = self.command("最新")
         self.assertEqual([part["kind"] for part in newest], ["text"])
         self.assertIn("照片可在电脑上的程序里查看", newest[0]["text"])
+
+    def test_a_photo_that_is_not_kept_here_can_be_fetched_by_the_plugin(self):
+        self.command("订阅")
+        self.request("POST", "/api/qq", {"umo": GROUP, "action": "on"})
+        (self.root / "nogizaka" / "group-7" / "media" / "1_file.jpg").unlink()
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(server.QQ_ANSWERS, "folder", Path(folder).resolve() / "qq-files"),
+            patch.object(server.ORGANIZER, "media", return_value=(b"from the site", "image/jpeg")),
+        ):
+            part = self.command("今天 照片")[0]
+            self.assertRegex(part["url"], r"^/qq-file/[0-9a-f]{32}\.jpg$")
+            self.assertEqual(self.request("GET", part["url"]), b"from the site")
+            self.request("GET", "/qq-file/" + "0" * 32 + ".jpg", status=404)
 
     def test_nothing_is_given_to_a_plugin_that_went_away(self):
         self.command("订阅")

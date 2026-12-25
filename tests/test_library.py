@@ -533,7 +533,7 @@ class LibraryEndpointTests(LibraryCase):
         self.save(self.archive(2, name="佐倉 ひより"), 2, moment(hours=1))
         members = self.json("/api/library")["members"]
         self.assertEqual(sorted(item["roman"] for item in members), ["", "Kawasaki Sakura"])
-        self.assertEqual(server.newest_for_qq("川崎")[0]["kind"], "text")
+        self.assertEqual(server.QQ_ANSWERS.answer("x", "最新 川崎")[0]["kind"], "text")
 
     def test_both_accounts_stay_available(self):
         self.session.connect("n", [], "nogizaka")

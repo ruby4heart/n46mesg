@@ -251,7 +251,7 @@ class ServerTests(unittest.TestCase):
         with patch.object(server, "get_blog_manager", lambda: manager):
             self.assertEqual(server.news_dates("nogizaka", day, [item]), [other])
             self.assertIn("official", server.upcoming("nogizaka", day, day)[0])
-            self.assertNotIn("ミーグリ", server.schedule_for_qq()[0]["text"])
+            self.assertNotIn("ミーグリ", server.QQ_ANSWERS.answer("x", "日程")[0]["text"])
             self.apply()
             self.assertEqual(server.upcoming("nogizaka", day, day), [other])
 

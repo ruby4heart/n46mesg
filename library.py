@@ -730,6 +730,28 @@ class MessageLibrary:
                 },
             }
 
+    def chosen(
+        self, members: Iterable[dict[str, Any]], first: str = "", last: str = "", *,
+        kinds: Iterable[str] = (), text: str = "", limit: int = 1,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """The newest messages of some members that fit, the earliest first, and how many there are."""
+        wanted, needle = set(kinds), text.casefold()
+        names = {(member["service_id"], member["group_id"]): member["name"] for member in members}
+        with self.lock:
+            found = [
+                (archive, message, day)
+                for service in {service for service, _ in names}
+                for archive, message, day in self._between(service, 0, first, last or "9999")
+                if (service, archive.group_id) in names
+                and (not wanted or archive.kinds[message["id"]] in wanted)
+                and (not needle or archive.contains(message, needle))
+            ]
+            found.sort(key=lambda item: message_sort_key(item[1]))
+            return [
+                self._payload(archive, message) | {"day": day, "name": names[archive.service_id, archive.group_id]}
+                for archive, message, day in found[-limit:]
+            ], len(found)
+
     def media_between(
         self, service_id: str, group_id: int, first: str, last: str
     ) -> list[dict[str, Any]]:

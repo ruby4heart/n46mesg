@@ -767,9 +767,10 @@ class OrganizerEndpointTests(PhotoCase):
 
     def test_the_newest_message_for_qq_may_be_a_compact_one(self):
         with patch.object(server, "QQ_BOT", SimpleNamespace(send_media=True)):
-            parts = server.newest_for_qq("成员1")
-        self.assertEqual([part["kind"] for part in parts], ["text"])
+            parts = server.QQ_ANSWERS.answer("x", "最新 成员1")
+        self.assertEqual([part["kind"] for part in parts], ["text", "video"])
         self.assertIn("message 4", parts[0]["text"])
+        self.assertTrue(Path(parts[1]["path"]).is_file())  # it was not on this computer
 
 
 class ShrinkTests(unittest.TestCase):

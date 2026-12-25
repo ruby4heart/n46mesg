@@ -75,6 +75,7 @@ from meets import Meets, is_meeting, short_event, split_talk, worth_telling
 from moving import Mover, left_behind, note
 from photo_folder import PhotoFolder
 from portraits import Portraits
+from qq_answers import QqAnswers, article_text
 from qq_bot import PLUGIN_NAME, QqBotQueue, message_parts, plugin_archive
 from qq_link import QqLink, chosen_address, in_words, split_address
 from reminders import Reminders, due_text
@@ -130,7 +131,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.17.2"
+APP_VERSION = "1.18.0"
 MENDED = mending.mend(ROOT)  # before anything below opens its files
 KEEPER = mending.Keeper(ROOT)
 DOWNLOAD_ROOT = ROOT / "downloads"
@@ -4316,18 +4317,9 @@ def queue_for_qq(service_id: str, group: dict[str, Any], message: dict[str, Any]
 
 
 def article_parts(article: dict[str, Any], *, media: bool) -> list[dict[str, str]]:
-    """An article the way it appears in QQ, where robots must not send links."""
-    group = SITE_SERVICES[article["service"]]
-    what = article["member_name"] if article["kind"] == "blog" else article["category_name"]
-    title = article["title_zh"] or article["title"]
-    body = re.sub(r"\s*\[IMAGE_\d+\]\s*", "\n\n", article["translation"] or article["body"]).strip()
-    body = re.sub(r"https?://\S+", "", re.sub(r"\n{3,}", "\n\n", body))
-    if len(body) > QQ_ARTICLE_LENGTH:
-        body = f"{body[:QQ_ARTICLE_LENGTH].rstrip()}…\n（全文在电脑上的程序里）"
-    kind = "Blog" if article["kind"] == "blog" else "新闻"
-    text = f"【{group} {kind} · {what}】\n{title}\n\n{body}".strip()
+    """A new article, with its first picture if there is one on this computer."""
+    parts = message_parts(article_text(article, QQ_ARTICLE_LENGTH), None, "text")
     picture = get_blog_manager().kept_picture(article["entry_id"]) if media else None
-    parts = message_parts(text, None, "text")
     if picture:
         parts.append({"kind": "photo", "text": "", "path": str(picture)})
     return parts
@@ -4347,97 +4339,6 @@ def queue_article_for_qq(article: dict[str, Any]) -> None:
     )
 
 
-def newest_blog_for_qq(name: str) -> list[dict[str, str]]:
-    manager = get_blog_manager()
-    for source in ("nogizaka:blog", "hinatazaka:blog"):
-        for author in manager.authors(source):
-            if plain_name(name) in plain_name(author["name"]):
-                found = manager.page(source, member=author["name"], limit=1)["articles"]
-                return article_parts(manager.detail(found[0]["entry_id"]), media=QQ_BOT.send_media)
-    newest = sorted(
-        (item for source in ("nogizaka:blog", "hinatazaka:blog") for item in manager.page(source, limit=1)["articles"]),
-        key=lambda item: item["published_at"],
-    )
-    if not newest:
-        return message_parts("电脑上还没有接收到博客。", None, "text")
-    if name:
-        return message_parts(f"最近没有“{name}”的博客。", None, "text")
-    return article_parts(manager.detail(newest[-1]["entry_id"]), media=QQ_BOT.send_media)
-
-
-def newest_news_for_qq(name: str) -> list[dict[str, str]]:
-    """The latest titles, or those about a member."""
-    manager = get_blog_manager()
-    found = sorted(
-        (item for service in SITE_SERVICES for item in manager.page(f"{service}:news", query=name, limit=8)["articles"]),
-        key=lambda item: item["published_at"], reverse=True,
-    )[:8]
-    if not found:
-        return message_parts(f"最近没有关于“{name}”的新闻。" if name else "电脑上还没有接收到新闻。", None, "text")
-    lines = [
-        f"{int(item['day'][5:7])}/{int(item['day'][8:])} {SITE_SERVICES[item['service']][:-2]} · {item['title_zh'] or item['title']}"
-        for item in found
-    ]
-    return message_parts("\n".join(["最近的官方新闻", *lines]), None, "text")
-
-
-def schedule_for_qq(name: str = "") -> list[dict[str, str]]:
-    """What the next two weeks bring: for one member, or whatever is worth knowing."""
-    today = japan_day(format_timestamp(datetime.now(timezone.utc)))
-    until = f"{date.fromisoformat(today) + timedelta(days=14):%Y-%m-%d}"
-    now, wanted = f"{datetime.now(JAPAN):%Y-%m-%d %H:%M}", plain_name(name)
-    lines: dict[tuple[str, str], str] = {}
-    for service in SITE_SERVICES:
-        if wanted:
-            found = [
-                {"day": item["day"], "time": item["time"], "official": item}
-                for item in SCHEDULE.items(service, today, until)
-                if wanted in plain_name("".join(item["members"]) + item["title"])
-                and (not item["time"] or f"{item['day']} {item['time']}" >= now)
-            ]
-        else:
-            # What the ticket shop says is for the user alone.
-            found = [item for item in upcoming(service, today, until) if "signup" not in (item.get("official") or {})]
-        for item in found:
-            official = item.get("official")
-            title = " ".join(part for part in (official["where"], official["title"]) if part) if official else (
-                item["article"]["title_zh"] or item["article"]["title"]
-            )
-            entry = official["id"] if official else item["article"]["entry_id"]
-            people = "、".join(official["members"][:3]) if official and not wanted else ""
-            when = f"{int(item['day'][5:7])}/{int(item['day'][8:])}{' ' + item['time'] if item['time'] else ''}"
-            what = f"{when}{' 截止' if item.get('deadline') else ''} · {title if len(title) <= 40 else title[:39] + '…'}"
-            lines.setdefault((item["day"] + (item["time"] or "99"), entry), what + (f"（{people}）" if people else ""))
-    if not lines:
-        return message_parts(f"两周内没有找到{'“' + name + '”的' if name else ''}日程。", None, "text")
-    shown = [lines[key] for key in sorted(lines)]
-    more = [f"还有 {len(shown) - 15} 条，在电脑上的程序里"] if len(shown) > 15 else []
-    return message_parts("\n".join(["接下来两周（日本时间）", *shown[:15], *more]), None, "text")
-
-
-def newest_for_qq(name: str) -> list[dict[str, str]]:
-    """The newest message of a member whose name contains these characters."""
-    try:
-        return find_newest_for_qq(name)
-    finally:
-        LIBRARY.release()
-
-
-def find_newest_for_qq(name: str) -> list[dict[str, str]]:
-    wanted = plain_name(name)
-    members = [item for item in LIBRARY.overview({})["members"] if item["latest"]]
-    if not members:
-        return message_parts("电脑上还没有接收到任何消息。", None, "text")
-    found = [item for item in members if wanted in plain_name(item["name"])]
-    if not found:
-        names = "、".join(item["name"] for item in members)
-        return message_parts(f"没有找到“{name}”。可以查询：{names}", None, "text")
-    item = found[0]
-    _, message = LIBRARY.find(item["service_id"], item["group_id"], item["latest"]["id"])
-    group = {"id": item["group_id"], "name": item["name"]}
-    return qq_parts(item["service_id"], group, message, media=QQ_BOT.send_media)
-
-
 def qq_status_text() -> str:
     status = get_background_watcher().status()
     lines = ["接收新消息：" + ("运行中" if status.get("running") else "已停止")]
@@ -4452,14 +4353,19 @@ def qq_status_text() -> str:
 
 
 QQ_ARTICLE_LENGTH = 700
-QQ_HELP = (
-    "/坂道 最新　　　　最新一条消息\n"
-    "/坂道 最新 名字　　这位成员的最新消息\n"
-    "/坂道 博客 名字　　最新一篇博客，名字可以不写\n"
-    "/坂道 新闻 名字　　最近的官方新闻，名字可以不写\n"
-    "/坂道 日程 名字　　最近的节目、演出和截止，名字可以不写\n"
-    "/坂道 状态　　　　接收是否正常\n"
-    "/坂道 订阅　　　　把新消息发到这里"
+
+
+QQ_ANSWERS = QqAnswers(
+    library=lambda: LIBRARY,
+    organizer=lambda: ORGANIZER,
+    articles=lambda: get_blog_manager(),  # looked up each time, like the others
+    schedule=lambda: SCHEDULE,
+    upcoming=upcoming,
+    write=telegram_message_text,
+    status=qq_status_text,
+    with_media=lambda: QQ_BOT.send_media,
+    receiving=lambda: WATCHER is not None and bool(WATCHER.status().get("running")),
+    folder=ROOT / "state" / "qq-files",
 )
 
 
@@ -4491,25 +4397,31 @@ def qq_command(body: dict[str, Any]) -> list[dict[str, str]]:
         return message_parts("还在等待允许，请到电脑程序的“设置 → 转发 → QQ”里确认。", None, "text")
     if chat["state"] == "off":
         return message_parts("这里的推送已在电脑上的程序里暂停。", None, "text")
-    if command in {"最新", "最近"}:
-        return newest_for_qq(argument)
-    if command in {"博客", "blog", "Blog"}:
-        return newest_blog_for_qq(argument)
-    if command == "新闻":
-        return newest_news_for_qq(argument)
-    if command == "日程":
-        return schedule_for_qq(argument)
-    if command == "状态":
-        return message_parts(qq_status_text(), None, "text")
-    return message_parts(QQ_HELP, None, "text")
+    return QQ_ANSWERS.answer(umo, str(body.get("text") or ""))
+
+
+OFFERED: dict[str, Path] = {}  # the files the plugin on another machine may ask for, and no others
+MOST_OFFERED = 500
+
+
+def offer(url: str, path: Path) -> str:
+    OFFERED.pop(url, None)
+    OFFERED[url] = path
+    while len(OFFERED) > MOST_OFFERED:
+        OFFERED.pop(next(iter(OFFERED)), None)
+    return url
 
 
 def for_qq_plugin(part: dict[str, Any]) -> dict[str, Any]:
     """Add an address, for an AstrBot that cannot open the file itself (Docker)."""
-    if part.get("path"):
-        relative = Path(part["path"]).resolve().relative_to(DOWNLOAD_ROOT.resolve())
+    if not part.get("path"):
+        return part | {"url": ""}
+    path = Path(part["path"]).resolve()
+    if path.is_relative_to(DOWNLOAD_ROOT.resolve()):
+        relative = path.relative_to(DOWNLOAD_ROOT.resolve())
         return part | {"url": "/archive/" + "/".join(quote(item) for item in relative.parts)}
-    return part | {"url": ""}
+    # Only fetched for this answer; its name cannot be guessed.
+    return part | {"url": offer(f"/qq-file/{quote(path.name)}", path)}
 
 
 def handle_qq_plugin(action: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -4526,18 +4438,11 @@ def handle_qq_plugin(action: str, body: dict[str, Any]) -> dict[str, Any]:
     raise DownloadError("不支持的操作")
 
 
-OFFERED: dict[str, Path] = {}  # the files the plugin on another machine may ask for, and no others
-MOST_OFFERED = 500
-
-
 def for_remote_plugin(part: dict[str, Any]) -> dict[str, Any]:
     """Where a file lies on this computer is nobody's business there."""
     offered = for_qq_plugin(part)
     if part.get("path"):
-        OFFERED.pop(offered["url"], None)
-        OFFERED[offered["url"]] = Path(part["path"])
-        while len(OFFERED) > MOST_OFFERED:
-            OFFERED.pop(next(iter(OFFERED)), None)
+        offer(offered["url"], Path(part["path"]))
     return offered | {"path": ""}
 
 
@@ -5069,6 +4974,8 @@ class Handler(BaseHTTPRequestHandler):
                 params = parse_qs(parsed.query)
                 url = params.get("url", [""])[0]
                 self._proxy_media(url)
+            elif parsed.path.startswith("/qq-file/") and parsed.path in OFFERED:
+                self._send_file(OFFERED[parsed.path])
             elif parsed.path.startswith("/archive/"):
                 self._send_file(safe_archive_path(parsed.path.removeprefix("/archive/")))
             else:

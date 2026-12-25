@@ -394,8 +394,7 @@ class NoticeTests(SiteCase):
 
 class QqCommandTests(SiteCase):
     def answer(self, command, argument=""):
-        function = {"博客": server.newest_blog_for_qq, "新闻": server.newest_news_for_qq}[command]
-        return "\n".join(part["text"] for part in function(argument))
+        return "\n".join(part["text"] for part in server.QQ_ANSWERS.answer("x", f"{command} {argument}"))
 
     def test_the_newest_blog(self):
         self.assertIn("タイトル1", self.answer("博客"))
@@ -407,19 +406,19 @@ class QqCommandTests(SiteCase):
         self.assertNotIn("グッズ12", self.answer("新闻", "久保"))
 
     def test_the_schedule(self):
-        answer = "\n".join(part["text"] for part in server.schedule_for_qq())
+        answer = self.answer("日程")
         self.assertIn("23:59 截止 · 久保史緒里 出演11", answer)
 
     def test_the_schedule_of_one_member(self):
         self.announce_officially()
         self.announce_officially(id="nogizaka:8", title="別の番組", members=["山下 瑞月"])
-        both = "\n".join(part["text"] for part in server.schedule_for_qq())
+        both = self.answer("日程")
         self.assertIn("23:59 · TBS CDTV（久保 史緒里）", both)
         self.assertNotIn("別の番組", both)
-        one = "\n".join(part["text"] for part in server.schedule_for_qq("山下"))
+        one = self.answer("日程", "山下")
         self.assertIn("TBS 別の番組", one)
         self.assertNotIn("CDTV", one)
-        self.assertIn("没有找到", server.schedule_for_qq("山田")[0]["text"])
+        self.assertIn("没有找到", self.answer("日程", "山田"))
 
     def test_robots_must_not_send_links(self):
         found = self.manager.detail("blog-1") | {"body": "詳細 https://example.test/a をご覧ください"}
