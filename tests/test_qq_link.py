@@ -365,6 +365,21 @@ class WholeWayTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
         self.addCleanup(self.link.stop)
 
+    def test_trying_again_does_not_wait_for_the_end_of_the_pause(self):
+        with socket.create_server(("127.0.0.1", 0)) as free:
+            port = free.getsockname()[1]
+        with patch.object(qq_link, "PAUSES", (60,)):
+            server.change_qq_settings({"remote": True, "address": f"127.0.0.1:{port}"})
+            until(lambda: self.link.problem, "the problem")
+            there = Server(self.root / "astrbot", server.QQ_BOT.secret, port)
+            self.addCleanup(there.stop)
+            time.sleep(0.3)
+            self.assertFalse(self.link.connected)
+            self.assertFalse(server.change_qq_settings({"send_media": True})["reached"])
+            server.change_qq_settings({"again": True})
+            until(lambda: self.link.connected, "connected", 5)
+            self.assertEqual(server.qq_status()["link_problem"], "")
+
     def test_from_the_settings_to_the_delivery(self):
         with self.assertRaises(DownloadError):
             server.change_qq_settings({"remote": True}) and server.saved_qq_plugin()

@@ -4596,6 +4596,7 @@ def change_qq_settings(body: dict[str, Any]) -> dict[str, Any]:
         QQ_BOT.keep_setting("remote", "1" if body["remote"] is True else "0")
     if "address" in body or "remote" in body:
         QQ_LINK.use(qq_place())
+    if "address" in body or "remote" in body or body.get("again") is True:
         QQ_LINK.try_now()
     if "send_media" in body:
         QQ_BOT.set_send_media(body["send_media"] is True)

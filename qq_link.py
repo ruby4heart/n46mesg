@@ -243,8 +243,10 @@ class QqLink:
             self.wake.set()
 
     def try_now(self) -> None:
-        """Without waiting for the end of a pause."""
-        self.wake.set()
+        """Without waiting for the end of a pause; what was wrong before no longer counts."""
+        with self.lock:
+            self.problem = ""
+            self.wake.set()
 
     # -- connections -------------------------------------------------------
 

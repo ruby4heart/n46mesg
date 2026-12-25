@@ -106,14 +106,31 @@ function drawQqPlace(data) {
 }
 
 /* Soon after a change there is more to say; the page itself looks less often. */
-async function changeQqPlace(values) {
-  await changeQq(values);
-  if (!set.qq.connected) $("qqGuide").open = true; // the plugin has to be installed again
-  for (const wait of [700, 1500, 3000, 5000]) {
+async function followQq(settled = () => false) {
+  for (const wait of [700, 1500, 3000, 5000, 3000]) {
     await new Promise((resolve) => { window.setTimeout(resolve, wait); });
     if (app.page !== "settings" || !set.qq.remote || set.qq.connected) return;
     await localApi("/api/qq").then((data) => { renderQq(data); drawSettingsList(); }).catch(() => {});
+    if (settled()) return;
   }
+}
+
+async function changeQqPlace(values) {
+  await changeQq(values);
+  if (!set.qq.connected) $("qqGuide").open = true; // the plugin has to be installed again
+  await followQq();
+}
+
+async function retryQq() {
+  $("qqRetry").disabled = true;
+  await changeQq({ again: true });
+  /* The same answer may be back at once; without this a click would seem to do nothing. */
+  $("qqState").textContent = "正在重新连接…";
+  $("qqState").dataset.tone = "";
+  qqShown = "";
+  await followQq(() => Boolean(set.qq.link_problem));
+  $("qqRetry").disabled = false;
+  if (set.qq.connected) toast("已连接服务器");
 }
 
 function renderQq(data) {
@@ -126,6 +143,7 @@ function renderQq(data) {
   drawQqPlace(data);
   $("qqState").textContent = text;
   $("qqState").dataset.tone = tone;
+  $("qqRetry").hidden = !data.remote || !data.address || data.connected;
   if ((!data.chats.length || (data.remote && !data.address)) && !$("qqGuide").dataset.seen) $("qqGuide").open = true;
   $("qqGuide").dataset.seen = "1";
   $("qqMediaSwitch").checked = data.send_media;
@@ -153,5 +171,6 @@ function connectQq() {
     if (where && (where === "remote") !== set.qq?.remote) void changeQqPlace({ remote: where === "remote" });
   });
   $("qqAddress").addEventListener("change", () => void changeQqPlace({ address: $("qqAddress").value }));
+  $("qqRetry").addEventListener("click", () => void retryQq());
   $("qqMediaSwitch").addEventListener("change", (event) => void changeQq({ send_media: event.target.checked }));
 }
