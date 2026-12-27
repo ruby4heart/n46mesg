@@ -17,6 +17,7 @@ from nogizaka_downloader import DownloadError
 
 GROUP = "qqbot:GroupMessage:G1"
 OTHER = "qqbot:GroupMessage:G2"
+PRIVATE = "qqbot:FriendMessage:U1"
 PLUGIN = {"version": "1.0.0", "robots": [{"id": "qqbot", "name": "qq_official"}]}
 NOON = datetime(2026, 12, 23, 12, tzinfo=qq_bot.CHINA_STANDARD_TIME).timestamp()
 HOUR = 3600
@@ -106,6 +107,35 @@ class QueueTests(unittest.TestCase):
         self.now += qq_bot.PERMISSION_RETRY_SECONDS + 1
         self.queue.finish(self.next()["id"], ok=True)
         self.assertEqual(self.queue.chat(GROUP)["problem"], "")
+
+    def test_a_refused_private_chat_is_told_what_helps_there(self):
+        self.subscribe(PRIVATE)
+        self.send()
+        first = self.next()["id"]
+        for error, hint in (
+            ("主动消息发送失败，无权限", "允许主动发送"),
+            ("用户拒收消息", "允许主动发送"),
+            ("40054013", "允许主动发送"),
+            ("无好友关系", "加机器人为好友"),
+        ):
+            with self.subTest(error):
+                self.queue.finish(first, ok=False, error=error)
+                chat = self.queue.chat(PRIVATE)
+                self.assertIn(hint, chat["problem"])
+                self.assertNotIn("群", chat["problem"])
+                self.now += qq_bot.PERMISSION_RETRY_SECONDS - 1
+                self.assertIsNone(self.next())
+                self.now += 2
+                self.assertEqual(self.next()["id"], first)  # nothing is lost meanwhile
+        # Whoever has changed it in QQ need not wait.
+        self.queue.finish(first, ok=False, error="用户拒收消息")
+        self.queue.change_chat(PRIVATE, "test")
+        self.assertEqual((self.next()["id"], self.queue.chat(PRIVATE)["problem"]), (first, ""))
+
+    def test_too_many_messages_are_no_question_of_permission(self):
+        for umo in (GROUP, PRIVATE):
+            for error in ("主动消息发送超过频控限制", "40034100 主动消息发送超过频控限制"):
+                self.assertEqual(qq_bot.refusal(umo, error), "")
 
     def test_night_is_waited_out_by_official_robots_only(self):
         self.now = NOON + 14 * HOUR  # two in the morning

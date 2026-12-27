@@ -40,10 +40,20 @@ MENU_VERSION = (1, 2)  # of the plugin, which passes on questions to a robot sin
 ROBOT_SECONDS = 25
 NIGHT_HOURS = 6  # official robots may not start a conversation before 6:00
 
-NO_PERMISSION = re.compile(r"4003410[05]|40034035|主动消息.*无权限|无权限.*主动消息")
-PERMISSION_HINT = (
+# AstrBot passes on the words of QQ, mostly without the number.
+NO_PERMISSION = re.compile(r"40034105|40034035|主动消息.*无权限|无权限.*主动消息")
+REFUSED_BY_USER = re.compile(r"40054013|拒收")
+NO_FRIEND = re.compile(r"40054004|无好友关系")
+GROUP_HINT = (
     "QQ 不允许机器人主动发言。请群主在手机 QQ 的群机器人设置里打开"
     "“机器人主动在群聊内发言”，程序每半小时会自动重试"
+)
+PRIVATE_HINT = (
+    "QQ 没有让机器人主动发私信。请在收消息的 QQ 上打开这个机器人的“允许主动发送”，"
+    "程序每半小时会自动重试"
+)
+FRIEND_HINT = (
+    "机器人和这个 QQ 还不是好友。请在收消息的 QQ 上加机器人为好友，程序每半小时会自动重试"
 )
 NIGHT_HINT = "QQ 官方机器人在 0 点到 6 点之间不能主动发消息，6 点后自动补发"
 
@@ -104,6 +114,19 @@ def message_parts(text: str, media: Path | None, kind: str) -> list[dict[str, st
         caption = parts[0]["text"] if parts else ""
         return [{"kind": "photo", "text": caption, "path": str(media)}]
     return [*parts, {"kind": kind, "text": "", "path": str(media)}]
+
+
+def refusal(umo: str, error: str) -> str:
+    """What to do about a message that QQ does not let through, or nothing."""
+    if is_private(umo):
+        if NO_FRIEND.search(error):
+            return FRIEND_HINT
+        return PRIVATE_HINT if NO_PERMISSION.search(error) or REFUSED_BY_USER.search(error) else ""
+    return GROUP_HINT if NO_PERMISSION.search(error) else ""
+
+
+def is_private(umo: str) -> bool:
+    return ":FriendMessage:" in umo
 
 
 def night_end(now: float) -> float:
@@ -205,7 +228,7 @@ class QqBotQueue:
             pending = db.execute("SELECT COUNT(*) FROM chats WHERE state = 'pending'").fetchone()[0]
             if pending >= MAX_PENDING_CHATS:
                 raise DownloadError("等待允许的会话太多了，请先在程序里处理")
-            kind = "QQ 私聊" if ":FriendMessage:" in umo else "QQ 群"
+            kind = "QQ 私聊" if is_private(umo) else "QQ 群"
             db.execute(
                 "INSERT INTO chats (umo, label, platform, scene, state, created)"
                 " VALUES (?, ?, ?, ?, 'pending', ?)",
@@ -421,8 +444,8 @@ class QqBotQueue:
                 status, error, problem = "sent", "", ""
             elif uncertain:
                 status, problem = "uncertain", ""
-            elif NO_PERMISSION.search(error):
-                hold, problem = now + PERMISSION_RETRY_SECONDS, PERMISSION_HINT
+            elif hint := refusal(job["umo"], error):
+                hold, problem = now + PERMISSION_RETRY_SECONDS, hint
             elif official and night_end(now):
                 hold, problem = night_end(now), NIGHT_HINT
             else:
