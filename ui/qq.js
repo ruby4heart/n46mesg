@@ -137,12 +137,12 @@ function drawQqCopy(data) {
   $("qqCopy").querySelectorAll("button").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.copy === data.copy.mode)));
 }
 
-/* While something is on its way the page follows it, as long as it is open. */
+/* While something is on its way, or a newer plugin is still missing, the open page follows it. */
 let qqCopyWatch = 0;
 
 function followQqCopy({ copy, connected, remote }) {
   window.clearTimeout(qqCopyWatch);
-  if (!remote || !connected || copy.mode === "off" || copy.outdated_plugin || (copy.finished && copy.has === copy.mode && !copy.problem)) return;
+  if (!remote || !connected || copy.mode === "off" || (copy.finished && copy.has === copy.mode && !copy.problem)) return;
   qqCopyWatch = window.setTimeout(async () => {
     if (app.page !== "settings") return;
     if (document.hidden) return followQqCopy(set.qq);
