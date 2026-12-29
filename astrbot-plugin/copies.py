@@ -97,7 +97,12 @@ class Copy:
         return kept.KeptArticles(self.kept, self.reader.newer)
 
     def _known(self, source: str, first: str, last: str) -> set[str]:
-        return self._articles().ids(source, first, last) if self.kept else set()
+        if not self.kept:
+            return set()
+        try:
+            return self._articles().ids(source, first, last)
+        finally:
+            self.kept.release()
 
     def _looked(self) -> None:
         """The feeds were read; the program may want to know how that went."""

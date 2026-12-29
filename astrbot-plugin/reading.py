@@ -45,6 +45,7 @@ class Reader:
         self.task: asyncio.Task | None = None
         self.tried = float("-inf")
         self.tries: dict[str, tuple[int, float]] = {}
+        self.one = asyncio.Lock()  # for whoever changes what was found
 
     # -- what is kept ------------------------------------------------------------
 
@@ -131,18 +132,24 @@ class Reader:
         finally:
             workers.shutdown(wait=False, cancel_futures=True)
         problems = []
-        for (source, _), result in zip(feeds, results):
-            if isinstance(result, BaseException):
-                problems.append(str(result) or type(result).__name__)
-                continue
-            self.read[source] = time.time()
-            if result:
-                self._take(source, result["entries"])
+        async with self.one:
+            found, read = dict(self.found), {}
+            for (source, _), result in zip(feeds, results):
+                if isinstance(result, BaseException):
+                    problems.append(str(result) or type(result).__name__)
+                    continue
+                read[source] = time.time()
+                if result:
+                    found[source] = self._merged(source, found.get(source) or {}, result["entries"])
+            try:
+                await self._keep(found, read)
+            except Exception as exc:
+                self.answers = {}  # or a feed that has not changed would not be looked at again
+                problems.append(f"存下的内容读不出来，{exc or type(exc).__name__}")
         problem = "；".join(dict.fromkeys(problems))
         if problem and problem != self.problem:
             logger.warning(f"没能读到博客和新闻，过一会儿再试：{problem}")
         self.problem = problem
-        await self.tidy()
         self.looked()
 
     def _read(self, url: str) -> dict | None:
@@ -153,8 +160,9 @@ class Reader:
         except Exception as exc:
             raise BlogRssError(f"RSS 内容无法读取：{type(exc).__name__}") from exc
 
-    def _take(self, source: str, entries: list[dict]) -> None:
-        rows = dict(self.found.get(source) or {})
+    @staticmethod
+    def _merged(source: str, rows: dict[str, dict], entries: list[dict]) -> dict[str, dict]:
+        rows = dict(rows)
         number = max((row["number"] for row in rows.values()), default=LATER)
         for entry in reversed(entries):  # so that a later one has a higher number
             before = rows.get(entry["id"])
@@ -171,21 +179,28 @@ class Reader:
                 "category_name": category, "body": entry_text(entry), "translation": "",
                 "pictures": [picture_address(picture) for picture in entry["images"]],
             }
-        self.found = self.found | {source: rows}
+        return rows
 
     async def tidy(self) -> None:
-        """What has come with the copy need not be kept here as well."""
-        for source in list(self.found):
-            newest = self.newer(source)[:MOST_ROWS]
+        """A newer copy has come, and with it what need not be kept here any more."""
+        async with self.one:
+            await self._keep(self.found, {})
+
+    async def _keep(self, found: dict[str, dict[str, dict]], read: dict[str, float]) -> None:
+        """Only what the copy does not have; until that is known nobody may take an article for a new one."""
+        new = {}
+        for source, rows in found.items():
+            newest = newest_first(rows)[:MOST_ROWS]
             known = await asyncio.to_thread(self.known, source, *map(day, (newest[-1], newest[0]))) if newest else set()
-            if source in self.found:
-                self.found = self.found | {source: {row["id"]: row for row in newest if row["id"] not in known}}
+            new[source] = {row["id"]: row for row in newest if row["id"] not in known}
+        sources = self.sources()  # which may have changed in the meantime
+        self.found = {source: rows for source, rows in new.items() if source in sources}
+        self.read = {source: at for source, at in (self.read | read).items() if source in sources}
         self._save()
 
     def newer(self, source: str) -> list[dict]:
         """The articles the copy does not have, the newest first."""
-        rows = list((self.found.get(source) or {}).values())
-        return sorted(rows, key=lambda row: (row["at"], row["number"]), reverse=True)
+        return newest_first(self.found.get(source) or {})
 
     # -- passing on --------------------------------------------------------------
 
@@ -231,6 +246,10 @@ class Reader:
                 if value := self.sent.get(f"{item['umo']} {item['article']}"):
                     value[1] = True
             self._save()
+
+
+def newest_first(rows: dict[str, dict]) -> list[dict]:
+    return sorted(rows.values(), key=lambda row: (row["at"], row["number"]), reverse=True)
 
 
 def day(row: dict) -> str:

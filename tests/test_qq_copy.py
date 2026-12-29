@@ -739,6 +739,31 @@ class FeedTests(PluginCase):
         self.read()
         self.assertEqual(self.there.report()["feeds"], {"reads": True, "problem": ""})
 
+    def test_nothing_seems_new_before_it_was_compared(self):
+        """The feeds hold what the program has sent long ago."""
+        reader, known, gone = self.there.reader, self.there.reader.known, []
+
+        def slowly(*values):
+            gone.append(self.next())
+            return known(*values)
+
+        self.plan["forward"].remove("nogizaka:news")
+        self.sync()
+        with patch.object(reader, "known", slowly):
+            self.read()
+        self.assertEqual(gone, [None, None])
+
+    def test_a_copy_that_cannot_be_read(self):
+        self.publish(article(23, title="三"))
+        with patch.object(self.there.reader, "known", side_effect=ValueError("damaged")), self.assertLogs("astrbot-test", "WARNING"):
+            self.read()
+        self.assertIn("damaged", self.reported["feeds"]["problem"])
+        self.assertIsNone(self.next())
+        self.read()  # the feed has not changed since, and still nothing is lost
+        self.assertEqual(self.reported["feeds"]["problem"], "")
+        self.assertEqual(self.next()[2], "blog-23")
+        self.assertIsNone(self.next(ready=lambda umo: False))
+
     def test_how_often_the_feeds_are_read(self):
         reader, clock = self.there.reader, [10_000.0]
 

@@ -161,7 +161,12 @@ class SakamichiMessage(Star):
         if not found:
             return
         umo, scene, article = found
-        parts = await asyncio.to_thread(self.copy.new_article, article)
+        try:
+            parts = await asyncio.to_thread(self.copy.new_article, article)
+        except Exception as exc:
+            logger.warning(f"有一篇文章没能转发，过一会儿再试：{type(exc).__name__}: {exc}")
+            reader.failed(umo, article)
+            return
         reader.mark(umo, article, told=False)
         for number, part in enumerate(parts):
             result = await self._run(part | {"id": 0, "umo": umo, "scene": scene})
