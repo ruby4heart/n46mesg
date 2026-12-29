@@ -120,7 +120,9 @@ class Copy:
             return
         self.newest = news["stamp"]
         if self.newest:
-            self.reader.heard(news.get("feeds") or {})
+            # Without a plan, but with its mark, it is still the one that is here.
+            if not news.get("plan") or news["plan"] != self.reader.plan_mark:
+                self.reader.heard(news.get("feeds") or {}, news.get("plan") or "")
         busy = self.task is not None and not self.task.done()
         if not self.newest:
             await self.stop()

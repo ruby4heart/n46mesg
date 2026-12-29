@@ -25,7 +25,7 @@ from .answering.basics import night_end
 from .copies import Copy
 from .link import Link, NotHere
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 NAME = "astrbot_plugin_sakamichimsg"
 OFFICIAL = {"qq_official", "qq_official_webhook"}
 MENU_ROUTES = re.compile(r"/v2/(menu|panels(/[\w-]+)?(\?[\w=&%.-]+)?)", re.ASCII)
@@ -35,9 +35,24 @@ RETRY_SECONDS = 15
 PAUSE_SECONDS = 1.5  # between two messages, so that QQ does not see a flood
 PATIENCE = 4  # with a program that may have been switched off just now
 FEED_PATIENCE = 8  # with the RSS server, when somebody asks for articles
+TRANSLATION_PATIENCE = 20  # and with a new one that is being translated
 GONE_SECONDS = 2 * 60  # without the program, before the feeds are read and passed on from here
 # The program only answers requests addressed to this computer.
 HEADERS = {"Host": "127.0.0.1"}
+
+
+QUICK = re.compile(r"[/／、]*(?:46|坂道)(?=\S)\s*(.+)", re.DOTALL)
+SLASHED = re.compile(r"\s*[/／、]+(?:46|坂道)")
+
+
+class TypedQuickly(filter.CustomFilter):
+    """/46最新 without the space, but not every "46个"."""
+
+    def filter(self, event: AstrMessageEvent, cfg: AstrBotConfig) -> bool:
+        written = getattr(event.message_obj, "message_str", "") or ""
+        return bool(
+            event.is_at_or_wake_command and SLASHED.match(written) and QUICK.fullmatch(event.message_str.strip())
+        )
 
 
 class Unconfirmed(Exception):
@@ -155,6 +170,7 @@ class SakamichiMessage(Star):
         """The program is away: a new blog or a news item goes to a chat from here."""
         reader = self.copy.reader
         reader.look(alone=True)
+        reader.translate()
         robots = {robot["id"]: robot["name"] for robot in self._robots()}
         resting = {robot for robot, name in robots.items() if name in OFFICIAL} if night_end(time.time()) else set()
         found = reader.next(lambda umo: umo.partition(":")[0] in robots.keys() - resting) if self.copy.kept else None
@@ -185,6 +201,7 @@ class SakamichiMessage(Star):
                     await self._wait_for_program()
                 robots, copy = self._robots(), {"copy": self.copy.report()} if self.copy else {}
                 passed_on = self.copy.reader.untold() if self.copy else []
+                translations = self.copy.reader.translations() if self.copy else []
                 answer = await self._call(
                     "next",
                     {
@@ -192,12 +209,12 @@ class SakamichiMessage(Star):
                         "wait": WAIT_SECONDS if robots else 3,
                         "plugin": {"version": VERSION, "robots": robots} | copy,
                         "got": self.got,
-                        "passed_on": passed_on,
+                        "passed_on": passed_on, "translations": translations,
                     },
                 )
                 reachable = True
                 if self.copy:
-                    self.copy.reader.told(passed_on)
+                    self.copy.reader.told(passed_on, translations)
                     await self.copy.heard(answer.get("copy"))
                     self.copy.reader.look(alone=False)
                 if job := answer.get("job"):
@@ -310,12 +327,22 @@ class SakamichiMessage(Star):
 
     # -- commands ------------------------------------------------------------
 
-    # With a slash of its own, in case QQ puts another one in front of the command.
-    @filter.command("坂道", alias={"/坂道", "sakamichi"})
+    # With a slash of its own, in case QQ puts another one in front of the command, or a
+    # Chinese keyboard writes another one that AstrBot does not know.
+    @filter.command("46", alias={"/46", "／46", "、46", "坂道", "/坂道", "sakamichi"})
     async def command(self, event: AstrMessageEvent):
-        """坂道消息：最新、今天、照片、博客、新闻、日程、搜索，加上名字和日期；发“/坂道 帮助”看全部"""
+        """坂道消息：最新、今天、照片、博客、新闻、日程、搜索，加上名字和日期；发“/46 帮助”看全部"""
         words = event.message_str.split(maxsplit=1)
-        text = words[1] if len(words) > 1 else "帮助"
+        async for result in self._answer(event, words[1] if len(words) > 1 else "帮助"):
+            yield result
+
+    @filter.custom_filter(TypedQuickly)
+    async def typed_quickly(self, event: AstrMessageEvent):
+        """同上，不打空格也可以：“/46最新”"""
+        async for result in self._answer(event, QUICK.match(event.message_str)[1]):
+            yield result
+
+    async def _answer(self, event: AstrMessageEvent, text: str):
         platform = self.context.get_platform_inst(event.get_platform_id())
         scenes = getattr(platform, "_session_scene", {})
         group = await event.get_group() if event.get_group_id() else None
@@ -349,7 +376,7 @@ class SakamichiMessage(Star):
         if self.copy:
             try:
                 if self.copy.asks_for(umo, text):
-                    await self.copy.reader.fresh(FEED_PATIENCE)
+                    await self.copy.reader.fresh(FEED_PATIENCE, TRANSLATION_PATIENCE)
                 parts = await asyncio.to_thread(self.copy.answer, umo, text)
             except Exception as exc:
                 logger.warning(f"没能用存下的内容回答：{type(exc).__name__}: {exc}")

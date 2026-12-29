@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Callable
 
-from .basics import DownloadError
+from .basics import COMMAND, DownloadError
 
 
 KINDS = {"photo": "照片", "video": "视频", "audio": "语音"}
@@ -185,7 +185,7 @@ def _span(text: str, today: date, ahead: bool) -> tuple[Span | None, str]:
 
 
 def understand(text: str, today: date) -> Wish:
-    """Read a command without its first word "/坂道"."""
+    """Read a command without its first word "/46"."""
     text = " ".join(text.replace("\u3000", " ").split())
     first, _, rest = text.partition(" ")
     if not rest and first.lower() in COMMANDS:
@@ -196,7 +196,7 @@ def understand(text: str, today: date) -> Wish:
     if first.lower() in SEARCH:
         needle, _, text = rest.partition(" ")
         if not needle:
-            raise DownloadError("要搜索什么？例如：/坂道 搜索 圣诞")
+            raise DownloadError(f"要搜索什么？例如：{COMMAND} 搜索 圣诞")
 
     if number := re.search(rf"第\s*(\d{{1,3}})\s*{_UNIT}", text):
         return Wish("pick", number=int(number[1]))

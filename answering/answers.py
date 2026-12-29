@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .basics import (
+    COMMAND,
     JAPAN,
     SERVICES,
     DownloadError,
@@ -132,7 +133,7 @@ class QqAnswers:
             now, talk["rest"] = parts[:place], parts[place:]
         now = self._fetched(now)
         if talk["rest"]:
-            hint = f"还有{self._how_much(talk['rest'])}，发送“/坂道 更多”接着看"
+            hint = f"还有{self._how_much(talk['rest'])}，发送“{COMMAND} 更多”接着看"
             if len(now) < fits:
                 now.append(_text(hint)[0])
             else:
@@ -213,7 +214,7 @@ class QqAnswers:
         if wish.what == "pick":
             known = self._talk(umo)["articles"]
             if not 0 < wish.number <= len(known):
-                return _text("先发送“/坂道 博客 今天”或“/坂道 新闻”，再用“第 2 篇”选一篇看。")
+                return _text(f"先发送“{COMMAND} 博客 今天”或“{COMMAND} 新闻”，再用“第 2 篇”选一篇看。")
             return self._whole_article(umo, known[wish.number - 1])
         if wish.what == "years":
             return self._years(umo)
@@ -249,15 +250,15 @@ class QqAnswers:
         name = "".join(members[0]["name"].split()) if members else "名字"
         return "\n".join((
             "名字、时间、条数可以随便组合：",
-            f"/坂道 最新 {name} 5",
-            f"/坂道 今天 {name}",
-            f"/坂道 {name} 12-24",
-            "/坂道 照片 昨天（也可以是视频、语音）",
-            "/坂道 博客 今天",
-            f"/坂道 博客 {name} 3篇",
-            "/坂道 新闻 本周",
-            "/坂道 日程 明天",
-            "/坂道 搜索 圣诞",
+            f"{COMMAND} 最新 {name} 5",
+            f"{COMMAND} 今天 {name}",
+            f"{COMMAND} {name} 12-24",
+            f"{COMMAND} 照片 昨天（也可以是视频、语音）",
+            f"{COMMAND} 博客 今天",
+            f"{COMMAND} 博客 {name} 3篇",
+            f"{COMMAND} 新闻 本周",
+            f"{COMMAND} 日程 明天",
+            f"{COMMAND} 搜索 圣诞",
             "",
             "时间可以写：今天、昨天、24号、12-24、2025-12-24、周三、3天、本周、上个月、12-20到12-24（日本时间）",
             "其他：更多、那年今天、成员、状态、订阅",
@@ -424,7 +425,7 @@ class QqAnswers:
             day = japan_clock(item["published_at"]) if one_day else _short_day(item["day"], today)
             who = item["member_name"] if blog else SERVICES[item["service"]][:-2]
             lines.append(f"{number}. {day} {who} · {title if len(title) <= 50 else title[:49] + '…'}")
-        answer = self._give(umo, self._list(head, lines, "看全文：发送“/坂道 第1篇”"), most=1)
+        answer = self._give(umo, self._list(head, lines, f"看全文：发送“{COMMAND} 第1篇”"), most=1)
         self._talk(umo)["articles"] = [item["entry_id"] for item in found]
         return answer
 
@@ -453,7 +454,7 @@ class QqAnswers:
         manager = self.articles()
         article = manager.detail(entry_id)
         name = f" {article['member_name']}" if article["kind"] == "blog" else ""
-        more = f"发送“/坂道 {'博客' if name else '新闻'}{name}”看全文"
+        more = f"发送“{COMMAND} {'博客' if name else '新闻'}{name}”看全文"
         parts = _text(article_text(article, ARTICLE_LENGTH, more=more))
         if self.with_media() and article["pictures"]:
             try:

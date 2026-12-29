@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import io
 import json
 import mimetypes
@@ -70,7 +71,8 @@ from nogizaka_downloader import (
 )
 from organizer import Organizer
 from answering.answers import ARTICLE_LENGTH, QqAnswers, article_text
-from answering.basics import fill_nickname, message_parts, plain_name
+from answering.basics import COMMAND, fill_nickname, message_parts, plain_name
+from answering.names import fan_words_in, names_in, titles_in
 from old_data import OldData, in_use
 from official_schedule import OfficialSchedule, calendar_file, is_told
 from meets import Meets, is_meeting, short_event, split_talk, worth_telling
@@ -96,7 +98,7 @@ from answering.sites import (
 )
 from together import together
 from wallpaper import Wallpaper
-from watcher import BackgroundWatcher, TranslationClient, TranslationSettings, WatchSettings
+from watcher import about_member, BackgroundWatcher, TranslationClient, TranslationSettings, WatchSettings
 from reporting import (
     DailyReportStore,
     ReportDeliveryUncertainError,
@@ -135,7 +137,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.21.0"
+APP_VERSION = "1.22.0"
 MENDED = mending.mend(ROOT)  # before anything below opens its files
 KEEPER = mending.Keeper(ROOT)
 DOWNLOAD_ROOT = ROOT / "downloads"
@@ -903,7 +905,7 @@ def migrate_translation_secrets() -> None:
         write_local_config(raw)
 
 
-TRY_SENTENCE = "今日も一日お疲れさまでした！"
+TRY_SENTENCE = "今日は「乃木坂工事中」の収録でした！お疲れさまでした〜"
 
 
 def saved_translation_key(provider: str) -> str:
@@ -3507,6 +3509,26 @@ def fetch_message_media(url: str) -> tuple[bytes, str]:
 LIBRARY = MessageLibrary(DOWNLOAD_ROOT, ROOT / "state" / "reader.json", fetch_message_media)
 
 
+def names_of_members() -> list[str]:
+    return [name for service in SITE_SERVICES for name in LIBRARY.names(service).values()]
+
+
+def announced_names() -> list[str]:
+    """Programmes, songs and shows, from the official schedule and the headlines of the news."""
+    found = []
+    for service in SITE_SERVICES:
+        for item in reversed(SCHEDULE.items(service)):
+            # With a station in front of it, it is the name of a programme and nothing else.
+            is_name = item["where"] and item["kind"] in {"tv", "radio", "web"} and len(item["title"]) >= 5
+            found += [item["title"]] if is_name else titles_in(item["title"])
+    for title in get_blog_manager().store.headlines():
+        found += titles_in(title)
+    return [name for name in found if not fan_words_in(name, names_in(name))]
+
+
+wording.NAMES.sources += [names_of_members, announced_names]
+
+
 def renew_sign_in(service_id: str) -> None:
     """The site has refused the token; the program can usually get a new one by itself."""
     try:
@@ -4333,7 +4355,15 @@ QQ_ANSWERS = QqAnswers(
 
 
 def qq_command(body: dict[str, Any]) -> list[dict[str, str]]:
-    """Answer to a command that somebody sent to the robot."""
+    """Answer to a command that somebody sent to the robot, with the name it has in that plugin."""
+    name = QQ_BOT.command if QQ_BOT.plugin.get("version") else qq_menu.OLD_COMMAND  # which every plugin knows
+    return [
+        part | {"text": part["text"].replace(f"{COMMAND} ", f"{name} ")} if part.get("text") else part
+        for part in answer_qq_command(body)
+    ]
+
+
+def answer_qq_command(body: dict[str, Any]) -> list[dict[str, str]]:
     umo = str(body.get("umo") or "")
     command, _, argument = str(body.get("text") or "").strip().partition(" ")
     argument = argument.strip()
@@ -4355,7 +4385,7 @@ def qq_command(body: dict[str, Any]) -> list[dict[str, str]]:
         return message_parts(answer, None, "text")
     chat = QQ_BOT.chat(umo)
     if chat is None:
-        return message_parts("这里还没有订阅。请先发送：/坂道 订阅", None, "text")
+        return message_parts(f"这里还没有订阅。请先发送：{COMMAND} 订阅", None, "text")
     if chat["state"] == "pending":
         return message_parts("还在等待允许，请到电脑程序的“设置 → 转发 → QQ”里确认。", None, "text")
     if chat["state"] == "off":
@@ -4439,7 +4469,28 @@ def qq_feeds() -> dict[str, Any]:
         "feeds": feeds, "every": settings.poll_interval_seconds, "chats": QQ_BOT.scenes(),
         # All of a source that was never read here would seem to be new.
         "forward": [name for name in SOURCES if settings.sources[name]["qq"] and manager.store.last_checked(name)],
-    } if feeds else {}
+    } | qq_translation(settings) if feeds else {}
+
+
+def news_of_feeds(known: str) -> dict[str, Any]:
+    """There are keys in it, so it only goes over when it is not what the plugin has already."""
+    plan = qq_feeds()
+    mark = hashlib.sha256(json.dumps(plan, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+    return {"plan": mark} | ({} if known == mark else {"feeds": plan})
+
+
+def qq_translation(settings: BlogSettings) -> dict[str, Any]:
+    """With what a plugin may translate there, only if the user has switched it on."""
+    service = settings.translation
+    if QQ_BOT.setting("translate") != "1" or not QQ_BOT.translates or not service.api_key:
+        return {}
+    return {
+        "translation": {
+            "provider": service.provider, "api_key": service.api_key, "model": service.model,
+            "words": wording.BOOK.words(), "names": wording.NAMES.all(),
+        },
+        "translate": [name for name in SOURCES if settings.sources[name]["translate"]],
+    }
 
 
 def feeds_stay_here() -> bool:
@@ -4467,7 +4518,8 @@ def answer_remote_plugin(
             body = body | {"wait": 0}
         job = next_qq_job(body, still_there)
         if news := QQ_COPY.news() if report else None:
-            news = news | ({"feeds": qq_feeds()} if news["stamp"] and QQ_BOT.reads_feeds else {})
+            if news["stamp"] and QQ_BOT.reads_feeds:
+                news = news | news_of_feeds((report.get("feeds") or {}).get("plan") or "")
         return {"job": for_remote_plugin(job) if job else None} | ({"copy": news} if news else {})
     if action == "untaken":
         QQ_BOT.give_back(int(body["id"]))
@@ -4490,6 +4542,8 @@ def answer_remote_plugin(
 def next_qq_job(body: dict[str, Any], still_there: Callable[[], bool]) -> dict[str, Any] | None:
     QQ_BOT.received(body.get("got"))
     QQ_BOT.passed_on(body.get("passed_on"))
+    if translations := body.get("translations"):
+        get_blog_manager().take_translations(translations)
     plugin = body.get("plugin")
     return QQ_BOT.next_job(float(body.get("wait") or 0), plugin if isinstance(plugin, dict) else {}, still_there)
 
@@ -4507,7 +4561,8 @@ def qq_status() -> dict[str, Any]:
         status["connected"] = status["connected"] and QQ_LINK.connected
     return status | {
         "remote": remote, "address": QQ_BOT.setting("address"), "reached": QQ_LINK.connected, "link_problem": QQ_LINK.problem,
-        "menu": qq_menu_status(status),
+        "menu": qq_menu_status(status), "command": QQ_BOT.command,
+        "translate": QQ_BOT.setting("translate") == "1", "translates": QQ_BOT.translates,
         "copy": {"mode": QQ_BOT.setting("copy", "text"), "outdated_plugin": bool(status["connected"]) and not QQ_BOT.keeps_copies}
         | {"feeds_stay_here": remote and feeds_stay_here()} | (status["plugin"].get("copy") or {}),
     }
@@ -4535,10 +4590,10 @@ def qq_menu_status(status: dict[str, Any]) -> dict[str, Any]:
     """Whether the menu can be put up in QQ, and whether the one that is there is still right."""
     if not (robots := qq_menu_robots(status)):
         return {"state": ""}
-    wanted = qq_menu.buttons(qq_menu_members())
+    wanted = qq_menu.named(qq_menu.buttons(qq_menu_members()), QQ_BOT.command)
     known = json.loads(QQ_BOT.setting("menu") or "{}")
     prints = [known.get(robot) for robot in robots]
-    state = "none" if not all(prints) else "set" if set(prints) == {qq_menu.fingerprint(wanted)} else "old"
+    state = "none" if not all(prints) else "set" if set(prints) == {qq_menu.fingerprint(wanted, QQ_BOT.command)} else "old"
     return {"state": state, "outdated_plugin": not QQ_BOT.knows_menus, "buttons": wanted}
 
 
@@ -4548,14 +4603,14 @@ def change_qq_menu(put_up: bool) -> dict[str, Any]:
         raise DownloadError("没有在线的 QQ 官方机器人")
     if not QQ_BOT.knows_menus:
         raise DownloadError("AstrBot 里的插件是旧版，请先重新保存、安装一次插件文件")
-    wanted, others = qq_menu.buttons(qq_menu_members()), 0
+    wanted, others = qq_menu.named(qq_menu.buttons(qq_menu_members()), QQ_BOT.command), 0
     for robot in robots:
         ask = partial(QQ_BOT.ask_robot, robot)
-        others += qq_menu.put_up(ask, wanted) if put_up else qq_menu.take_down(ask)
+        others += qq_menu.put_up(ask, wanted, QQ_BOT.command) if put_up else qq_menu.take_down(ask)
         known = json.loads(QQ_BOT.setting("menu") or "{}")
         known.pop(robot, None)
         if put_up:
-            known[robot] = qq_menu.fingerprint(wanted)
+            known[robot] = qq_menu.fingerprint(wanted, QQ_BOT.command)
         QQ_BOT.keep_setting("menu", json.dumps(known))
     return qq_status() | {"others": others}
 
@@ -4583,6 +4638,8 @@ def change_qq_settings(body: dict[str, Any]) -> dict[str, Any]:
         if body["copy"] not in COPY_MODES:
             raise DownloadError("不支持的操作")
         QQ_BOT.keep_setting("copy", body["copy"])
+    if "translate" in body:
+        QQ_BOT.keep_setting("translate", "1" if body["translate"] is True else "0")
     if "menu" in body:
         return change_qq_menu(body["menu"] is True)
     if "umo" in body:
@@ -4667,7 +4724,9 @@ def translate_letter(body: dict[str, Any]) -> dict[str, str]:
 
 
 def translate_library_message(service_id: str, group_id: int, message_id: int) -> str:
-    return LIBRARY.translate(service_id, group_id, message_id, message_translator().translate)
+    who = about_member(service_id, LIBRARY.names(service_id).get(group_id, ""))
+    translator = message_translator()
+    return LIBRARY.translate(service_id, group_id, message_id, lambda text: translator.translate(text, who))
 
 
 def correct_translation(body: dict[str, Any]) -> str:
@@ -5218,7 +5277,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, change_article(body))
             elif parsed.path == "/api/site/translate":
                 entry_id = str(body.get("id") or "")
-                get_blog_manager().translate(entry_id)
+                get_blog_manager().translate(entry_id, again=body.get("again") is True)
                 self._json(HTTPStatus.OK, site_article(entry_id))
             elif parsed.path == "/api/blog/portraits/trace":
                 self._json(HTTPStatus.OK, {"trace": PORTRAITS.trace(str(body.get("member") or ""))})

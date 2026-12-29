@@ -19,6 +19,7 @@ from typing import Any, Iterable
 UTC = timezone.utc
 # Everything the members publish is dated in Japan.
 JAPAN = timezone(timedelta(hours=9))
+COMMAND = "/46"  # what a command to the robot begins with: quick to type on any keyboard
 BEIJING = timezone(timedelta(hours=8))
 NIGHT_HOURS = 6  # official robots may not start a conversation before 6:00
 SERVICES = {"nogizaka": "乃木坂46", "hinatazaka": "日向坂46"}
@@ -106,6 +107,11 @@ def _simplified() -> dict[int, str]:
 def plain_name(name: str) -> str:
     """The same for every way to write a name: no spaces, simplified, lower case."""
     return "".join(name.split()).casefold().translate(_simplified())
+
+
+def same_letters(text: str) -> str:
+    """Simplified, with every letter still in its place."""
+    return text.translate(_simplified())
 
 
 def fill_nickname(text: str, *, translated: bool) -> str:

@@ -12,10 +12,11 @@ import json
 from typing import Any, Callable
 from urllib.parse import quote
 
+from answering.basics import COMMAND
 from nogizaka_downloader import DownloadError
 
 
-COMMAND = "/坂道"
+OLD_COMMAND = "/坂道"  # for a plugin up to 1.4, and on buttons that were made for one
 REMARK = "sakamichimsg"  # by this name the panels are found again
 MOST_BUTTONS, MOST_BELOW = 10, 5
 WIDEST_BUTTON, WIDEST_BELOW, WIDEST_COMMAND, WIDEST_NOTE = 10, 14, 14, 30
@@ -87,6 +88,11 @@ def _members(names: list[str]) -> list[Item]:
     return [*buttons, *([_button("全部成员", "成员")] if len(names) > len(shown) else [])]
 
 
+def named(items: list[Item], command: str) -> list[Item]:
+    """The same for a plugin that listens to another name."""
+    return json.loads(json.dumps(items).replace(json.dumps(COMMAND)[1:-1] + " ", json.dumps(command)[1:-1] + " "))
+
+
 def buttons(members: dict[str, list[str]]) -> list[Item]:
     """The menu for the members of each group, the most important first."""
     everybody = [name for names in members.values() for name in names]
@@ -109,9 +115,9 @@ def commands() -> list[Item]:
     return [{"type": "command", "name": f"{COMMAND} {name}", "desc": note} for name, note in PANEL]
 
 
-def fingerprint(wanted: list[Item]) -> str:
+def fingerprint(wanted: list[Item], command: str = COMMAND) -> str:
     """Tells whether the menu in QQ is still the one that would be made now."""
-    return hashlib.sha256(json.dumps([wanted, commands()], ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(json.dumps([wanted, named(commands(), command)], ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
 
 
 def _plain(item: Item) -> Item:
@@ -125,7 +131,7 @@ def _plain(item: Item) -> Item:
 def _is_ours(item: Item) -> bool:
     if below := item.get("sub_menu_items"):
         return all(_is_ours(entry) for entry in below)
-    return str(item.get("send_message") or "").startswith(COMMAND)
+    return str(item.get("send_message") or "").startswith((COMMAND, OLD_COMMAND))
 
 
 def _change_menu(ask: Ask, wanted: list[Item]) -> int:
@@ -171,11 +177,11 @@ def _change_panels(ask: Ask, wanted: list[Item]) -> None:
             ask("DELETE", f"/v2/panels/{record['panel_id']}")
 
 
-def put_up(ask: Ask, wanted: list[Item]) -> int:
+def put_up(ask: Ask, wanted: list[Item], command: str = COMMAND) -> int:
     """Make the menu and the panels; the buttons of others that were kept are counted."""
     others = _change_menu(ask, wanted)
     try:
-        _change_panels(ask, commands())
+        _change_panels(ask, named(commands(), command))
     except DownloadError as exc:
         raise DownloadError(f"私聊的菜单已经放好，指令面板没有成功：{exc}") from exc
     return others

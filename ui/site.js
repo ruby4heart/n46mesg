@@ -465,12 +465,15 @@ async function loveArticle(article) {
 }
 
 async function translateArticle(article, button) {
-  button.disabled = true;
-  button.lastChild.textContent = "正在翻译…";
+  if (button) {
+    button.disabled = true;
+    button.lastChild.textContent = "正在翻译…";
+  } else toast("正在重新翻译…");
   const shelf = site[article.kind];
   try {
     if (shelf.article?.entry_id === article.entry_id) shelf.language = "translation";
-    await changeArticle(article, {}, "/api/site/translate");
+    await changeArticle(article, button ? {} : { again: true }, "/api/site/translate");
+    if (!button) toast("换成了新的译文");
   } catch (error) {
     if (shelf.article?.entry_id === article.entry_id) {
       shelf.language = article.translation ? "translation" : "original";
@@ -502,6 +505,7 @@ function articleMenu(article) {
     article.link && { label: "复制链接", run: () => void copyText(article.link) },
     article.link && { label: "在官网打开", run: () => openOutside(article.link) },
     article.kind === "blog" && { label: "做成长图", run: () => toStudio(article) },
+    details && article.translation && { label: "重新翻译", run: () => void translateArticle(article) },
     details && article.pictures > 0 && "-",
     details && article.pictures > article.kept && { label: `保存照片到这台电脑（${article.pictures} 张）`, run: () => void keepArticle(article, "small") },
     details && article.pictures > 0 && { label: "保存原图", run: () => void keepArticle(article, "original") },

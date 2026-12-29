@@ -284,7 +284,7 @@ class ServiceCase(unittest.TestCase):
 
 class ServiceTests(ServiceCase):
     def test_from_the_subscription_to_the_delivery(self):
-        self.assertIn("还没有订阅", self.command("最新")[0]["text"])
+        self.assertIn("还没有订阅。请先发送：/坂道 订阅", self.command("最新")[0]["text"])  # which every plugin knows
         self.assertIn("允许", self.command("订阅")[0]["text"])
         self.command("订阅")
         self.assertEqual(len(self.notices), 1)
@@ -306,7 +306,10 @@ class ServiceTests(ServiceCase):
         newest = self.command("最新 山下美月")
         self.assertEqual([part["kind"] for part in newest], ["photo"])
         self.assertIn("山下 美月", self.command("最新 知らない")[0]["text"])
-        self.assertIn("/坂道 最新", self.command("帮助")[0]["text"])
+        self.assertIn("/坂道 最新", self.command("帮助")[0]["text"])  # that plugin does not know the new name
+        self.request("POST", "/api/qq/plugin/next", {"wait": 0, "plugin": PLUGIN | {"version": "1.5.0"}})
+        self.assertIn("/46 最新", self.command("帮助")[0]["text"])
+        self.assertEqual(self.request("GET", "/api/qq")["command"], "/46")
 
         self.request("POST", "/api/qq", {"send_media": False})
         newest = self.command("最新")

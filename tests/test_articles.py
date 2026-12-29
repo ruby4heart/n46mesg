@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import Mock
 
 from articles import ArticleManager, news_line
 from answering.feeds import BlogRssError
@@ -211,6 +212,20 @@ class CheckTests(ArticleCase):
         self.assertTrue(self.manager.detail("blog-1")["outdated"])
         self.manager.translate("blog-1")
         self.assertFalse(self.manager.detail("blog-1")["outdated"])
+
+    def test_a_translation_is_only_replaced_when_that_is_wanted(self):
+        self.feeds["nogizaka:blog"] = [article(1)]
+        self.check()
+        self.manager.translate("blog-1")
+        translate = Mock(side_effect=[BlogRssError("no answer"), {"titleZh": "新", "bodyZh": "新的"}])
+        self.manager.translator_factory = lambda settings: Mock(translate_article=translate)
+        self.manager.translate("blog-1")
+        translate.assert_not_called()
+        with self.assertRaises(BlogRssError):
+            self.manager.translate("blog-1", again=True)
+        self.assertEqual(self.manager.detail("blog-1")["title_zh"], "中文标题")  # the old one is still there
+        self.manager.translate("blog-1", again=True)
+        self.assertEqual(self.manager.detail("blog-1")["title_zh"], "新")
 
 
 class PictureTests(ArticleCase):

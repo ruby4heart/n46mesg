@@ -5,6 +5,10 @@ it has itself comes with the copy; only what is newer is kept here.  Each
 article that was sent to a chat is written down before it is sent, and what was
 sent from here the program hears first of all when it is back.  So nothing comes
 twice, whichever of the two was first.
+
+If the user wants that, new articles are translated here with the service that
+is set in the program.  The program gets the translations as well, so that
+nothing is paid for twice.
 """
 
 import asyncio
@@ -14,12 +18,14 @@ import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Iterable
 
 from astrbot.api import logger
 
 from .answering.basics import SERVICES, UTC, format_timestamp, japan_day, parse_timestamp
-from .answering.feeds import BlogRssError, entry_text, fetch_feed, picture_address
+from .answering.feeds import BlogRssError, entry_text, fetch_feed, picture_address, text_version
 from .answering.sites import CATEGORY_NAMES, SOURCES, kind_of, news_category, service_of
+from .answering.translating import ArticleTranslator, BlogTranslationSettings, Wording
 
 CHECK_SECONDS = 60 * 60  # while the program is there and reads the feeds itself
 AGAIN_SECONDS = 10 * 60  # when a feed could not be read, or a chat got nothing
@@ -28,6 +34,8 @@ DAY = 24 * 60 * 60
 FORGET_SECONDS = 4 * DAY
 MOST_ROWS = 200  # of one source
 ATTEMPTS = 3
+TRANSLATE_AGAIN_SECONDS = 2 * 60  # after a translation that failed; after the last one it goes on without
+AT_ONCE = 5  # translations handed to the program with one question
 LATER = 1 << 40  # behind everything the program has numbered
 
 
@@ -46,6 +54,10 @@ class Reader:
         self.tried = float("-inf")
         self.tries: dict[str, tuple[int, float]] = {}
         self.one = asyncio.Lock()  # for whoever changes what was found
+        self.plan_mark = ""  # of the plan, so that the program sends it only when it is another one
+        self.working: asyncio.Task | None = None  # translates one article after the other
+        self.failures: dict[str, tuple[int, float]] = {}
+        self.untranslated = ""  # why the last one could not be translated
 
     # -- what is kept ------------------------------------------------------------
 
@@ -53,17 +65,18 @@ class Reader:
         try:
             state = json.loads(self.path.read_text("utf-8"))
             self.plan, self.found, self.sent, self.read = (state[name] for name in ("plan", "found", "sent", "read"))
+            self.plan_mark = state.get("plan_mark", "")
         except (OSError, ValueError, KeyError, TypeError):
             pass
 
     def _save(self) -> None:
         now = time.time()
         self.sent = {name: value for name, value in self.sent.items() if now - value[0] < FORGET_SECONDS}
-        state = {name: getattr(self, name) for name in ("plan", "found", "sent", "read")}
+        state = {name: getattr(self, name) for name in ("plan", "plan_mark", "found", "sent", "read")}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         part = self.path.with_suffix(".part")
         part.unlink(missing_ok=True)
-        # The address of the user's server may have a key in it.
+        # There is the key of the translation service, and maybe one in the address of the RSS server.
         with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as file:
             json.dump(state, file, ensure_ascii=False)
         part.replace(self.path)
@@ -71,21 +84,26 @@ class Reader:
     async def forget(self) -> None:
         """The user wants nothing to be kept here."""
         await self.stop()
-        self.plan, self.found, self.sent, self.read, self.problem, self.answers = {}, {}, {}, {}, "", {}
+        self.plan, self.found, self.sent, self.read, self.answers = {}, {}, {}, {}, {}
+        self.plan_mark = self.problem = self.untranslated = ""
         self.path.unlink(missing_ok=True)
 
     async def stop(self) -> None:
-        if self.task:
-            self.task.cancel()
-            await asyncio.gather(self.task, return_exceptions=True)
-            self.task = None
+        tasks = [task for task in (self.task, self.working) if task]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self.task = self.working = None
 
-    def heard(self, plan: dict) -> None:
+    def heard(self, plan: dict, mark: str = "") -> None:
         """Which feeds there are, and where new articles go; an older program says nothing."""
-        if plan == self.plan:
+        if (plan, mark) == (self.plan, self.plan_mark):
             return
+        self.plan_mark = mark
         if plan.get("feeds") != self.plan.get("feeds"):
             self.tried, self.problem, self.answers = float("-inf"), "", {}
+        if plan.get("translation") != self.plan.get("translation"):
+            self.failures, self.untranslated = {}, ""
         self.plan = plan
         sources = self.sources()
         self.found = {source: rows for source, rows in self.found.items() if source in sources}
@@ -93,7 +111,10 @@ class Reader:
         self._save()
 
     def report(self) -> dict:
-        return {"reads": bool(self.plan.get("feeds")), "problem": self.problem}
+        return {
+            "reads": bool(self.plan.get("feeds")), "problem": self.problem,
+            "plan": self.plan_mark, "translates": bool(self.plan.get("translation")), "untranslated": self.untranslated,
+        }
 
     def sources(self) -> set[str]:
         return {source for source, _ in self.plan.get("feeds") or []}
@@ -109,11 +130,14 @@ class Reader:
         every = self.plan.get("every", CHECK_SECONDS) if alone else CHECK_SECONDS
         self._start(min(every, AGAIN_SECONDS) if self.problem else every)
 
-    async def fresh(self, patience: float) -> None:
+    async def fresh(self, patience: float, translating: float = 0) -> None:
         """Somebody asks for articles right now."""
         self._start(FRESH_SECONDS)
         if self.task:
             await asyncio.wait([self.task], timeout=patience)
+        self.translate()
+        if self.working:
+            await asyncio.wait([self.working], timeout=translating)
 
     def _start(self, every: float) -> None:
         busy = self.task is not None and not self.task.done()
@@ -173,10 +197,9 @@ class Reader:
             else:
                 name = SERVICES[service_of(source)]
                 category = CATEGORY_NAMES[news_category(entry["title"], entry["category"])]
-            rows[entry["id"]] = {
-                "at": before["at"] if before else moment, "number": before["number"] if before else number,
-                "id": entry["id"], "member_name": name, "title": entry["title"], "title_zh": "",
-                "category_name": category, "body": entry_text(entry), "translation": "",
+            rows[entry["id"]] = {"at": moment, "number": number, "title_zh": "", "translation": ""} | (before or {}) | {
+                "id": entry["id"], "member_name": name, "title": entry["title"],
+                "category_name": category, "body": entry_text(entry),
                 "pictures": [picture_address(picture) for picture in entry["images"]],
             }
         return rows
@@ -202,16 +225,82 @@ class Reader:
         """The articles the copy does not have, the newest first."""
         return newest_first(self.found.get(source) or {})
 
+    def _new(self, source: str) -> list[dict]:
+        """What is still news."""
+        # Official news only have a date, so it may be the end of that day.
+        oldest = time.time() - DAY * (2 if kind_of(source) == "news" else 1)
+        return [row for row in self.newer(source) if row["at"] >= oldest]
+
+    # -- translating ---------------------------------------------------------------
+
+    def translate(self) -> None:
+        """Go on with what is not translated yet, in the background."""
+        if (self.working is None or self.working.done()) and self._untranslated():
+            self.working = asyncio.create_task(self._translate_all())
+
+    def _untranslated(self) -> tuple[str, dict] | None:
+        rows = [
+            (source, row) for source in self.plan.get("translate") or [] if self.plan.get("translation")
+            for row in self._new(source) if self._waits(source, row)
+        ]
+        rows = [(source, row) for source, row in rows if self.failures.get(row["id"], (0, 0.0))[1] <= time.monotonic()]
+        # In the order they are to be passed on.
+        return min(rows, key=lambda item: (item[1]["at"], item[1]["number"]), default=None)
+
+    def _waits(self, source: str, row: dict) -> bool:
+        """Whether there will be a translation; without one an article goes out as it is in the end."""
+        return (
+            bool(self.plan.get("translation")) and source in (self.plan.get("translate") or [])
+            and "of" not in row and self.failures.get(row["id"], (0, 0.0))[0] < ATTEMPTS
+        )
+
+    async def _translate_all(self) -> None:
+        while found := self._untranslated():
+            source, row = found
+            try:
+                answer = await asyncio.to_thread(self._translated, row, self.plan["translation"])
+            except Exception as exc:
+                count = self.failures.get(row["id"], (0, 0.0))[0] + 1
+                self.failures[row["id"]] = count, time.monotonic() + TRANSLATE_AGAIN_SECONDS
+                if str(exc) != self.untranslated:
+                    logger.warning(f"没能翻译新文章：{exc or type(exc).__name__}")
+                self.untranslated = str(exc) or type(exc).__name__
+                self.looked()
+                continue
+            async with self.one:
+                rows = self.found.get(source) or {}
+                if row["id"] in rows:
+                    self.found = self.found | {source: rows | {row["id"]: rows[row["id"]] | answer}}
+                    self._save()
+            if self.untranslated:
+                self.untranslated = ""
+                self.looked()
+
+    @staticmethod
+    def _translated(row: dict, service: dict) -> dict:
+        settings = BlogTranslationSettings(True, service["provider"], service["api_key"], service["model"])
+        wording = Wording(lambda: service["words"], lambda: service["names"])
+        answer = ArticleTranslator(settings, wording).translate_article({
+            "id": row["id"], "member": row["member_name"], "title": row["title"], "contentTextMarked": row["body"],
+            "published": format_timestamp(datetime.datetime.fromtimestamp(row["at"], UTC)),
+        })
+        return {"title_zh": answer.get("titleZh", ""), "translation": answer["bodyZh"], "of": text_version(row["body"])}
+
+    def translations(self) -> list[dict]:
+        """What was translated here and the program does not know yet, a few at a time."""
+        rows = [row for rows in self.found.values() for row in rows.values() if "of" in row and not row.get("known")]
+        return [
+            {"article": row["id"], "of": row["of"], "titleZh": row["title_zh"], "bodyZh": row["translation"]}
+            for row in rows[:AT_ONCE]
+        ]
+
     # -- passing on --------------------------------------------------------------
 
     def next(self, ready) -> tuple[str, str, str] | None:
         """A chat, its scene and a new article it has not got yet, the earliest first."""
-        now = time.time()
-        waiting = []
-        for source in self.plan.get("forward") or []:
-            # News only have a date, so it may be the end of that day.
-            oldest = now - DAY * (2 if kind_of(source) == "news" else 1)
-            waiting += [row for row in self.newer(source) if row["at"] >= oldest]
+        waiting = [
+            row for source in self.plan.get("forward") or [] for row in self._new(source) if not self._waits(source, row)
+        ]
         for row in sorted(waiting, key=lambda row: (row["at"], row["number"])):
             for umo, scene in (self.plan.get("chats") or {}).items():
                 name = f"{umo} {row['id']}"
@@ -240,11 +329,16 @@ class Reader:
             for name, (at, told, title, member) in self.sent.items() if not told
         ]
 
-    def told(self, items: list[dict]) -> None:
-        if items:
-            for item in items:
-                if value := self.sent.get(f"{item['umo']} {item['article']}"):
-                    value[1] = True
+    def told(self, items: list[dict], translations: Iterable[dict] = ()) -> None:
+        """The program has got these."""
+        for item in items:
+            if value := self.sent.get(f"{item['umo']} {item['article']}"):
+                value[1] = True
+        for item in translations:
+            for rows in self.found.values():
+                if item["article"] in rows:
+                    rows[item["article"]]["known"] = True
+        if items or translations:
             self._save()
 
 

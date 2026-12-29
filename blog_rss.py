@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 from dataclasses import dataclass
@@ -12,7 +11,7 @@ from email.utils import parsedate_to_datetime
 from http.client import HTTPException
 from pathlib import Path
 from typing import Any
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import wording
@@ -26,25 +25,16 @@ from answering.sites import (
     source_of,
     split_server,
 )
+from answering.translating import ArticleTranslator, BlogTranslationSettings
 
 
 UTC = timezone.utc
 MAX_IMAGE_BYTES = 20_000_000
 IMAGE_SECONDS = 25  # without a sign of life from the site
-# One answer of a translation service has room for about this much.
-TRANSLATION_PART = 3500
 
 
 class BlogDeliveryUncertainError(BlogRssError):
     """Telegram may have accepted the post, so automatic retry is unsafe."""
-
-
-@dataclass(frozen=True)
-class BlogTranslationSettings:
-    enabled: bool
-    provider: str
-    api_key: str
-    model: str
 
 
 PICTURES = ("online", "small", "original")
@@ -204,195 +194,11 @@ class BlogSettings:
         }
 
 
-MESSAGE_STYLE_TRANSLATION_RULES = (
-    "把下面每篇日文偶像博客分别翻译成自然简体中文。"
-    "保留原文语气、称呼、颜文字、emoji、换行和段落，不要合并不同文章，不要补充解释。"
-    "原文中的人名（包括成员姓名和昵称）、歌名、团体名、组合名、节目名、"
-    "演唱会名、活动名、作品名以及其他专有名词，必须逐字保留日文原文；"
-    "禁止音译、意译、改写或替换成中文译名，即使存在常见中文译名也保留原文。"
-)
+class BlogTranslator(ArticleTranslator):
+    """Keeps to the words the user has chosen on this computer."""
 
-
-class BlogTranslator:
     def __init__(self, settings: BlogTranslationSettings) -> None:
-        self.settings = settings
-
-    @staticmethod
-    def _json_object(value: str) -> dict[str, Any]:
-        cleaned = value.strip()
-        if cleaned.startswith("```"):
-            cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.I)
-            cleaned = re.sub(r"\s*```$", "", cleaned)
-        match = re.search(r"\{[\s\S]*\}", cleaned)
-        if match:
-            cleaned = match.group(0)
-        try:
-            decoded = json.loads(cleaned)
-        except json.JSONDecodeError as exc:
-            raise BlogRssError("翻译 API 返回的正文不是有效 JSON") from exc
-        if not isinstance(decoded, dict):
-            raise BlogRssError("翻译 API 返回格式无效")
-        return decoded
-
-    def _request(self, url: str, payload: dict[str, Any], *, api_key: str | None = None) -> dict[str, Any]:
-        key = api_key if api_key is not None else self.settings.api_key
-        request = Request(
-            url,
-            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {key}",
-                "Content-Type": "application/json",
-                "User-Agent": "sakamichimsg-blog/1.0",
-            },
-            method="POST",
-        )
-        try:
-            with urlopen(request, timeout=120) as response:
-                decoded = json.loads(response.read())
-        except HTTPError as exc:
-            try:
-                detail = json.loads(exc.read()).get("error", {}).get("message", "")
-            except (json.JSONDecodeError, AttributeError):
-                detail = ""
-            raise BlogRssError(f"翻译 API 请求失败：{detail or f'HTTP {exc.code}'}") from exc
-        except URLError as exc:
-            raise BlogRssError(f"无法连接翻译 API：{exc.reason}") from exc
-        except (OSError, json.JSONDecodeError) as exc:
-            raise BlogRssError(f"翻译 API 返回无效内容：{exc}") from exc
-        if not isinstance(decoded, dict):
-            raise BlogRssError("翻译 API 返回格式无效")
-        return decoded
-
-    def translate_entries(
-        self,
-        entries: list[dict[str, Any]],
-        target_language: str = "简体中文",
-        tone_style: str = "自然、亲切、忠实",
-    ) -> list[dict[str, str]]:
-        if not entries:
-            return []
-        if not self.settings.api_key:
-            raise BlogRssError("还没有保存翻译服务的 API Key，请先到“设置 → 翻译”填写")
-        compact = [
-            {
-                "id": str(entry.get("id", "")),
-                "member": str(entry.get("member") or entry.get("feedTitle") or "乃木坂46")[:80],
-                "title": str(entry.get("title", ""))[:300],
-                "published": str(entry.get("published", ""))[:80],
-                "body": str(
-                    entry.get("contentTextMarked")
-                    or entry.get("contentText")
-                    or entry.get("summary")
-                    or ""
-                ),
-                "sourceUrl": str(entry.get("link", ""))[:500],
-            }
-            for entry in entries[:12]
-        ]
-        system = (
-            MESSAGE_STYLE_TRANSLATION_RULES
-            + wording.BOOK.rule("\n".join(f"{item['title']}\n{item['body']}" for item in compact))
-            + "[IMAGE_1] 等图片占位符必须原样保留并单独成行。\n"
-            "member 必须从输入原样复制，不得翻译或改写。\n"
-            '只输出 JSON：{"posts":[{"id":"...","member":"...","titleZh":"...","bodyZh":"..."}]}。'
-        )
-        user = json.dumps(
-            {"targetLanguage": target_language[:40], "toneStyle": tone_style[:80], "posts": compact},
-            ensure_ascii=False,
-        )
-        provider = self.settings.provider
-        if provider == "openai":
-            decoded = self._request(
-                "https://api.openai.com/v1/responses",
-                {
-                    "model": self.settings.model,
-                    "store": False,
-                    "input": [
-                        {"role": "system", "content": [{"type": "input_text", "text": system}]},
-                        {"role": "user", "content": [{"type": "input_text", "text": user}]},
-                    ],
-                    "text": {"format": {"type": "json_object"}},
-                },
-            )
-            output_text = str(decoded.get("output_text", ""))
-            if not output_text:
-                for output in decoded.get("output", []):
-                    if not isinstance(output, dict):
-                        continue
-                    for content in output.get("content", []):
-                        if isinstance(content, dict) and content.get("type") == "output_text":
-                            output_text += str(content.get("text", ""))
-        else:
-            endpoint = (
-                "https://api.deepseek.com/chat/completions"
-                if provider == "deepseek"
-                else "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-            )
-            decoded = self._request(
-                endpoint,
-                {
-                    "model": self.settings.model,
-                    "messages": [
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": user},
-                    ],
-                    "response_format": {"type": "json_object"},
-                    "stream": False,
-                },
-            )
-            try:
-                output_text = str(decoded["choices"][0]["message"]["content"])
-            except (KeyError, IndexError, TypeError) as exc:
-                raise BlogRssError("翻译 API 返回格式无效") from exc
-        parsed = self._json_object(output_text)
-        posts = parsed.get("posts", [])
-        if not isinstance(posts, list):
-            raise BlogRssError("翻译 API 没有返回博客数组")
-        original_members = {item["id"]: item["member"] for item in compact}
-        result: list[dict[str, str]] = []
-        for item in posts:
-            if not isinstance(item, dict):
-                continue
-            item_id = str(item.get("id", ""))
-            result.append(
-                {
-                    "id": item_id,
-                    "member": original_members.get(item_id, str(item.get("member", ""))),
-                    "titleZh": str(item.get("titleZh", "")).strip(),
-                    "bodyZh": str(item.get("bodyZh", "")).strip(),
-                }
-            )
-        return result
-
-
-    def translate_article(self, entry: dict[str, Any]) -> dict[str, str]:
-        """One article, in several requests if it is a long one."""
-        parts = _text_parts(str(entry.get("contentTextMarked") or entry.get("contentText") or ""))
-        answers = []
-        for part in parts or [""]:
-            posts = self.translate_entries([entry | {"contentTextMarked": part, "contentText": part}])
-            answer = posts[0] if posts else {}
-            if part and not answer.get("bodyZh"):
-                raise BlogRssError("翻译服务没有返回中文正文")
-            answers.append(answer)
-        return answers[0] | {"bodyZh": "\n\n".join(item.get("bodyZh", "") for item in answers).strip()}
-
-
-def _text_parts(text: str, limit: int = TRANSLATION_PART) -> list[str]:
-    """Cut between paragraphs where possible."""
-    parts: list[str] = []
-    for paragraph in re.split(r"(?<=\n)\n+", text.strip()):
-        paragraph = paragraph.strip()
-        while len(paragraph) > limit:
-            cut = max(paragraph.rfind("\n", limit // 2, limit), paragraph.rfind("。", limit // 2, limit)) + 1
-            cut = cut or limit
-            parts.append(paragraph[:cut].strip())
-            paragraph = paragraph[cut:].strip()
-        if parts and len(parts[-1]) + len(paragraph) + 2 <= limit:
-            parts[-1] = f"{parts[-1]}\n\n{paragraph}"
-        elif paragraph:
-            parts.append(paragraph)
-    return parts
+        super().__init__(settings, wording.RULES)
 
 
 def fetch_remote_image(url: str) -> tuple[bytes, str]:
@@ -485,6 +291,15 @@ HINATAZAKA_NAMES = {
     "蔵盛妃那乃": "Kuramori Hinano", "坂井新奈": "Sakai Niina", "佐藤優羽": "Sato Yu",
     "下田衣珠季": "Shimoda Izuki", "高井俐香": "Takai Rika", "鶴崎仁香": "Tsurusaki Niko", "松尾桜": "Matsuo Sakura",
 }
+FAMILY_NAMES = ("五百城", "一ノ瀬", "佐々木", "正源司", "瀬戸口", "林", "岸", "潮")  # all others have two letters
+
+
+def _in_two_parts(name: str) -> str:
+    length = next((len(family) for family in FAMILY_NAMES if name.startswith(family)), 2)
+    return f"{name[:length]} {name[length:]}"
+
+
+wording.NAMES.sources.append(lambda: [_in_two_parts(name) for name in (*MEMBER_PROFILES, *HINATAZAKA_NAMES)])
 HINATAZAKA_COLORS = ("#2787b8", "#5bbee5")
 FALLBACK_PALETTES = (
     ("#b447c8", "#7f2aa5"),

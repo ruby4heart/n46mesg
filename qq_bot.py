@@ -21,7 +21,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, Callable
 
-from answering.basics import DownloadError, is_private, night_end
+from answering.basics import COMMAND, DownloadError, is_private, night_end
+from qq_menu import OLD_COMMAND
 
 
 PLUGIN_NAME = "astrbot_plugin_sakamichimsg"
@@ -36,6 +37,7 @@ MAX_WAIT_SECONDS = 25
 MENU_VERSION = (1, 2)  # of the plugin, which passes on questions to a robot since then
 COPY_VERSION = (1, 3)  # which answers by itself while this computer is off
 FEED_VERSION = (1, 4)  # and also reads the blogs and the news then
+TRANSLATION_VERSION = (1, 5)  # and has them translated
 PASSED_ON = -1  # in place of the parts of a message, if the plugin was the one to send it
 ROBOT_SECONDS = 25
 
@@ -392,6 +394,15 @@ class QqBotQueue:
     @property
     def reads_feeds(self) -> bool:
         return self._is_at_least(FEED_VERSION)
+
+    @property
+    def translates(self) -> bool:
+        return self._is_at_least(TRANSLATION_VERSION)
+
+    @property
+    def command(self) -> str:
+        """The name a command has there; the older plugins only know the older one."""
+        return COMMAND if self.translates or not self.plugin.get("version") else OLD_COMMAND
 
     def ask_robot(self, robot: str, method: str, route: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         """Have the plugin ask QQ something about a robot, and wait for the answer."""

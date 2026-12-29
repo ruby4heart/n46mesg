@@ -55,6 +55,7 @@ class WordingTests(unittest.TestCase):
             enabled=True, provider="deepseek", api_key="key", model="m", require_translation=False
         ))
         answers = iter([{"translation_zh": "小澄"}, {"lines": ["小澄"]}, {"letter_ja": "おすみん", "meaning_zh": "小澄"}])
+        self.enterContext(patch.object(wording.RULES, "words", self.book.words))
         with patch.object(client, "_ask", side_effect=lambda prompt: asked.append(prompt) or next(answers)):
             client.translate("おすみん")
             client.translate_lines(["おすみん"])

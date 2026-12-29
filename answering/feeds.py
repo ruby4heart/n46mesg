@@ -354,6 +354,11 @@ def entry_text(entry: dict[str, Any]) -> str:
     return str(entry.get("contentTextMarked") or entry.get("contentText") or "")
 
 
+def text_version(text: str) -> str:
+    """Tells whether a translation still belongs to a text."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
 def picture_address(picture: Any) -> str:
     try:
         return normalize_remote_url(picture.get("url"))

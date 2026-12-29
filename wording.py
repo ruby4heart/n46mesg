@@ -1,17 +1,24 @@
-"""How the user wants certain words translated, such as nicknames and what fans say."""
+"""How the user wants certain words translated, such as nicknames and what fans say.
+
+And which names the program knows, so that they are not translated at all.
+"""
 
 from __future__ import annotations
 
 import json
 import threading
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Iterable
 
+from answering.translating import Wording, word_rule
 from app_paths import DATA_ROOT
 from nogizaka_downloader import DownloadError, atomic_write_json
 
 MOST = 300
 LONGEST = 60
+MOST_NAMES = 600  # they also go to a plugin that translates
+NAMES_SECONDS = 10 * 60
 
 
 class WordBook:
@@ -51,13 +58,31 @@ class WordBook:
     def rule(self, text: str, *, into_japanese: bool = False) -> str:
         """What the translator is told, only as far as it has to do with this text."""
         pairs = {zh: ja for ja, zh in self.words().items()} if into_japanese else self.words()
-        found = {word: meaning for word, meaning in pairs.items() if word in text}
-        if not found:
-            return ""
-        return (
-            "下面这些词语固定这样翻译，比其他规则优先："
-            + "；".join(f"「{word}」→「{meaning}」" for word, meaning in found.items()) + "。"
-        )
+        return word_rule(pairs, text)
+
+
+class KnownNames:
+    """Members, and programmes and titles from what the official sites have announced."""
+
+    def __init__(self) -> None:
+        self.sources: list[Callable[[], Iterable[str]]] = []  # the most important first
+        self.lock = threading.Lock()
+        self.found: tuple[str, ...] = ()
+        self.until = 0.0
+
+    def all(self) -> tuple[str, ...]:
+        with self.lock:
+            if time.monotonic() >= self.until:
+                names: dict[str, None] = {}
+                for source in self.sources:
+                    try:
+                        names |= dict.fromkeys(source())
+                    except (OSError, ValueError, KeyError, DownloadError) as exc:
+                        print(f"有些名字没有读到：{exc}")
+                self.found, self.until = tuple(list(names)[:MOST_NAMES]), time.monotonic() + NAMES_SECONDS
+            return self.found
 
 
 BOOK = WordBook(DATA_ROOT / "state" / "wording.json")
+NAMES = KnownNames()
+RULES = Wording(BOOK.words, NAMES.all)

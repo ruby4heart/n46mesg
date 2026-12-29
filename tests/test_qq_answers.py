@@ -202,8 +202,8 @@ class MessageTests(AnswerCase):
     def test_small_answers(self):
         self.assertIn("乃木坂46：", self.text("成员"))
         self.assertIn("正在接收", self.text("状态"))
-        self.assertIn("/坂道 博客", self.text("帮助"))
-        self.assertIn("/坂道 最新 ", self.text(""))
+        self.assertIn("/46 博客", self.text("帮助"))
+        self.assertIn("/46 最新 ", self.text(""))
         self.assertIn("往年的今天", self.text("那年今天"))
         now = datetime.now(JAPAN)
         if (now.month, now.day) != (2, 29):

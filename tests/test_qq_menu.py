@@ -93,8 +93,8 @@ class MenuTests(unittest.TestCase):
         self.assertGreater(len(texts), 40)
         for text in texts:
             with self.subTest(text):
-                self.assertTrue(text.startswith("/坂道 "))
-                command = text.removeprefix("/坂道 ").strip()
+                self.assertTrue(text.startswith("/46 "))
+                command = text.removeprefix("/46 ").strip()
                 if command in {"订阅", "搜索"}:  # the one is for the program, the other needs a word
                     continue
                 wish = understand(command, date(2026, 12, 25))
@@ -108,14 +108,14 @@ class MenuTests(unittest.TestCase):
         ])
         below = qq_menu.buttons(FEW)[1]["sub_menu_items"]
         self.assertEqual([(item["name"], item["send_message"]) for item in below], [
-            ("佐倉ひより", "/坂道 最新 佐倉ひより 5"), ("月島あおい", "/坂道 最新 月島あおい 5"),
+            ("佐倉ひより", "/46 最新 佐倉ひより 5"), ("月島あおい", "/46 最新 月島あおい 5"),
         ])
         nogizaka, hinatazaka = qq_menu.buttons(MANY)[1:3]
         self.assertEqual((nogizaka["name"], hinatazaka["name"]), ("乃木坂", "日向坂"))
         self.assertEqual([item["name"] for item in nogizaka["sub_menu_items"]], ["成员0", "成员1", "成员2", "成员3", "全部成员"])
         self.assertEqual(len(qq_menu.buttons({"乃木坂46": [], "日向坂46": []})), 6)
         longest = qq_menu.buttons({"乃木坂46": ["とても長い名前のメンバー"]})[1]["sub_menu_items"][0]
-        self.assertEqual((longest["name"], longest["send_message"]), ("とても長い名前", "/坂道 最新 とても長い名前のメンバー 5"))
+        self.assertEqual((longest["name"], longest["send_message"]), ("とても長い名前", "/46 最新 とても長い名前のメンバー 5"))
 
     def test_put_up_twice_and_taken_down_again(self):
         for members in (FEW, MANY):

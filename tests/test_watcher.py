@@ -10,7 +10,7 @@ from pathlib import Path
 import watcher as watcher_module
 from nogizaka_downloader import DownloadError, format_timestamp, parse_timestamp
 from secure_store import DPAPI_SECRET_MARKER, TokenVault
-from watcher import BackgroundWatcher, TranslationClient, TranslationSettings, WatchSettings
+from watcher import about_member, BackgroundWatcher, TranslationClient, TranslationSettings, WatchSettings
 
 
 UTC = timezone.utc
@@ -31,7 +31,7 @@ class FakeTranslator:
     def __init__(self, settings):
         self.settings = settings
 
-    def translate(self, text):
+    def translate(self, text, who):
         return "今天也辛苦了！"
 
 
@@ -192,7 +192,9 @@ class WordsToSayTests(unittest.TestCase):
         client = TranslationClient(TranslationSettings(True, "deepseek", "x", "m", False))
         with unittest.mock.patch.object(client, "_ask", return_value={"translation_zh": "和さくたん一起"}) as ask:
             self.assertEqual(client.translate("さくたんと一緒"), "和さくたん一起")
-        self.assertIn("保留日文原文", ask.call_args.args[0])
+            client.translate("さくたんと一緒", about_member("nogizaka", "井上 和"))
+        self.assertIn("一律照抄日文原文", ask.call_args.args[0])
+        self.assertIn("日本偶像（乃木坂46的井上 和）发给粉丝的消息", ask.call_args.args[0])
 
 
 class WatchSettingsTests(unittest.TestCase):

@@ -26,7 +26,7 @@ from urllib.parse import quote, urlparse
 
 from app_paths import RESOURCE_ROOT
 from blog_archive import BlogArchive
-from answering.feeds import BlogRssError, entry_text, fetch_feed
+from answering.feeds import BlogRssError, entry_text, fetch_feed, text_version
 from blog_rss import (
     BlogDeliveryUncertainError,
     BlogImageRenderer,
@@ -63,6 +63,7 @@ UTC = timezone.utc
 REPORT_SERVICE = "blog"
 # An article that turns up later than this is an old one that was edited or moved.
 LATE_DAYS = 3
+MOST_GIVEN = 100
 FRESH_DAYS = 2  # unread when a source is read for the first time
 PAGE_SIZE = 40
 THUMB_EDGE = 300
@@ -401,6 +402,13 @@ class ArticleStore:
             raise BlogRssError("找不到这篇文章")
         return dict(row)
 
+    def headlines(self, most: int = 300) -> list[str]:
+        """Of the official news, the newest first."""
+        with self.lock, self._connect() as db:
+            return [row["title"] for row in db.execute(
+                "SELECT title FROM blog_entries WHERE source LIKE '%news' ORDER BY published_at DESC LIMIT ?", (most,)
+            )]
+
     def ids_of(self, keys: list[str]) -> list[str]:
         with self.lock, self._connect() as db:
             known = dict(db.execute("SELECT article_key, entry_id FROM blog_entries").fetchall())
@@ -532,6 +540,7 @@ class ArticleManager:
         self.lock = threading.RLock()
         self.busy: dict[str, threading.Lock] = {}
         self.downloads = threading.Semaphore(6)
+        self.given: OrderedDict[str, dict[str, str]] = OrderedDict()  # translations made elsewhere
         self.seen_pictures: OrderedDict[str, tuple[bytes, str]] = OrderedDict()
         self.answers: dict[str, dict[str, str]] = {}
         self.thread: threading.Thread | None = None
@@ -774,18 +783,40 @@ class ArticleManager:
 
     # -- translation -------------------------------------------------------
 
+    def take_translations(self, items: Any) -> None:
+        """What the plugin in AstrBot has translated while this computer was off.
+
+        It may come before the articles themselves are known here.
+        """
+        for item in items if isinstance(items, list) else []:
+            entry_id = str(item["article"])
+            translation = {name: str(item[name]) for name in ("titleZh", "bodyZh", "of")}
+            try:
+                row = self.store.get(entry_id)
+            except BlogRssError:
+                self.given[entry_id] = translation
+                while len(self.given) > MOST_GIVEN:
+                    self.given.popitem(last=False)
+                continue
+            if not _json(row["translation_json"], dict).get("bodyZh") and translation["of"] == _version(
+                _json(row["entry_json"], dict)
+            ):
+                self.store.set_translation(entry_id, translation)
+
     def _translate(self, entry_id: str, entry: dict[str, Any], settings: BlogSettings) -> dict[str, str]:
-        translation = self.translator_factory(settings.translation).translate_article(entry)
+        translation = self.given.pop(entry_id, {})
+        if translation.get("of") != _version(entry):
+            translation = self.translator_factory(settings.translation).translate_article(entry)
         translation["of"] = _version(entry)
         self.store.set_translation(entry_id, translation)
         return translation
 
-    def translate(self, entry_id: str) -> None:
-        """Because somebody wants to read it now."""
+    def translate(self, entry_id: str, again: bool = False) -> None:
+        """Because somebody wants to read it now, or does not like how it was put."""
         with self._alone(entry_id):
             row = self.store.get(entry_id)
             entry, translation = _json(row["entry_json"], dict), _json(row["translation_json"], dict)
-            if not translation.get("bodyZh") or _outdated(entry, translation):
+            if again or not translation.get("bodyZh") or _outdated(entry, translation):
                 self._translate(entry_id, entry, self.settings())
 
     def _alone(self, name: str) -> threading.Lock:
@@ -1156,7 +1187,7 @@ def _letters(entry: dict[str, Any]) -> str:
 
 
 def _version(entry: dict[str, Any]) -> str:
-    return hashlib.sha256(entry_text(entry).encode("utf-8")).hexdigest()[:16]
+    return text_version(entry_text(entry))
 
 
 def _outdated(entry: dict[str, Any], translation: dict[str, Any]) -> bool:

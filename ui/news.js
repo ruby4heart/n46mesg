@@ -1,9 +1,9 @@
 /* After an update, once: whether anybody has to sign in again, and what is new. */
 
 const NEWS = [
-  ["blog", "AstrBot 直接读 RSS", "电脑关着时，新博客和新闻也会转发到 QQ，不会重复。VPS 上的插件要重新保存、安装一次"],
-  ["share", "电脑关机时，QQ 里也能查", "VPS 上的 AstrBot 会自动存一份压缩的消息和博客。先在“设置 → 转发 → QQ”重新保存插件文件，再安装一次"],
-  ["chat", "QQ 里也有菜单", "在“设置 → 转发 → QQ”点“放到 QQ 里”。以后点一下就能查今天的消息、某位成员或最新的博客"]
+  ["translate", "译文更自然，名字照抄原文", "成员、节目和歌的名字保留日文，译完再核对一遍；其余的译得像平时说话。旧的译文可以点“重新翻译”"],
+  ["share", "电脑关着也能翻译", "VPS 上的 AstrBot 先译好新博客再发到 QQ。在“设置 → 转发 → QQ”打开“关机时也翻译”，再重新安装一次插件"],
+  ["chat", "QQ 指令改成 /46", "“/46 最新”比“/坂道 最新”好打，不打空格也行，以前的照样能用。装好新插件后，把 QQ 里的菜单更新一次"]
 ];
 
 function loginNews(world) {

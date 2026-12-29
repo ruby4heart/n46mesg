@@ -140,12 +140,33 @@ function drawQqCopy(data) {
   $("qqCopy").querySelectorAll("button").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.copy === data.copy.mode)));
 }
 
+/* The key of the translation service leaves this computer only when somebody switches this on. */
+function qqTranslateState({ copy, connected, translate, translates }) {
+  if (!app.watch?.settings?.translation?.api_key_configured) return ["先在“设置 → 翻译”里填好 API Key", ""];
+  if (!translate) return ["服务器读到的新博客和新闻，先译成中文再发。打开后，翻译用的 API Key 会加密发到你的服务器，存在那里", ""];
+  if (connected && !translates) return ["AstrBot 里的插件是旧版。重新保存、安装一次插件文件就能用", "warn"];
+  if (!connected) return ["连上服务器以后生效", ""];
+  const { reads, translates: ready, untranslated } = copy.feeds || {};
+  if (copy.feeds && !reads) return ["服务器现在不读 RSS，暂时用不上", ""];
+  if (untranslated) return [`服务器没能翻译：${untranslated}。译不出来的会发日文原文`, "warn"];
+  return ready ? ["服务器会先译好再发。API Key 存在你的服务器上，关掉这里就会从那里删掉", "ok"] : ["正在告诉服务器…", ""];
+}
+
+function drawQqTranslate(data) {
+  const [text, tone] = qqTranslateState(data);
+  $("qqTranslateRow").hidden = !data.remote || data.copy.mode === "off";
+  $("qqTranslateState").textContent = text;
+  $("qqTranslateState").dataset.tone = tone;
+  $("qqTranslate").checked = data.translate;
+  $("qqTranslate").disabled = !data.translate && !app.watch?.settings?.translation?.api_key_configured;
+}
+
 /* While something is on its way, or a newer plugin is still missing, the open page follows it. */
 let qqCopyWatch = 0;
 
-function followQqCopy({ copy, connected, remote }) {
+function followQqCopy({ copy, connected, remote, translate }) {
   window.clearTimeout(qqCopyWatch);
-  if (!remote || !connected || copy.mode === "off" || (copy.finished && copy.has === copy.mode && !copy.problem)) return;
+  if (!remote || !connected || copy.mode === "off" || (copy.finished && copy.has === copy.mode && !copy.problem && (!copy.feeds?.reads || translate === copy.feeds.translates))) return;
   qqCopyWatch = window.setTimeout(async () => {
     if (app.page !== "settings") return;
     if (document.hidden) return followQqCopy(set.qq);
@@ -243,6 +264,8 @@ function renderQq(data) {
   const [text, tone] = qqConnection(data);
   drawQqPlace(data);
   drawQqCopy(data);
+  drawQqTranslate(data);
+  document.querySelectorAll("[data-qq-command]").forEach((node) => { node.textContent = data.command; });
   $("qqState").textContent = text;
   $("qqState").dataset.tone = tone;
   $("qqRetry").hidden = !data.remote || !data.address || data.connected;
@@ -252,7 +275,7 @@ function renderQq(data) {
   $("qqMediaSwitch").checked = data.send_media;
   $("qqChats").replaceChildren(...(data.chats.length
     ? data.chats.map((chat) => qqChat(chat, data))
-    : [operationEmpty("还没有会话订阅。在 QQ 里给机器人发送“/坂道 订阅”，这里就会出现。")]));
+    : [operationEmpty(`还没有会话订阅。在 QQ 里给机器人发送“${data.command} 订阅”，这里就会出现。`)]));
   const waiting = data.counts.waiting || 0;
   $("qqCount").textContent = waiting ? `还有 ${waiting} 条等待发送` : "";
   $("qqRecords").replaceChildren(...(data.records.length
@@ -272,5 +295,6 @@ function connectQq() {
     const mode = event.target.dataset.copy;
     if (mode && mode !== set.qq?.copy.mode) void changeQq({ copy: mode });
   });
+  $("qqTranslate").addEventListener("change", (event) => void changeQq({ translate: event.target.checked }));
   $("qqMediaSwitch").addEventListener("change", (event) => void changeQq({ send_media: event.target.checked }));
 }

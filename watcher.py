@@ -33,6 +33,7 @@ from nogizaka_downloader import (
     visible_groups,
 )
 import wording
+from answering.basics import SERVICES
 from secure_store import DPAPI_SECRET_MARKER, TokenStoreError, TokenVault
 from reporting import (
     DailyReportStore,
@@ -817,33 +818,39 @@ class FailureQueue:
         }
 
 
+def about_member(service_id: str, name: str) -> str:
+    return f"（{SERVICES.get(service_id, '')}的{name}）" if name else ""
+
+
 class TranslationClient:
     def __init__(self, settings: TranslationSettings) -> None:
         self.settings = settings
 
-    def translate(self, text: str) -> str:
+    def translate(self, text: str, who: str = "") -> str:
+        """A message; it helps to know who wrote it."""
         original = text.strip()
         if not original or not self.settings.enabled:
             return ""
         if not self.settings.api_key:
             raise DownloadError("后台自动翻译已开启，但尚未配置翻译 API Key")
         prompt = (
-            "把下面的日文偶像消息翻译成自然简体中文。保留语气、称呼、表情符号和换行。"
-            "人名和昵称、歌名、团体名、节目名、演唱会名等专有名词保留日文原文，不要音译、意译或换成别人的名字。"
-            "不要补充解释。" + wording.BOOK.rule(original)
-            + "只返回 JSON：{\"translation_zh\":\"中文译文\"}\n\n"
-            + original
+            f"把下面这条日本偶像{who}发给粉丝的消息翻译成简体中文。" + wording.RULES.rules(original)
         )
-        translation = str(self._ask(prompt).get("translation_zh", "")).strip()
-        if not translation:
-            raise DownloadError("翻译 API 没有返回中文译文")
-        return translation
+
+        def ask(more: str) -> list[str]:
+            answer = self._ask(prompt + more + "只返回 JSON：{\"translation_zh\":\"中文译文\"}\n\n" + original)
+            translation = str(answer.get("translation_zh", "")).strip()
+            if not translation:
+                raise DownloadError("翻译 API 没有返回中文译文")
+            return [translation]
+
+        return wording.RULES.faithful(original, ask)[0]
 
     def compose_letter(self, text: str, name: str) -> dict[str, str]:
         """A letter in Japanese, and what it says for somebody who cannot read it."""
         answer = self._ask(
             f"下面是粉丝写给日本偶像{name}的中文信。翻译成自然的日语：用亲切而有礼貌的です・ます体，"
-            "保留称呼、表情符号和换行，不要添加原文没有的内容。"
+            "保留称呼、表情符号和换行，不要添加原文没有的内容。人名、团体名、歌名和节目名写成日文里的官方写法。"
             "再把日语译文逐句译回中文，让不懂日语的人可以核对意思。"
             + wording.BOOK.rule(text, into_japanese=True)
             + '只返回 JSON：{"letter_ja":"日语信","meaning_zh":"译回中文"}\n\n' + text
@@ -856,16 +863,22 @@ class TranslationClient:
     def translate_lines(self, lines: list[str], what: str = "") -> list[str]:
         """Subtitles or a conversation, so that every line keeps its own translation."""
         what = what or "一段日文偶像语音的听写，按顺序分成了几行。听写可能有同音错字，请按上下文理解。"
-        result = self._ask(
-            f"下面是{what}翻译成自然简体中文，保留语气和称呼。"
-            "每一行单独翻译，行数和顺序必须和原来一样，不要补充解释。"
-            + wording.BOOK.rule("\n".join(lines))
-            + "只返回 JSON：{\"lines\":[\"第一行译文\",\"第二行译文\"]}\n\n"
-            + json.dumps(lines, ensure_ascii=False)
-        ).get("lines")
-        if not isinstance(result, list) or len(result) != len(lines):
-            raise DownloadError("翻译 API 返回的行数和字幕不一样，可以再试一次")
-        return [str(line).strip() for line in result]
+        text = "\n".join(lines)
+        prompt = (
+            f"下面是{what}翻译成简体中文。先看完全部再翻译，但每一行单独给出译文，行数和顺序必须和原来一样。"
+            + wording.RULES.rules(text)
+        )
+
+        def ask(more: str) -> list[str]:
+            result = self._ask(
+                prompt + more + "只返回 JSON：{\"lines\":[\"第一行译文\",\"第二行译文\"]}\n\n"
+                + json.dumps(lines, ensure_ascii=False)
+            ).get("lines")
+            if not isinstance(result, list) or len(result) != len(lines):
+                raise DownloadError("翻译 API 返回的行数和字幕不一样，可以再试一次")
+            return [str(line).strip() for line in result]
+
+        return wording.RULES.faithful(text, ask)
 
     def lines_to_say(self, lines: list[str], name: str) -> list[dict[str, str]]:
         """What a fan wants to say to a member, in Japanese that can be read aloud."""
@@ -875,7 +888,7 @@ class TranslationClient:
             "ja 是自然、亲切、简短、好说出口的日语，原文已经是日文的一个字都不要改；"
             "kana 是 ja 整句的读音，全部用平假名（外来语也用平假名），词和词之间用空格隔开，"
             "助词按实际发音写（は写成わ、へ写成え、を写成お），不要漏掉任何词；"
-            "zh 是这一行的简体中文意思，人名保留原文。"
+            "zh 是这一行的简体中文意思，说得自然，人名、歌名和节目名保留原文。"
             "行数和顺序必须和原来一样，不要补充解释。"
             + wording.BOOK.rule("\n".join(lines), into_japanese=True)
             + '只返回 JSON：{"lines":[{"ja":"…","kana":"…","zh":"…"}]}\n\n' + json.dumps(lines, ensure_ascii=False)
@@ -1603,7 +1616,7 @@ class BackgroundWatcher:
             if stage_callback:
                 stage_callback("translation")
             try:
-                translation = translator.translate(original)
+                translation = translator.translate(original, about_member(service_id, str(group.get("name") or "")))
             except (DownloadError, OSError, ValueError) as exc:
                 raise PipelineStageError("translation", f"自动翻译失败：{exc}") from exc
             if translation:
