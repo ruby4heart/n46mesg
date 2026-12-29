@@ -3,7 +3,8 @@
 The program says each time which state is its newest.  Whatever is missing here
 is fetched in the background: first the texts, which are small, then photos and
 voice messages if the user wants them, the newest first and up to a limit.  The
-copy that is complete stays in use until the next one is.
+copy that is complete stays in use until the next one is.  Blogs and news that
+are newer come from the feeds, see reading.py.
 """
 
 import asyncio
@@ -19,8 +20,11 @@ from astrbot.api import logger
 
 from .answering import kept
 from .answering.answers import QqAnswers
-from .answering.basics import DownloadError, parse_timestamp
+from .answering.basics import BEIJING, JAPAN, UTC, DownloadError, parse_timestamp
+from .answering.sites import KINDS
 from .answering.template import TelegramTemplateSettings, message_text
+from .answering.words import understand
+from .reading import Reader
 
 MOST_BYTES = 1 << 30  # for photos and voice messages
 LEAST_FREE = 1 << 30  # of the disk, so that nothing else runs out of space
@@ -30,7 +34,6 @@ RETRY_SECONDS = 60
 EDGE = 1080
 PICTURE_BYTES = 20 << 20
 PHOTOS, VOICES = (".avif", ".webp", ".jpg"), (".ogg", ".m4a")
-BEIJING = datetime.timezone(datetime.timedelta(hours=8))
 
 
 class Copy:
@@ -48,8 +51,10 @@ class Copy:
         self.full = False  # only the newest photos and voice messages have a place
         self.problem = ""
         self.lost: set[tuple] = set()  # what the program could not send either
+        self.reader = Reader(folder.with_name("feeds.json"), self._known, self._looked)
+        self.telling: asyncio.Task | None = None
         self.answers = QqAnswers(
-            library=lambda: self.kept, organizer=lambda: self, articles=lambda: kept.KeptArticles(self.kept),
+            library=lambda: self.kept, organizer=lambda: self, articles=self._articles,
             schedule=lambda: self.kept, upcoming=lambda *days: self.kept.upcoming(*days),
             write=self._write, status=self._status, with_media=lambda: self.kept.contents["send_media"],
             receiving=lambda: False, folder=folder / "sent", available=lambda item: self._stored(item) is not None,
@@ -63,6 +68,7 @@ class Copy:
 
     def load(self) -> None:
         """What was kept before AstrBot was started."""
+        self.reader.load()
         try:
             name, _, self.checked = (self.folder / "current").read_text("utf-8").partition("\n")
             state = kept.Kept(self.blocks, name, see)
@@ -84,8 +90,22 @@ class Copy:
             "heard": self.newest, "has": self.kept.contents["mode"] if self.kept else "",
             "ready": self.kept is not None, "finished": bool(self.finished) and self.finished == self.newest,
             "bytes": self.size, "files": self.files, "left": self.left, "full": self.full,
-            "problem": self.problem,
+            "problem": self.problem, "feeds": self.reader.report(),
         }
+
+    def _articles(self) -> kept.KeptArticles:
+        return kept.KeptArticles(self.kept, self.reader.newer)
+
+    def _known(self, source: str, first: str, last: str) -> set[str]:
+        return self._articles().ids(source, first, last) if self.kept else set()
+
+    def _looked(self) -> None:
+        """The feeds were read; the program may want to know how that went."""
+        self.telling = asyncio.create_task(self._tell())
+
+    async def _tell(self) -> None:
+        with contextlib.suppress(Exception):  # it will hear it with the next question
+            await self.tell(self.report())
 
     # -- keeping up ----------------------------------------------------------
 
@@ -94,9 +114,12 @@ class Copy:
         if not isinstance(news, dict) or not isinstance(news.get("stamp"), str):
             return
         self.newest = news["stamp"]
+        if self.newest:
+            self.reader.heard(news.get("feeds") or {})
         busy = self.task is not None and not self.task.done()
         if not self.newest:
             await self.stop()
+            await self.reader.forget()
             self.kept, self.finished, self.problem, self.left, self.full = None, "", "", 0, False
             if self.folder.is_dir():
                 await asyncio.to_thread(shutil.rmtree, self.folder, True)
@@ -114,6 +137,7 @@ class Copy:
             write(self.folder / "current", f"{self.kept.name}\n{checked}".encode())
 
     async def stop(self) -> None:
+        await self.reader.stop()
         if self.task:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
@@ -134,8 +158,7 @@ class Copy:
             self.problem, self.retry_at = str(exc) or type(exc).__name__, time.monotonic() + RETRY_SECONDS
         finally:
             await asyncio.to_thread(self._measure)
-        with contextlib.suppress(Exception):  # it will hear it with the next question
-            await self.tell(self.report())
+        await self._tell()
 
     async def _fetch_texts(self, name: str) -> None:
         self.blocks.mkdir(parents=True, exist_ok=True)
@@ -156,6 +179,7 @@ class Copy:
         for path in self.blocks.iterdir():
             if path.stem not in needed:
                 path.unlink(missing_ok=True)
+        await self.reader.tidy()
         if first:
             counts = state.contents["counts"]
             logger.info(f"电脑关机时也能查了：存下 {counts['messages']} 条消息、{counts['blog']} 篇博客")
@@ -268,18 +292,38 @@ class Copy:
             return None
         parts = self.answers.answer(umo, text)
         if HERE not in parts[0]["text"]:
-            note = f"（电脑没连上{f'，存到 {moment}' if (moment := self._until()) else ''}）"
+            note = f"（电脑没连上{self._how_new(text)}）"
             for part in parts:
                 if part["kind"] in {"text", "photo"}:  # QQ shows video and voice without any text
                     part["text"] = f"{part['text']}\n\n{note}".strip()
                     break
         return parts
 
-    def _until(self) -> str:
-        if not self.checked:
+    def new_article(self, entry_id: str) -> list[dict]:
+        try:
+            return self.answers.new_article(entry_id)
+        finally:
+            self.kept.release()
+
+    def asks_for(self, umo: str, text: str) -> str:
+        """Whether an allowed chat asks for "blog" or "news", which may be newer in the feeds."""
+        if not self.kept or umo not in self.kept.contents["chats"]:
             return ""
-        moment = parse_timestamp(self.checked).astimezone(BEIJING)
-        return f"{moment.month}/{moment.day} {moment:%H:%M} 北京时间"
+        with contextlib.suppress(DownloadError):
+            if (what := understand(text, datetime.datetime.now(JAPAN).date()).what) in KINDS:
+                return what
+        return ""
+
+    def _how_new(self, text: str) -> str:
+        with contextlib.suppress(DownloadError):
+            what = understand(text, datetime.datetime.now(JAPAN).date()).what
+            kinds = KINDS if what == "pick" else {what} & KINDS.keys()  # "第 2 篇" of either
+            if read := min(filter(None, map(self.reader.until, kinds)), default=0):
+                return f"，{in_beijing(datetime.datetime.fromtimestamp(read, UTC))} 从 RSS 读取"
+        return f"，存到 {moment}" if (moment := self._until()) else ""
+
+    def _until(self) -> str:
+        return in_beijing(parse_timestamp(self.checked)) if self.checked else ""
 
     def _status(self) -> str:
         counts = self.kept.contents["counts"]
@@ -287,8 +331,16 @@ class Copy:
             f"电脑没连上，现在用的是{HERE}。",
             f"内容到：{self._until()}" if self.checked else "",
             f"消息 {counts['messages']} 条，博客 {counts['blog']} 篇",
+            self._feeds_in_words(),
             "新消息要等电脑打开以后才会接收。",
         )))
+
+    def _feeds_in_words(self) -> str:
+        if not self.reader.sources():
+            return ""
+        if self.reader.problem:
+            return "博客和新闻由服务器自己读，但现在读不到 RSS。"
+        return f"博客和新闻由服务器自己读{'，有新的会照常转发' if self.reader.plan.get('forward') else ''}。"
 
     def _write(self, item: dict, name: str, service: str) -> str:
         return message_text(item, name, service, TelegramTemplateSettings(**self.kept.contents["template"]))
@@ -313,6 +365,11 @@ class Copy:
 
 
 HERE = "服务器上存的一份"
+
+
+def in_beijing(moment: datetime.datetime) -> str:
+    moment = moment.astimezone(BEIJING)
+    return f"{moment.month}/{moment.day} {moment:%H:%M} 北京时间"
 
 
 async def gathered(tasks) -> None:

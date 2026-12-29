@@ -23,12 +23,11 @@ from typing import Any, Callable, Iterable
 
 from answering import kept
 from answering.basics import JAPAN, SERVICES, DownloadError, format_timestamp, japan_day, message_sort_key
-from articles import article_text
-from blog_rss import BlogRssError, normalize_remote_url
+from answering.feeds import entry_text, picture_address, stable_entry_id
+from answering.sites import CATEGORY_NAMES, KINDS
 from library import SETTLE_NS, SPOKEN, UNSETTLED, GroupArchive, MessageLibrary
 from nogizaka_downloader import atomic_write_json, load_json
 from organizer import shrink
-from site_sources import CATEGORY_NAMES, KINDS
 
 
 MODES = ("off", "text", "all")
@@ -37,6 +36,7 @@ DATES_SECONDS = 10 * 60
 DAYS_BACK, DAYS_AHEAD = 31, 92
 REST_SECONDS = 0.05  # between two members, so that nothing else has to wait
 ADDRESS = "/qq-copy/"
+PACKED_AS = 2  # changes when the blocks of articles have to be packed again
 WATCHED = ("metadata", "history", "media", "small", SPOKEN, "group.json")
 
 
@@ -50,13 +50,6 @@ def _json(text: Any) -> dict[str, Any]:
 
 def _crc(text: Any) -> int:
     return zlib.crc32(str(text).encode())
-
-
-def _address(picture: Any) -> str:
-    try:
-        return normalize_remote_url(picture.get("url"))
-    except (BlogRssError, AttributeError):
-        return ""
 
 
 class QqCopy:
@@ -173,7 +166,7 @@ class QqCopy:
         } | settings
         stamp = self._keep(contents)
         atomic_write_json(self.folder / "state.json", {
-            "format": kept.FORMAT, "groups": groups, "articles": articles, "looked_at": looked_at,
+            "format": kept.FORMAT, "groups": groups, "articles": articles, "looked_at": looked_at, "packed_as": PACKED_AS,
             "dates": dates, "dated": dated, "stamp": stamp,
         })
         before = {state.get("stamp"), self.stamp}
@@ -275,6 +268,8 @@ class QqCopy:
 
     def _articles(self, state: dict[str, Any], here: set[str], year: str) -> tuple[dict[str, Any], list[Any]]:
         path, before = self.article_store(), state.get("articles") or {}
+        if state.get("packed_as") != PACKED_AS:
+            state, before = {}, {}
         looked_at: list[Any] = [year]
         for file in (path, path.with_name(f"{path.name}-wal")):
             try:
@@ -316,12 +311,14 @@ class QqCopy:
         )
         for row in rows:
             entry, translation = _json(row["entry_json"]), _json(row["translation_json"])
+            name = stable_entry_id(row["article_key"])  # what the plugin will call it
             yield {
-                "id": row["entry_id"], "number": row["number"], "published_at": row["published_at"], "member_name": row["member_name"],
+                "id": row["entry_id"], "also": name if name != row["entry_id"] else "", "number": row["number"],
+                "published_at": row["published_at"], "member_name": row["member_name"],
                 "title": row["title"], "title_zh": str(translation.get("titleZh") or ""),
                 "category_name": CATEGORY_NAMES.get(row["category"], ""),
-                "body": article_text(entry), "translation": str(translation.get("bodyZh") or ""),
-                "pictures": [_address(picture) for picture in entry.get("images") or []],
+                "body": entry_text(entry), "translation": str(translation.get("bodyZh") or ""),
+                "pictures": [picture_address(picture) for picture in entry.get("images") or []],
             }
 
     # -- dates -------------------------------------------------------------------

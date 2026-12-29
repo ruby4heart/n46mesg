@@ -13,6 +13,7 @@ from unittest.mock import patch
 import qq_bot
 import server
 from answering import basics
+from answering.basics import BEIJING, night_end
 from nogizaka_downloader import DownloadError
 
 
@@ -20,7 +21,7 @@ GROUP = "qqbot:GroupMessage:G1"
 OTHER = "qqbot:GroupMessage:G2"
 PRIVATE = "qqbot:FriendMessage:U1"
 PLUGIN = {"version": "1.0.0", "robots": [{"id": "qqbot", "name": "qq_official"}]}
-NOON = datetime(2026, 12, 23, 12, tzinfo=qq_bot.CHINA_STANDARD_TIME).timestamp()
+NOON = datetime(2026, 12, 23, 12, tzinfo=BEIJING).timestamp()
 HOUR = 3600
 
 
@@ -148,7 +149,7 @@ class QueueTests(unittest.TestCase):
         self.assertIsNone(self.next())
         self.now += HOUR + 120
         self.assertIsNotNone(self.next())
-        self.assertEqual(qq_bot.night_end(NOON), 0)
+        self.assertEqual(night_end(NOON), 0)
 
         self.now = NOON + 14 * HOUR
         self.subscribe(OTHER, "aiocqhttp")
@@ -364,7 +365,7 @@ class ServiceTests(ServiceCase):
             metadata = archive.read(f"{qq_bot.PLUGIN_NAME}/metadata.yaml").decode()
             code = archive.read(f"{qq_bot.PLUGIN_NAME}/main.py").decode()
         own = {name for name in names if "/answering/" not in name}  # the rest is in tests/test_qq_copy.py
-        files = ("main.py", "link.py", "copies.py", "metadata.yaml", "_conf_schema.json")
+        files = ("main.py", "link.py", "copies.py", "reading.py", "metadata.yaml", "_conf_schema.json")
         self.assertEqual(own, {f"{qq_bot.PLUGIN_NAME}/{name}" for name in files})
         self.assertIn(f"name: {qq_bot.PLUGIN_NAME}", metadata.splitlines())
         version = code.split('VERSION = "')[1].split('"')[0]

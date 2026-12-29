@@ -6,7 +6,7 @@ from pathlib import Path
 from mentioned_dates import find_dates
 from nogizaka_downloader import DownloadError
 from reminders import Reminders, due_text
-from site_sources import article_key, feed_address, member_number, news_category, source_of, split_server, utc_moment, without_key
+from answering.sites import article_key, feed_address, member_number, news_category, source_of, split_server, utc_moment, without_key
 
 
 class SourceTests(unittest.TestCase):

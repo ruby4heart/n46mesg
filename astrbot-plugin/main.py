@@ -10,6 +10,7 @@ import json
 import os
 import re
 import tempfile
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -20,10 +21,11 @@ from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, MessageChain, filter
 from astrbot.api.star import Context, Star, StarTools
 
+from .answering.basics import night_end
 from .copies import Copy
 from .link import Link, NotHere
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 NAME = "astrbot_plugin_sakamichimsg"
 OFFICIAL = {"qq_official", "qq_official_webhook"}
 MENU_ROUTES = re.compile(r"/v2/(menu|panels(/[\w-]+)?(\?[\w=&%.-]+)?)", re.ASCII)
@@ -32,6 +34,8 @@ FILE_SECONDS = 15 * 60
 RETRY_SECONDS = 15
 PAUSE_SECONDS = 1.5  # between two messages, so that QQ does not see a flood
 PATIENCE = 4  # with a program that may have been switched off just now
+FEED_PATIENCE = 8  # with the RSS server, when somebody asks for articles
+GONE_SECONDS = 2 * 60  # without the program, before the feeds are read and passed on from here
 # The program only answers requests addressed to this computer.
 HEADERS = {"Host": "127.0.0.1"}
 
@@ -131,7 +135,10 @@ class SakamichiMessage(Star):
         if self.link.here:
             return
         logger.info(f"正在 {self.link.port} 端口等待电脑上的 sakamichimsg 连接")
+        gone = time.monotonic()
         while not self.link.here:
+            if time.monotonic() - gone > GONE_SECONDS:
+                await self._pass_on()
             await asyncio.sleep(1)
         logger.info("电脑上的 sakamichimsg 已连接")
 
@@ -144,6 +151,25 @@ class SakamichiMessage(Star):
             except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
                 await asyncio.sleep(3)
 
+    async def _pass_on(self):
+        """The program is away: a new blog or a news item goes to a chat from here."""
+        reader = self.copy.reader
+        reader.look(alone=True)
+        robots = {robot["id"]: robot["name"] for robot in self._robots()}
+        resting = {robot for robot, name in robots.items() if name in OFFICIAL} if night_end(time.time()) else set()
+        found = reader.next(lambda umo: umo.partition(":")[0] in robots.keys() - resting) if self.copy.kept else None
+        if not found:
+            return
+        umo, scene, article = found
+        parts = await asyncio.to_thread(self.copy.new_article, article)
+        reader.mark(umo, article, told=False)
+        for number, part in enumerate(parts):
+            result = await self._run(part | {"id": 0, "umo": umo, "scene": scene})
+            await asyncio.sleep(PAUSE_SECONDS)
+            if number == 0 and not result["ok"] and not result.get("uncertain"):
+                reader.failed(umo, article)
+                return
+
     # -- sending -------------------------------------------------------------
 
     async def _work(self):
@@ -153,6 +179,7 @@ class SakamichiMessage(Star):
                 if self.link:
                     await self._wait_for_program()
                 robots, copy = self._robots(), {"copy": self.copy.report()} if self.copy else {}
+                passed_on = self.copy.reader.untold() if self.copy else []
                 answer = await self._call(
                     "next",
                     {
@@ -160,15 +187,21 @@ class SakamichiMessage(Star):
                         "wait": WAIT_SECONDS if robots else 3,
                         "plugin": {"version": VERSION, "robots": robots} | copy,
                         "got": self.got,
+                        "passed_on": passed_on,
                     },
                 )
                 reachable = True
                 if self.copy:
+                    self.copy.reader.told(passed_on)
                     await self.copy.heard(answer.get("copy"))
-                if answer.get("job"):
-                    self.got = answer["job"]["id"]
-                    await self._report(await self._run(answer["job"]))
-                    if answer["job"]["kind"] != "robot":
+                    self.copy.reader.look(alone=False)
+                if job := answer.get("job"):
+                    self.got = job["id"]
+                    result = await self._run(job)
+                    if self.copy and job.get("article") and (result["ok"] or result.get("uncertain")):
+                        self.copy.reader.mark(job["umo"], job["article"], told=True)
+                    await self._report(result)
+                    if job["kind"] != "robot":
                         await asyncio.sleep(PAUSE_SECONDS)
             except asyncio.CancelledError:
                 raise
@@ -310,6 +343,8 @@ class SakamichiMessage(Star):
         parts = None
         if self.copy:
             try:
+                if self.copy.asks_for(umo, text):
+                    await self.copy.reader.fresh(FEED_PATIENCE)
                 parts = await asyncio.to_thread(self.copy.answer, umo, text)
             except Exception as exc:
                 logger.warning(f"没能用存下的内容回答：{type(exc).__name__}: {exc}")

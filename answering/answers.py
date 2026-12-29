@@ -43,10 +43,13 @@ KEEP_CHATS = 50
 MEDIA_SECONDS = 20  # the plugin waits 45 s for an answer
 SITE_SECONDS = 15
 ASK_AGAIN_SECONDS = 60 * 60
+ARTICLE_LENGTH = 700  # of a new article that nobody has asked for
 Part = dict[str, Any]
 
 
-def article_text(article: dict[str, Any], limit: int = 0, when: str = "") -> str:
+def article_text(
+    article: dict[str, Any], limit: int = 0, when: str = "", more: str = "全文在电脑上的程序里"
+) -> str:
     """An article the way it appears in QQ, where robots must not send links."""
     group = SERVICES[article["service"]]
     what = article["member_name"] if article["kind"] == "blog" else article["category_name"]
@@ -54,7 +57,7 @@ def article_text(article: dict[str, Any], limit: int = 0, when: str = "") -> str
     body = re.sub(r"\s*\[IMAGE_\d+\]\s*", "\n\n", article["translation"] or article["body"]).strip()
     body = re.sub(r"https?://\S+", "", re.sub(r"\n{3,}", "\n\n", body))
     if limit and len(body) > limit:
-        body = f"{body[:limit].rstrip()}…\n（全文在电脑上的程序里）"
+        body = f"{body[:limit].rstrip()}…\n（{more}）"
     kind = "Blog" if article["kind"] == "blog" else "新闻"
     head = "\n".join(filter(None, (f"【{group} {kind} · {what}】", when, title)))
     return f"{head}\n\n{body}".strip()
@@ -444,6 +447,21 @@ class QqAnswers:
         elif article["pictures"]:
             parts += _text(f"（{article['pictures']} 张照片可在电脑上的程序里查看）")
         return self._give(umo, parts)
+
+    def new_article(self, entry_id: str) -> list[Part]:
+        """An article as it goes to a chat that wants to have everything new: the beginning and one picture."""
+        manager = self.articles()
+        article = manager.detail(entry_id)
+        name = f" {article['member_name']}" if article["kind"] == "blog" else ""
+        more = f"发送“/坂道 {'博客' if name else '新闻'}{name}”看全文"
+        parts = _text(article_text(article, ARTICLE_LENGTH, more=more))
+        if self.with_media() and article["pictures"]:
+            try:
+                path = self._file(lambda: manager.picture(entry_id, 0))
+                parts.append({"kind": "photo", "text": "", "path": str(path)})
+            except (DownloadError, OSError) as exc:
+                print(f"没有取到文章的照片：{exc}")
+        return parts
 
     # -- dates -------------------------------------------------------------
 

@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import blog_archive
 from blog_archive import read_hinatazaka, read_nogizaka
-from blog_rss import BlogRssError
+from answering.feeds import BlogRssError
 sys.path.insert(0, str(Path(__file__).parent))
 from test_articles import ArticleCase, article
 

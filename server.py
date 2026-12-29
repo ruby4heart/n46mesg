@@ -32,7 +32,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse, urlsplit
 from urllib.request import Request, getproxies, urlopen
 
 import autostart
@@ -69,7 +69,7 @@ from nogizaka_downloader import (
     visible_groups,
 )
 from organizer import Organizer
-from answering.answers import QqAnswers, article_text
+from answering.answers import ARTICLE_LENGTH, QqAnswers, article_text
 from answering.basics import fill_nickname, message_parts, plain_name
 from old_data import OldData, in_use
 from official_schedule import OfficialSchedule, calendar_file, is_told
@@ -84,7 +84,7 @@ from qq_link import QqLink, chosen_address, in_words, split_address
 from reminders import Reminders, due_text
 from secure_store import DPAPI_SECRET_MARKER, TokenStoreError, TokenVault
 from speech import LONGEST, SpeechKit
-from site_sources import (
+from answering.sites import (
     CATEGORY_NAMES,
     SERVICES as SITE_SERVICES,
     SOURCES,
@@ -120,23 +120,22 @@ from answering.template import (
     template_payload,
 )
 from articles import ArticleManager, news_line
+from answering.feeds import BlogRssError, fetch_feed as fetch_blog_feed
 from blog_rss import (
     BlogDeliveryUncertainError,
-    BlogRssError,
     BlogSettings,
     BlogTranslationSettings,
     HINATAZAKA_COLORS,
     HINATAZAKA_NAMES,
     roman_name,
     BlogTranslator,
-    fetch_feed as fetch_blog_feed,
     fetch_remote_image as fetch_blog_remote_image,
     public_providers as blog_public_providers,
 )
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.20.0"
+APP_VERSION = "1.21.0"
 MENDED = mending.mend(ROOT)  # before anything below opens its files
 KEEPER = mending.Keeper(ROOT)
 DOWNLOAD_ROOT = ROOT / "downloads"
@@ -4283,7 +4282,7 @@ def queue_for_qq(service_id: str, group: dict[str, Any], message: dict[str, Any]
 
 def article_parts(article: dict[str, Any], *, media: bool) -> list[dict[str, str]]:
     """A new article, with its first picture if there is one on this computer."""
-    parts = message_parts(article_text(article, QQ_ARTICLE_LENGTH), None, "text")
+    parts = message_parts(article_text(article, ARTICLE_LENGTH), None, "text")
     picture = get_blog_manager().kept_picture(article["entry_id"]) if media else None
     if picture:
         parts.append({"kind": "photo", "text": "", "path": str(picture)})
@@ -4317,7 +4316,6 @@ def qq_status_text() -> str:
     return "\n".join(lines)
 
 
-QQ_ARTICLE_LENGTH = 700
 
 
 QQ_ANSWERS = QqAnswers(
@@ -4422,6 +4420,43 @@ def qq_copy_settings() -> dict[str, Any]:
     }
 
 
+def qq_feeds() -> dict[str, Any]:
+    """What a plugin has to know to read blogs and news while this computer is off.
+
+    The addresses have the access key of the RSS server in them.  They only go to
+    the user's own AstrBot, over the encrypted connection, and are not kept with
+    the copy on this computer.
+    """
+    try:
+        manager = get_blog_manager()
+        settings = manager.settings()
+    except (BlogRssError, DownloadError):
+        return {}
+    if not settings.enabled:
+        return {}
+    feeds = [[source, url] for source, url in settings.feeds() if not is_this_computer(url)]
+    return {
+        "feeds": feeds, "every": settings.poll_interval_seconds, "chats": QQ_BOT.scenes(),
+        # All of a source that was never read here would seem to be new.
+        "forward": [name for name in SOURCES if settings.sources[name]["qq"] and manager.store.last_checked(name)],
+    } if feeds else {}
+
+
+def feeds_stay_here() -> bool:
+    """Whether no other machine can read the feeds, because the RSS server runs on this one."""
+    try:
+        settings = get_blog_manager().settings()
+    except (BlogRssError, DownloadError):
+        return False
+    return settings.enabled and bool(settings.feeds()) and not qq_feeds()
+
+
+def is_this_computer(url: str) -> bool:
+    """Whether an address leads nowhere else, so that another machine would only find itself."""
+    host = urlsplit(url).hostname or ""
+    return host == "localhost" or host == "::1" or host.startswith("127.")
+
+
 def answer_remote_plugin(
     action: str, body: dict[str, Any], still_there: Callable[[], bool]
 ) -> dict[str, Any] | Path | bytes:
@@ -4431,7 +4466,8 @@ def answer_remote_plugin(
         if report and (news := QQ_COPY.news()) and news["stamp"] != report.get("heard"):
             body = body | {"wait": 0}
         job = next_qq_job(body, still_there)
-        news = QQ_COPY.news() if report else None
+        if news := QQ_COPY.news() if report else None:
+            news = news | ({"feeds": qq_feeds()} if news["stamp"] and QQ_BOT.reads_feeds else {})
         return {"job": for_remote_plugin(job) if job else None} | ({"copy": news} if news else {})
     if action == "untaken":
         QQ_BOT.give_back(int(body["id"]))
@@ -4453,6 +4489,7 @@ def answer_remote_plugin(
 
 def next_qq_job(body: dict[str, Any], still_there: Callable[[], bool]) -> dict[str, Any] | None:
     QQ_BOT.received(body.get("got"))
+    QQ_BOT.passed_on(body.get("passed_on"))
     plugin = body.get("plugin")
     return QQ_BOT.next_job(float(body.get("wait") or 0), plugin if isinstance(plugin, dict) else {}, still_there)
 
@@ -4472,7 +4509,7 @@ def qq_status() -> dict[str, Any]:
         "remote": remote, "address": QQ_BOT.setting("address"), "reached": QQ_LINK.connected, "link_problem": QQ_LINK.problem,
         "menu": qq_menu_status(status),
         "copy": {"mode": QQ_BOT.setting("copy", "text"), "outdated_plugin": bool(status["connected"]) and not QQ_BOT.keeps_copies}
-        | (status["plugin"].get("copy") or {}),
+        | {"feeds_stay_here": remote and feeds_stay_here()} | (status["plugin"].get("copy") or {}),
     }
 
 

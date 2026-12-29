@@ -19,6 +19,8 @@ from typing import Any, Iterable
 UTC = timezone.utc
 # Everything the members publish is dated in Japan.
 JAPAN = timezone(timedelta(hours=9))
+BEIJING = timezone(timedelta(hours=8))
+NIGHT_HOURS = 6  # official robots may not start a conversation before 6:00
 SERVICES = {"nogizaka": "乃木坂46", "hinatazaka": "日向坂46"}
 TEXT_LIMIT = 1500
 # Asked for when nothing is known from a year ago: label and months back.
@@ -52,6 +54,15 @@ def format_timestamp(value: datetime) -> str:
     if value.microsecond:
         return value.isoformat(timespec="microseconds").replace("+00:00", "Z")
     return value.isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def night_end(now: float) -> float:
+    """When the coming morning lets robots speak again, or 0 during the day."""
+    local = datetime.fromtimestamp(now, BEIJING)
+    if local.hour >= NIGHT_HOURS:
+        return 0
+    # A little later, so that a clock that is slightly off does no harm.
+    return local.replace(hour=NIGHT_HOURS, minute=1, second=0, microsecond=0).timestamp()
 
 
 def message_sort_key(message: dict[str, Any]) -> tuple[str, int]:

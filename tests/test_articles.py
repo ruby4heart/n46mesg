@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from articles import ArticleManager, news_line
-from blog_rss import BlogRssError
+from answering.feeds import BlogRssError
 from history import japan_day
 from nogizaka_downloader import format_timestamp
 

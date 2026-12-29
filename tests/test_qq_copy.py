@@ -1,12 +1,15 @@
 """The compressed copy on another machine: complete, small, and as good an answer as the program's own."""
 
 import asyncio
+import bz2
 import importlib
 import importlib.util
 import io
 import json
+import os
 import re
 import shutil
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -14,6 +17,7 @@ import time
 import types
 import unittest
 import zipfile
+from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -23,6 +27,7 @@ import qq_copy
 import server
 from answering import kept
 from answering.answers import QqAnswers
+from answering.feeds import stable_entry_id
 from answering.basics import JAPAN, DownloadError, format_timestamp, parse_timestamp
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -51,6 +56,7 @@ class CopyCase(SiteCase):
         super().setUp()
         self.mode, self.chats, self.media = "text", [GROUP], True
         self.copy = self.new_copy()
+        self.addCleanup(lambda: self.copy.thread and self.copy.thread.join(10))
         this_year = datetime.now(JAPAN).year
         for number, (published, text, kind, zh) in enumerate((
             (f"{this_year - 2}-03-05T01:00:00Z", "二年前", "text", ""),
@@ -195,6 +201,19 @@ class PackingTests(CopyCase):
                 with patch.object(self.copy, "_articles_of", side_effect=AssertionError("read again")):
                     self.pack()
 
+    def test_what_version_1_20_packed_is_packed_again_once(self):
+        first = self.pack().contents["articles"]
+        path = self.copy.folder / "state.json"
+        state = json.loads(path.read_text(encoding="utf-8"))
+        del state["packed_as"]
+        path.write_text(json.dumps(state), encoding="utf-8")
+        with patch.object(self.copy, "_articles_of", wraps=self.copy._articles_of) as packed:
+            self.assertEqual(self.pack().contents["articles"], first)
+            self.assertGreater(packed.call_count, 0)
+            packed.reset_mock()
+            self.pack()
+            self.assertEqual(packed.call_count, 0)
+
     def test_a_translation_and_a_favourite_arrive(self):
         self.pack()
         self.save(1, 3, f"{datetime.now(JAPAN).year - 1}-12-31T14:59:59Z", "大晦日", zh="年三十")
@@ -297,7 +316,7 @@ class Program:
         Path(path).write_bytes(found if isinstance(found, bytes) else found.read_bytes())
 
 
-class PluginTests(CopyCase):
+class PluginCase(CopyCase):
     """The plugin's part, taken from the plugin file as AstrBot unpacks it."""
 
     @classmethod
@@ -317,11 +336,13 @@ class PluginTests(CopyCase):
         api.logger.propagate = False
         with patch.dict(sys.modules, {"astrbot": types.ModuleType("astrbot"), "astrbot.api": api, "plugin_in_astrbot": package}):
             cls.module = importlib.import_module("plugin_in_astrbot.copies")
+            cls.reading = importlib.import_module("plugin_in_astrbot.reading")
 
     def setUp(self):
         super().setUp()
         self.program = Program(self.copy)
         self.folder = self.root / "vps" / "copy"
+        self.plan = None  # what an older program does not say
         self.there = self.start()
 
     def start(self):
@@ -338,10 +359,11 @@ class PluginTests(CopyCase):
 
         async def run():
             there.retry_at = 0
-            await there.heard({"stamp": self.copy.stamp, "checked": self.copy.until})
+            news = {"stamp": self.copy.stamp, "checked": self.copy.until} | ({"feeds": self.plan} if self.plan else {})
+            await there.heard(news)
             if there.task:
                 await asyncio.gather(there.task, return_exceptions=True)
-            await there.heard({"stamp": self.copy.stamp, "checked": self.copy.until})
+            await there.heard(news)
 
         asyncio.run(run())
         return there.report()
@@ -349,6 +371,8 @@ class PluginTests(CopyCase):
     def ask(self, text, umo=GROUP, there=None):
         return (there or self.there).answer(umo, text)
 
+
+class PluginTests(PluginCase):
     def test_it_answers_alone(self):
         self.assertIsNone(self.ask("最新"))
         report = self.sync()
@@ -507,11 +531,314 @@ class PluginTests(CopyCase):
         self.assertLess(shrunk.stat().st_size, size / 3)
 
 
+class FeedTests(PluginCase):
+    """The plugin reads blogs and news itself while the program is away."""
+
+    def setUp(self):
+        super().setUp()
+        sources = ("nogizaka:blog", "nogizaka:news")
+        self.plan = {
+            "feeds": [[source, f"https://rss.example.test/{source}?key=geheim"] for source in sources],
+            "every": 300, "forward": list(sources), "chats": {GROUP: "group"},
+        }
+        self.trouble, self.times = None, 0
+        shown = patch.object(self.reading, "fetch_feed", self.answer_feed)
+        shown.start()
+        self.addCleanup(shown.stop)
+        self.sync()
+
+    def answer_feed(self, url, *, own_server, seen):
+        self.assertTrue(own_server)
+        self.times += 1
+        if self.trouble:
+            raise self.trouble
+        entries = self.feeds[url.partition("test/")[2].partition("?")[0]]
+        if seen.get("digest") == repr(entries):
+            return None
+        seen["digest"] = repr(entries)
+        return {"entries": entries}
+
+    def publish(self, *entries, source="nogizaka:blog"):
+        self.feeds[source] = [*entries, *self.feeds[source]]
+
+    def read(self, there=None):
+        async def run():
+            reader = (there or self.there).reader
+            reader.tried = float("-inf")
+            reader.look(alone=True)
+            await reader.task
+            await asyncio.gather((there or self.there).telling, return_exceptions=True)
+
+        asyncio.run(run())
+
+    def next(self, there=None, ready=lambda umo: True):
+        return (there or self.there).reader.next(ready)
+
+    def test_a_question_gets_what_the_program_has_not_seen(self):
+        self.assertIn("タイトル1", self.ask("博客")[0]["text"])
+        self.publish(article(21, title="夜明け", member="井上和", images=1), article(20, title="夕焼け", days=0.01))
+        self.publish(article(31, title="新曲", category="release"), source="nogizaka:news")
+        self.read()
+        with patch.object(self.there.kept, "see", lambda url: (b"picture", "image/png")):
+            whole = self.ask("博客")
+        self.assertIn("夜明け21\n\n本文です。", whole[0]["text"])
+        self.assertRegex(whole[0]["text"], r"（电脑没连上，\d+/\d+ \d\d:\d\d 北京时间 从 RSS 读取）$")
+        self.assertEqual(Path(whole[1]["path"]).read_bytes(), b"picture")
+        listed = self.ask("博客 最新 4 篇")[0]["text"]
+        self.assertRegex(listed, r"(?s)1\. .*夜明け21.*2\. .*タイトル1.*3\. .*夕焼け20.*4\. ")
+        third = self.ask("第 3 篇")[0]["text"]
+        self.assertIn("夕焼け20", third)
+        self.assertIn("从 RSS 读取", third)
+        self.assertIn("新曲31", self.ask("新闻")[0]["text"])
+        self.assertIn("新曲31", self.ask("新闻 新曲")[0]["text"])
+        self.assertIn("夜明け21", self.ask("博客 井上")[0]["text"])
+        self.assertIn("（电脑没连上，存到", self.ask("昨天 山下")[0]["text"])  # messages only come from the program
+        self.assertIn("博客和新闻由服务器自己读，有新的会照常转发", self.ask("状态")[0]["text"])
+        again = self.start()  # AstrBot was restarted
+        self.assertIn("夜明け21", self.ask("博客", there=again)[0]["text"])
+
+    def test_nothing_is_there_twice_once_the_program_has_it_too(self):
+        self.publish(article(21, title="夜明け"))
+        self.read()
+        before = self.ask("博客 最新 5 篇")[0]["text"]
+        self.assertIn("4 篇", before)
+        self.assertIn("1. ", before.partition("夜明け21")[0])
+        self.manager.check(self.manager.settings())
+        self.sync()
+        self.assertEqual(self.there.reader.newer("nogizaka:blog"), [])
+        for _ in range(2):
+            after = self.ask("博客 最新 5 篇")[0]["text"]
+            self.assertIn("4 篇", after)
+            self.assertIn("1. ", after.partition("中文标题")[0])  # with the translation of the program
+            self.read()
+
+    def test_an_article_the_program_knows_by_another_name(self):
+        with closing(sqlite3.connect(self.manager.store.path)) as db, db:
+            db.execute("UPDATE blog_entries SET entry_id = 'old', article_key = 'nogizaka46.com/7', title = '夜' WHERE entry_id = 'blog-1'")
+        self.sync()
+        self.feeds["nogizaka:blog"] = []
+        self.publish(article(1, title="夜明け") | {"id": stable_entry_id("nogizaka46.com/7")})
+        self.read()
+        self.assertEqual(self.there.reader.newer("nogizaka:blog"), [])
+        self.assertIsNone(self.next())
+
+    def test_new_articles_go_to_the_chats_once(self):
+        self.read()
+        self.assertIsNone(self.next())  # the program has seen all of it
+        self.publish(article(23, title="三"), article(22, title="二", days=0.1), article(21, title="一昨日", days=2))
+        self.publish(article(31, title="新曲", category="release"), source="nogizaka:news")
+        self.plan["chats"] = {GROUP: "group", ALONE: "friend"}
+        self.sync()
+        self.read()
+        self.assertIsNone(self.next(ready=lambda umo: False))  # at night, or without a robot
+        self.assertEqual(self.next(ready=lambda umo: umo == ALONE), (ALONE, "friend", "blog-22"))
+        gone = []
+        while found := self.next():
+            gone.append(found)
+            self.there.reader.mark(found[0], found[2], told=False)
+        self.assertEqual(sorted(gone), sorted(
+            (umo, scene, f"blog-{number}") for number in (22, 23, 31) for umo, scene in self.plan["chats"].items()
+        ))
+        self.assertEqual(gone[0][2], "blog-22")  # the earliest first
+        again = self.start()
+        self.read(again)
+        self.assertIsNone(self.next(again))
+        self.assertEqual(len(again.reader.untold()), 6)
+
+    def test_only_what_is_to_be_passed_on(self):
+        self.publish(article(23, title="三"))
+        self.publish(article(31, title="新曲"), source="nogizaka:news")
+        self.plan["forward"] = ["nogizaka:news"]
+        self.sync()
+        self.read()
+        self.assertEqual(self.next()[2], "blog-31")
+        self.plan["chats"] = {}
+        self.sync()
+        self.assertIsNone(self.next())
+
+    def test_what_did_not_arrive_is_tried_again_later(self):
+        self.publish(article(23, title="三"))
+        self.read()
+        reader, clock = self.there.reader, [1000.0]
+        with patch.object(self.reading.time, "monotonic", lambda: clock[0]):
+            for _ in range(3):
+                self.assertEqual(self.next()[2], "blog-23")
+                reader.mark(GROUP, "blog-23", told=False)
+                reader.failed(GROUP, "blog-23")
+                self.assertIsNone(self.next())
+                self.assertEqual(reader.untold(), [])  # the program may still send it
+                clock[0] += 601
+            self.assertIsNone(self.next())
+
+    def test_what_goes_to_a_chat(self):
+        self.publish(article(23, title="三", text="あ" * 900, images=2))
+        self.read()
+        with patch.object(self.there.kept, "see", lambda url: (b"picture", "image/png")):
+            text, photo = self.there.new_article("blog-23")
+        self.assertIn("【乃木坂46 Blog · 久保史緒里】\n三23\n\nあああ", text["text"])
+        self.assertTrue(text["text"].endswith("…\n（发送“/坂道 博客 久保史緒里”看全文）"), text["text"][-60:])
+        self.assertEqual((photo["kind"], photo["text"], Path(photo["path"]).read_bytes()), ("photo", "", b"picture"))
+        with patch.object(self.there.kept, "see", self.no_connection):
+            self.assertEqual(self.there.new_article("blog-23"), [text])  # better without the picture than not at all
+
+    def test_the_program_does_not_send_it_again(self):
+        queue = qq_bot.QqBotQueue(self.root / "qq.sqlite3")
+        robots = [{"id": "qq", "name": "qq_official"}]
+        for chat in (GROUP, ALONE):
+            queue.request_chat(chat, "", "qq_official", "group")
+            queue.change_chat(chat, "on")
+        self.publish(article(23, title="三"), article(22, title="二"))
+        self.read()
+        self.there.reader.mark(GROUP, "blog-22", told=False)
+        self.there.reader.mark(GROUP, "blog-23", told=False)
+        with patch.object(server, "QQ_BOT", queue), patch.object(server, "QQ_COPY", self.copy):
+            self.manager.article_ready = server.queue_article_for_qq
+            self.section["sources"] = {"nogizaka:blog": {"receive": True, "qq": True}}
+            self.manager.store.discover([article(22, title="二")], "nogizaka:blog", time.time())
+            self.manager.check(self.manager.settings())  # one is in the queue before the plugin comes, one after
+            passed_on = self.there.reader.untold()
+            self.assertEqual([item["title"] for item in passed_on], ["二22", "三23"])
+            ask = lambda **body: server.answer_remote_plugin(
+                "next", {"plugin": {"version": "1.4.0", "robots": robots, "copy": self.there.report()}, **body}, lambda: True
+            )["job"]
+            sent = []
+            job = ask(passed_on=passed_on)
+            while job:
+                sent.append((job["umo"], job["article"]))
+                queue.finish(job["id"], ok=True)
+                job = ask(passed_on=passed_on)  # it may say so more than once
+            self.assertEqual(sorted(sent), [(ALONE, "blog-22"), (ALONE, "blog-23")])
+            records = [record for record in queue.status()["records"] if record["umo"] == GROUP]
+            self.assertEqual({(record["status"], record["text"]) for record in records}, {("sent", "二22"), ("sent", "三23")})
+            queue.enqueue("article:blog-23", "久保史緒里", time.time(), [{"kind": "text", "text": "三", "path": ""}])
+            self.assertIsNone(ask())
+        self.there.reader.told(passed_on)
+        self.assertEqual(self.there.reader.untold(), [])
+        self.assertIsNone(self.next())
+
+    def test_what_the_program_has_sent_is_not_sent_from_here(self):
+        """It was switched off before the copy had the article."""
+        self.publish(article(23, title="三"))
+        self.there.reader.mark(GROUP, "blog-23", told=True)
+        self.read()
+        self.assertIsNone(self.next())
+        self.assertEqual(self.there.reader.untold(), [])
+
+    def test_a_server_that_cannot_be_reached(self):
+        self.publish(article(23, title="三"))
+        self.read()
+        self.trouble = self.reading.BlogRssError("连不上 RSS 服务器")
+        with self.assertLogs("astrbot-test", "WARNING") as log:
+            self.read()
+            self.read()
+        self.assertEqual(len(log.output), 1)
+        self.assertEqual(self.reported["feeds"], {"reads": True, "problem": "连不上 RSS 服务器"})
+        self.assertIn("三23", self.ask("博客")[0]["text"])  # what it had is still good
+        self.assertIn("现在读不到 RSS", self.ask("状态")[0]["text"])
+        self.trouble = None
+        self.read()
+        self.assertEqual(self.there.report()["feeds"], {"reads": True, "problem": ""})
+
+    def test_how_often_the_feeds_are_read(self):
+        reader, clock = self.there.reader, [10_000.0]
+
+        def look(alone, after):
+            clock[0] += after
+            self.times = 0
+
+            async def run():
+                await reader.fresh(5) if alone is None else reader.look(alone=alone)
+                if reader.task:
+                    await reader.task
+
+            reader.task = None
+            asyncio.run(run())
+            return self.times
+
+        with patch.object(self.reading.time, "monotonic", lambda: clock[0]):
+            self.assertEqual(look(False, 0), 2)  # at once, so that the program can say whether it works
+            self.assertEqual(look(False, 1000), 0)  # the program does it now
+            self.assertEqual(look(True, 0), 2)
+            self.assertEqual(look(True, 299), 0)
+            self.assertEqual(look(None, 0), 2)  # somebody has asked
+            self.assertEqual(look(None, 59), 0)
+            self.trouble = self.reading.BlogRssError("连不上 RSS 服务器")
+            self.assertEqual(look(True, 300), 2)
+            self.assertEqual(look(False, 599), 0)
+            self.trouble = None
+            self.assertEqual(look(False, 1), 2)
+            self.assertEqual(look(False, 3599), 0)
+            self.assertEqual(look(False, 1), 2)
+
+    def test_a_slow_server_does_not_hold_up_an_answer(self):
+        self.trouble = None
+        go = threading.Event()
+        self.addCleanup(go.set)
+        with patch.object(self.reading, "fetch_feed", lambda *_, **__: go.wait(10) and None):
+            async def run():
+                started = time.monotonic()
+                self.there.reader.tried = float("-inf")
+                await self.there.reader.fresh(0.1)
+                self.assertLess(time.monotonic() - started, 2)
+                go.set()
+                await self.there.reader.task
+
+            asyncio.run(run())
+
+    def test_the_address_is_only_kept_where_nobody_else_reads_it(self):
+        self.read()
+        path = self.folder.with_name("feeds.json")
+        self.assertIn("geheim", path.read_text(encoding="utf-8"))
+        if os.name == "posix":
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("geheim", repr(self.there.report()) + repr(self.there.kept.contents))
+        self.mode = "off"
+        asyncio.run(self.there.heard({"stamp": ""}))
+        self.assertFalse(path.exists())
+        self.assertEqual(self.there.report()["feeds"], {"reads": False, "problem": ""})
+
+    def test_what_the_program_tells(self):
+        queue = qq_bot.QqBotQueue(self.root / "qq.sqlite3")
+        queue.request_chat(GROUP, "", "qq_official", "group")
+        queue.change_chat(GROUP, "on")
+        config = self.section
+        config.update(server="https://rss.example.test", server_key="geheim", poll_interval_seconds=600)
+        config["sources"] = {name: {"receive": True, "qq": name.endswith("blog")} for name in ("nogizaka:blog", "nogizaka:news")} | {
+            "hinatazaka:news": {"receive": False}, "hinatazaka:blog": {"receive": True, "qq": True},
+        }
+
+        def ask(version):
+            plugin = {"version": version, "robots": [], "copy": {"heard": self.copy.stamp}}
+            return server.answer_remote_plugin("next", {"plugin": plugin}, lambda: True)["copy"].get("feeds")
+
+        with patch.object(server, "QQ_BOT", queue), patch.object(server, "QQ_COPY", self.copy):
+            self.assertIsNone(ask("1.3.0"))
+            self.manager.store.set_checked("hinatazaka:blog", 0)
+            self.assertEqual(ask("1.4.0"), {
+                "feeds": [
+                    ["nogizaka:blog", "https://rss.example.test/nogizaka46/blog?key=geheim"],
+                    ["hinatazaka:blog", "https://rss.example.test/hinatazaka46/blog?key=geheim"],
+                    ["nogizaka:news", "https://rss.example.test/nogizaka46/news?key=geheim"],
+                ],
+                "every": 600, "chats": {GROUP: "group"}, "forward": ["nogizaka:blog"],  # the other was never read
+            })
+            for path in self.copy.folder.glob("*.bz2"):
+                self.assertNotIn(b"geheim", bz2.decompress(path.read_bytes()))
+            config["server"] = "http://127.0.0.1:1200"
+            self.assertEqual(ask("1.4.0"), {})
+            self.assertTrue(server.feeds_stay_here())
+            config["server"] = "http://192.168.1.5:1200"  # may be reached with a VPN
+            self.assertEqual(len(ask("1.4.0")["feeds"]), 3)
+            config["enabled"] = False
+            self.assertEqual(ask("1.4.0"), {})
+            self.assertFalse(server.feeds_stay_here())
+
+
 class SettingTests(unittest.TestCase):
     def test_the_plugin_file_has_everything_it_needs(self):
         with zipfile.ZipFile(io.BytesIO(qq_bot.plugin_archive(server.RESOURCE_ROOT / "astrbot-plugin"))) as archive:
             names = {name.partition("/")[2] for name in archive.namelist()}
-        self.assertLessEqual({"main.py", "copies.py", "link.py", "answering/__init__.py", "answering/kept.py", "answering/kanji.json"}, names)
+        self.assertLessEqual({"main.py", "copies.py", "link.py", "reading.py", "answering/feeds.py", "answering/sites.py", "answering/__init__.py", "answering/kept.py", "answering/kanji.json"}, names)
         for path in (server.RESOURCE_ROOT / "answering").glob("*.py"):
             for line in path.read_text(encoding="utf-8").splitlines():
                 if match := re.match(r"(?:from|import) ([\w.]+)", line):
@@ -523,7 +850,7 @@ class SettingTests(unittest.TestCase):
             queue = qq_bot.QqBotQueue(Path(folder) / "qq.sqlite3")
             link = types.SimpleNamespace(connected=True, problem="")
             with patch.object(server, "QQ_BOT", queue), patch.object(server, "QQ_LINK", link):
-                self.assertEqual(server.qq_status()["copy"], {"mode": "text", "outdated_plugin": False})
+                self.assertEqual(server.qq_status()["copy"], {"mode": "text", "outdated_plugin": False, "feeds_stay_here": False})
                 queue.keep_setting("remote", "1")
                 queue.keep_setting("address", "127.0.0.1:1")
                 self.assertEqual(server.change_qq_settings({"copy": "all"})["copy"]["mode"], "all")
@@ -543,11 +870,13 @@ class SettingTests(unittest.TestCase):
                     queue.nudge()
                     self.assertEqual(ask(), {"job": None})  # an older one is told nothing
                 queue.next_job(0, {"version": "1.3.0", "robots": robots, "copy": {"ready": True, "bytes": 5}})
-                self.assertEqual(server.qq_status()["copy"], {"mode": "all", "outdated_plugin": False, "ready": True, "bytes": 5})
+                self.assertEqual(server.qq_status()["copy"], {
+                    "mode": "all", "outdated_plugin": False, "feeds_stay_here": False, "ready": True, "bytes": 5,
+                })
 
 
 # The tests of the base class run in their own module.
-del SiteCase, CopyCase
+del SiteCase, CopyCase, PluginCase
 
 
 if __name__ == "__main__":

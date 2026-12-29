@@ -26,14 +26,13 @@ from urllib.parse import quote, urlparse
 
 from app_paths import RESOURCE_ROOT
 from blog_archive import BlogArchive
+from answering.feeds import BlogRssError, entry_text, fetch_feed
 from blog_rss import (
     BlogDeliveryUncertainError,
     BlogImageRenderer,
-    BlogRssError,
     BlogSettings,
     BlogTranslationSettings,
     BlogTranslator,
-    fetch_feed,
     fetch_remote_image,
     member_look,
     roman_name,
@@ -45,7 +44,7 @@ from nogizaka_downloader import format_timestamp, parse_timestamp
 from organizer import shrink
 from official_schedule import OfficialSchedule
 from portraits import Portraits, fetch
-from site_sources import (
+from answering.sites import (
     CATEGORY_NAMES,
     SERVICES,
     SOURCES,
@@ -129,12 +128,8 @@ def _json(text: Any, kind: type) -> Any:
     return value if isinstance(value, kind) else kind()
 
 
-def article_text(entry: dict[str, Any]) -> str:
-    return str(entry.get("contentTextMarked") or entry.get("contentText") or "")
-
-
 def _spaces(entry: dict[str, Any]) -> list[int]:
-    """How many empty lines come before each paragraph and picture of article_text()."""
+    """How many empty lines come before each paragraph and picture of entry_text()."""
     blocks = entry.get("contentBlocks") or []
     return [block["gap"] for block in blocks] if all("gap" in block for block in blocks) else []
 
@@ -240,11 +235,11 @@ class ArticleStore:
         ).fetchone()
         if row:
             known = _json(row["entry_json"], dict)
-            if only_new and article_text(known):
+            if only_new and entry_text(known):
                 return False
             # A server that cannot read the article itself only sends the title.
-            if article_text(entry) and any(
-                of(entry) != of(known) for of in (article_text, _spaces, lambda one: one.get("title"))
+            if entry_text(entry) and any(
+                of(entry) != of(known) for of in (entry_text, _spaces, lambda one: one.get("title"))
             ):
                 entry = entry | {"id": row["entry_id"]}
                 translation = _json(row["translation_json"], dict)
@@ -914,7 +909,7 @@ class ArticleManager:
         if kind_of(self.store.get(entry_id)["source"]) != "blog":
             return []
         if not translation.get("bodyZh"):
-            translation = {"titleZh": str(entry.get("title") or ""), "bodyZh": article_text(entry)}
+            translation = {"titleZh": str(entry.get("title") or ""), "bodyZh": entry_text(entry)}
         directory = self._directory(entry_id, entry)
         self.store.set_archive(entry_id, directory)
         with tempfile.TemporaryDirectory(prefix="sakamichimsg-") as folder:
@@ -1051,7 +1046,7 @@ class ArticleManager:
             images[str(index + 1)] = url or f"/api/site/picture?id={quote(entry_id)}&n={index + 1}&reading=1"
         pages = sorted((directory / "rendered").glob("*.png")) if directory else []
         return self._card(row, names) | member_look(row["member_name"], service_of(row["source"])) | {
-            "body": article_text(entry),
+            "body": entry_text(entry),
             "translation": str(translation.get("bodyZh") or ""),
             "outdated": _outdated(entry, translation),
             "images": images,
@@ -1157,11 +1152,11 @@ class ArticleManager:
 
 
 def _letters(entry: dict[str, Any]) -> str:
-    return "".join(article_text(entry).split())
+    return "".join(entry_text(entry).split())
 
 
 def _version(entry: dict[str, Any]) -> str:
-    return hashlib.sha256(article_text(entry).encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(entry_text(entry).encode("utf-8")).hexdigest()[:16]
 
 
 def _outdated(entry: dict[str, Any], translation: dict[str, Any]) -> bool:

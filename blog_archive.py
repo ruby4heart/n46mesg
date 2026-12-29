@@ -21,11 +21,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin
 
-from blog_rss import BlogRssError, entry_from_html
+from answering.feeds import BlogRssError, entry_from_html
 from history import japan_day
 from answering.basics import plain_name
 from nogizaka_downloader import atomic_write_json, format_timestamp, load_json
-from site_sources import SERVICES, member_number
+from answering.sites import SERVICES, member_number
 
 if TYPE_CHECKING:
     from articles import ArticleManager

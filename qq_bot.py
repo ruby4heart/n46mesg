@@ -18,14 +18,12 @@ import threading
 import time
 import zipfile
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from answering.basics import DownloadError, is_private
+from answering.basics import DownloadError, is_private, night_end
 
 
-CHINA_STANDARD_TIME = timezone(timedelta(hours=8))
 PLUGIN_NAME = "astrbot_plugin_sakamichimsg"
 MAX_PENDING_CHATS = 30
 # A message this old is no news any more, for example after a week's holiday.
@@ -37,8 +35,9 @@ CONNECTED_SECONDS = 60
 MAX_WAIT_SECONDS = 25
 MENU_VERSION = (1, 2)  # of the plugin, which passes on questions to a robot since then
 COPY_VERSION = (1, 3)  # which answers by itself while this computer is off
+FEED_VERSION = (1, 4)  # and also reads the blogs and the news then
+PASSED_ON = -1  # in place of the parts of a message, if the plugin was the one to send it
 ROBOT_SECONDS = 25
-NIGHT_HOURS = 6  # official robots may not start a conversation before 6:00
 
 # AstrBot passes on the words of QQ, mostly without the number.
 NO_PERMISSION = re.compile(r"40034105|40034035|主动消息.*无权限|无权限.*主动消息")
@@ -97,15 +96,6 @@ def refusal(umo: str, error: str) -> str:
             return FRIEND_HINT
         return PRIVATE_HINT if NO_PERMISSION.search(error) or REFUSED_BY_USER.search(error) else ""
     return GROUP_HINT if NO_PERMISSION.search(error) else ""
-
-
-def night_end(now: float) -> float:
-    """When the coming morning lets robots speak again, or 0 during the day."""
-    local = datetime.fromtimestamp(now, CHINA_STANDARD_TIME)
-    if local.hour >= NIGHT_HOURS:
-        return 0
-    # A little later, so that a clock that is slightly off does no harm.
-    return local.replace(hour=NIGHT_HOURS, minute=1, second=0, microsecond=0).timestamp()
 
 
 def plugin_archive(directory: Path, link: dict[str, Any] | None = None) -> bytes:
@@ -247,6 +237,13 @@ class QqBotQueue:
         with self.changed, self._connect() as db:
             return [row["umo"] for row in db.execute("SELECT umo FROM chats WHERE state = 'on' ORDER BY umo")]
 
+    def scenes(self) -> dict[str, str]:
+        """The same chats, each with what the plugin has to know to speak there first."""
+        if not self.path.exists():
+            return {}
+        with self.changed, self._connect() as db:
+            return dict(db.execute("SELECT umo, scene FROM chats WHERE state = 'on' ORDER BY umo").fetchall())
+
     def has_chats(self) -> bool:
         if not self.path.exists():
             return False
@@ -257,6 +254,8 @@ class QqBotQueue:
         self, db: sqlite3.Connection, umo: str, message: str, member: str, parts: list[dict[str, str]]
     ) -> None:
         now = self.clock()
+        if db.execute("SELECT 1 FROM jobs WHERE umo = ? AND message = ? AND part = ?", (umo, message, PASSED_ON)).fetchone():
+            return
         db.executemany(
             "INSERT OR IGNORE INTO jobs"
             " (umo, message, part, member, kind, text, path, status, created, updated)"
@@ -277,6 +276,24 @@ class QqBotQueue:
             for row in db.execute("SELECT umo FROM chats WHERE state = 'on'").fetchall():
                 self._insert(db, row["umo"], message, member, parts)
             self.changed.notify_all()
+
+    def passed_on(self, items: Any) -> None:
+        """The plugin has sent these articles by itself while this computer was off."""
+        if not isinstance(items, list) or not items:
+            return
+        with self.changed, self._connect() as db, db:
+            for item in items:
+                umo, message = str(item["umo"]), f"article:{item['article']}"
+                if not db.execute("SELECT 1 FROM chats WHERE umo = ?", (umo,)).fetchone():
+                    continue
+                db.execute(
+                    "DELETE FROM jobs WHERE umo = ? AND message = ? AND status IN ('waiting', 'failed')", (umo, message)
+                )
+                db.execute(
+                    "INSERT OR IGNORE INTO jobs (umo, message, part, member, kind, text, path, status, created, updated)"
+                    " VALUES (?, ?, ?, ?, 'text', ?, '', 'sent', ?, ?)",
+                    (umo, message, PASSED_ON, str(item["member"]), str(item["title"]), self.clock(), float(item["at"])),
+                )
 
     def _skip(self, db: sqlite3.Connection, where: str, values: tuple[Any, ...], why: str) -> None:
         db.execute(
@@ -319,7 +336,10 @@ class QqBotQueue:
             db.execute(
                 "UPDATE jobs SET status = 'sending', updated = ? WHERE id = ?", (now, row["id"])
             )
-            return {key: row[key] for key in ("id", "umo", "scene", "kind", "text", "path")}
+            kind, _, name = row["message"].partition(":")
+            return {key: row[key] for key in ("id", "umo", "scene", "kind", "text", "path")} | (
+                {"article": name} if kind == "article" else {}
+            )
 
     def next_job(
         self, wait: float, plugin: dict[str, Any], still_there: Callable[[], bool] = lambda: True
@@ -368,6 +388,10 @@ class QqBotQueue:
     @property
     def keeps_copies(self) -> bool:
         return self._is_at_least(COPY_VERSION)
+
+    @property
+    def reads_feeds(self) -> bool:
+        return self._is_at_least(FEED_VERSION)
 
     def ask_robot(self, robot: str, method: str, route: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         """Have the plugin ask QQ something about a robot, and wait for the answer."""

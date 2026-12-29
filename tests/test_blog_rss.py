@@ -8,17 +8,14 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 
+from answering.feeds import BlogRssError, fetch_feed, normalize_remote_url, parse_feed
 from blog_rss import (
     BlogImageRenderer,
-    BlogRssError,
     BlogSettings,
     BlogTranslationSettings,
     BlogTranslator,
-    fetch_feed,
     fetch_remote_image,
     member_look,
-    normalize_remote_url,
-    parse_feed,
 )
 
 
@@ -158,7 +155,7 @@ class FeedDownloadTests(unittest.TestCase):
             headers = {"ETag": '"1"', "Content-Encoding": "gzip"}
             return FakeAnswer(gzip.compress(SAMPLE_RSS.encode()), headers)
 
-        with patch("blog_rss.urlopen", answer):
+        with patch("answering.feeds.urlopen", answer):
             address = "http://127.0.0.1:1200/nogizaka46/blog?key=secret"
             feed = fetch_feed(address, own_server=True, seen=seen)
             self.assertIsNone(fetch_feed(address, own_server=True, seen=seen))
@@ -171,7 +168,7 @@ class FeedDownloadTests(unittest.TestCase):
         def refuse(request, timeout):
             raise HTTPError(request.full_url, 403, "", {}, None)
 
-        with patch("blog_rss.urlopen", refuse), self.assertRaisesRegex(BlogRssError, "访问密钥"):
+        with patch("answering.feeds.urlopen", refuse), self.assertRaisesRegex(BlogRssError, "访问密钥"):
             fetch_feed("https://rss.example.test/nogizaka46/blog")
 
 

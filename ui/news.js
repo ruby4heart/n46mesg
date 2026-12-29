@@ -1,6 +1,7 @@
 /* After an update, once: whether anybody has to sign in again, and what is new. */
 
 const NEWS = [
+  ["blog", "AstrBot 直接读 RSS", "电脑关着时，新博客和新闻也会转发到 QQ，不会重复。VPS 上的插件要重新保存、安装一次"],
   ["share", "电脑关机时，QQ 里也能查", "VPS 上的 AstrBot 会自动存一份压缩的消息和博客。先在“设置 → 转发 → QQ”重新保存插件文件，再安装一次"],
   ["chat", "QQ 里也有菜单", "在“设置 → 转发 → QQ”点“放到 QQ 里”。以后点一下就能查今天的消息、某位成员或最新的博客"]
 ];

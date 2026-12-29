@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import bz2
 import hashlib
+import heapq
 import json
 import re
 import threading
@@ -30,6 +31,7 @@ from .basics import (
     plain_name,
     same_days,
 )
+from .sites import SOURCES
 
 
 FORMAT = 1
@@ -136,6 +138,7 @@ def pack_articles(articles: Rows) -> dict[str, Any]:
     columns = {name: [row[name] for row in rows] for name in ARTICLE_COLUMNS}
     return columns | {
         "times": _steps(_seconds(row["published_at"]) for row in rows), "numbers": _steps(row["number"] for row in rows),
+        "also": [row["also"] for row in rows if row.get("also")],
     }
 
 
@@ -305,12 +308,27 @@ class Kept:
 class KeptArticles:
     """In place of the program's articles."""
 
-    def __init__(self, kept: Kept) -> None:
+    def __init__(self, kept: Kept, newer: Callable[[str], Rows] = lambda source: ()) -> None:
         self.kept = kept
+        self.newer = newer  # what the plugin has read itself since, the newest first
 
     def _all(self, source: str, first: str = "", last: str = "") -> Iterator[dict[str, Any]]:
         blocks = self.kept.contents["articles"].get(source, {})
-        return self.kept._newest_first(blocks, first, last, unpack_articles)
+        start, end = _bounds(first, last)
+        return heapq.merge(
+            (row for row in self.newer(source) if start <= row["at"] < end),
+            self.kept._newest_first(blocks, first, last, unpack_articles),
+            key=lambda row: (row["at"], row["number"]), reverse=True,
+        )
+
+    def ids(self, source: str, first: str, last: str) -> set[str]:
+        """Under which names the articles of some days are known, whatever read them first."""
+        blocks = self.kept.contents["articles"].get(source, {})
+        found = {row["id"] for row in self.kept._newest_first(blocks, first, last, unpack_articles)}
+        for name in blocks:
+            if first[:len(name)] <= name <= last[:len(name)]:
+                found.update(self.kept.read(blocks[name]).get("also", ()))
+        return found
 
     @staticmethod
     def _card(source: str, row: dict[str, Any]) -> dict[str, Any]:
@@ -349,7 +367,7 @@ class KeptArticles:
         return any(query in plain_name(text) for text in words)
 
     def _find(self, entry_id: str) -> tuple[str, dict[str, Any]]:
-        for source in self.kept.contents["articles"]:
+        for source in SOURCES:
             for row in self._all(source):
                 if row["id"] == entry_id:
                     return source, row

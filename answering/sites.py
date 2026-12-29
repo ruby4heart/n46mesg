@@ -12,7 +12,7 @@ from datetime import timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
-from answering.basics import SERVICES, format_timestamp, parse_timestamp, plain_name
+from .basics import SERVICES, format_timestamp, parse_timestamp, plain_name
 
 
 DEFAULT_SERVER = "https://rsshub.yuk15n0w.asia"

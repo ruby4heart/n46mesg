@@ -124,10 +124,13 @@ function qqCopyState({ copy, connected, reached }) {
   if (copy.problem) return [copy.problem, "warn"];
   if (!copy.ready) return ["正在把消息和博客存到服务器…", ""];
   const size = `占 ${fileSize(copy.bytes)}`;
+  const { reads, problem } = copy.feeds || {};
+  if (problem) return [`已存到服务器，${size}。但服务器读不到博客和新闻：${problem}`, "warn"];
+  const feeds = !copy.feeds ? "。重新保存、安装一次插件文件，关机后也能收到新博客" : reads ? "。新博客和新闻由服务器自己从 RSS 读" : copy.feeds_stay_here ? "。RSS 服务器在这台电脑上，关机后读不到新博客" : "";
   if (copy.has !== copy.mode) return ["正在更新服务器上的那一份…", ""];
   if (copy.left) return [`文字存好了，照片和语音还差 ${copy.left.toLocaleString()} 个 · ${size}`, ""];
-  if (copy.full) return [`已存到服务器，${size}。照片和语音只留较新的`, "ok"];
-  return [`已存到服务器，${size}${copy.mode === "all" ? "。照片和语音是电脑上已有的，视频不存" : ""}`, "ok"];
+  if (copy.full) return [`已存到服务器，${size}。照片和语音只留较新的${feeds}`, "ok"];
+  return [`已存到服务器，${size}${copy.mode === "all" ? "。照片和语音是电脑上已有的，视频不存" : ""}${feeds}`, "ok"];
 }
 
 function drawQqCopy(data) {

@@ -19,7 +19,7 @@ from urllib.request import Request, urlopen
 
 from PIL import Image
 
-import blog_rss
+from answering import feeds
 import server
 from fortune import FortuneMusic
 from history import JAPAN
@@ -349,7 +349,7 @@ class PagesTests(SiteCase):
     def test_a_server_is_tried_before_it_is_saved(self):
         def fetch(url, *_args, **_options):
             if "/news" in url:
-                raise blog_rss.BlogRssError("RSS 服务器上没有这个地址")
+                raise feeds.BlogRssError("RSS 服务器上没有这个地址")
             return {"feed": {}, "entries": [article(1)]}
 
         with patch.object(server, "fetch_blog_feed", side_effect=fetch):
@@ -427,9 +427,9 @@ class QqCommandTests(SiteCase):
 
 class NetworkTroubleTests(unittest.TestCase):
     def test_the_reason_is_told_in_words(self):
-        self.assertIn("没有程序", blog_rss.network_trouble(URLError(ConnectionRefusedError(111, "refused"))))
-        self.assertIn("很久", blog_rss.network_trouble(TimeoutError()))
-        self.assertIn("断开", blog_rss.network_trouble(ConnectionResetError()))
+        self.assertIn("没有程序", feeds.network_trouble(URLError(ConnectionRefusedError(111, "refused"))))
+        self.assertIn("很久", feeds.network_trouble(TimeoutError()))
+        self.assertIn("断开", feeds.network_trouble(ConnectionResetError()))
 
 
 if __name__ == "__main__":
