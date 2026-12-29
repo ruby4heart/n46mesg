@@ -32,7 +32,7 @@ from urllib.request import Request, urlopen
 
 from app_paths import RESOURCE_ROOT
 from history import japan_day
-from names import plain_name
+from answering.basics import plain_name
 from nogizaka_downloader import atomic_write_json, load_json
 
 

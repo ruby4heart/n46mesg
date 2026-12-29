@@ -23,6 +23,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
 from urllib.request import Request
 
+from answering.basics import DownloadError, format_timestamp, message_sort_key, parse_timestamp
 from connections import open_url
 
 
@@ -73,32 +74,6 @@ def get_service_profile(service_id: str) -> ServiceProfile:
         return SERVICE_PROFILES[normalized]
     except KeyError as exc:
         raise DownloadError(f"不支持的 Message 站点：{service_id}") from exc
-
-
-class DownloadError(RuntimeError):
-    pass
-
-
-def parse_timestamp(value: str) -> datetime:
-    normalized = value.strip()
-    if normalized.endswith("Z"):
-        normalized = normalized[:-1] + "+00:00"
-    try:
-        parsed = datetime.fromisoformat(normalized)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(
-            f"无效时间 {value!r}，示例：2026-01-01T00:00:00Z"
-        ) from exc
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=UTC)
-    return parsed.astimezone(UTC)
-
-
-def format_timestamp(value: datetime) -> str:
-    value = value.astimezone(UTC)
-    if value.microsecond:
-        return value.isoformat(timespec="microseconds").replace("+00:00", "Z")
-    return value.isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def next_timestamp(value: str) -> str:
@@ -183,12 +158,6 @@ def bounded_int(minimum: int, maximum: int):
         return parsed
 
     return parse
-
-
-def message_sort_key(message: dict[str, Any]) -> tuple[str, int]:
-    return str(message.get("published_at") or message.get("updated_at") or ""), int(
-        message.get("id", 0)
-    )
 
 
 def normalize_name(value: str) -> str:

@@ -21,12 +21,12 @@ from typing import Any, Callable
 import autostart
 import old_data
 import server
+from answering.basics import fill_nickname
 from app_paths import APP_NAME, DATA_ROOT
 from desktop_common import (
     ICON_PATH, SHOW_AGAIN, ask_running_copy, ask_to_retry, program_command, redirect_output, running_version,
     show_error, start_afresh,
 )
-from library import fill_nickname
 
 
 ANY_PROCESS = 0xFFFFFFFF

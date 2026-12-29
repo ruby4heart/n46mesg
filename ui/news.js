@@ -1,8 +1,8 @@
 /* After an update, once: whether anybody has to sign in again, and what is new. */
 
 const NEWS = [
-  ["ticket", "咪咕力报名会提醒", "“回忆 → 咪咕力”里有 forTUNE music 的报名时间。开始时和截止前各提醒一次，报名后点“我申请了”"],
-  ["share", "QQ 转发能用 VPS 上的 AstrBot", "在“设置 → 转发 → QQ”里选 AstrBot 装在哪里。装在这台电脑上的不用改"]
+  ["share", "电脑关机时，QQ 里也能查", "VPS 上的 AstrBot 会自动存一份压缩的消息和博客。先在“设置 → 转发 → QQ”重新保存插件文件，再安装一次"],
+  ["chat", "QQ 里可以有菜单", "“设置 → 转发 → QQ → 放到 QQ 里”。点一下就能查今天的消息、某位成员或最新的博客"]
 ];
 
 function loginNews(world) {

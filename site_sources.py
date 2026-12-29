@@ -12,12 +12,10 @@ from datetime import timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
-from names import plain_name
-from nogizaka_downloader import format_timestamp, parse_timestamp
+from answering.basics import SERVICES, format_timestamp, parse_timestamp, plain_name
 
 
 DEFAULT_SERVER = "https://rsshub.yuk15n0w.asia"
-SERVICES = {"nogizaka": "乃木坂46", "hinatazaka": "日向坂46"}
 KINDS = {"blog": "博客", "news": "新闻"}
 SOURCES = tuple(f"{service}:{kind}" for kind in KINDS for service in SERVICES)
 OFFICIAL_SITES = ("nogizaka46.com", "hinatazaka46.com")

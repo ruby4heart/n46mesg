@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Callable
 
-from nogizaka_downloader import DownloadError
+from .basics import DownloadError
 
 
 KINDS = {"photo": "照片", "video": "视频", "audio": "语音"}

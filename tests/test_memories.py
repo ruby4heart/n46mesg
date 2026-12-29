@@ -4,9 +4,9 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
+from answering.basics import highlights, plain_name, same_days
 from app_paths import RESOURCE_ROOT
-from memories import Favorites, footprint, highlights, latest_at_night, longest_streak, moods, same_days, spread
-from names import plain_name
+from memories import Favorites, footprint, latest_at_night, longest_streak, moods, spread
 
 
 class NameTests(unittest.TestCase):

@@ -19,11 +19,10 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.parse import quote, urlparse
 
+from answering.basics import highlights, japan_day, same_days
 from backdrops import Backdrops
-from history import History, japan_day
-from memories import (
-    Favorites, favorite_key, footprint, highlights, latest_at_night, same_days, spread, today,
-)
+from history import History
+from memories import Favorites, favorite_key, footprint, latest_at_night, spread, today
 from nogizaka_downloader import (
     SERVICE_PROFILES,
     DownloadError,
@@ -75,11 +74,6 @@ def is_empty(message: dict[str, Any]) -> bool:
         message.get("text") or message.get("file") or message.get("thumbnail")
         or message.get("type") not in {"text", "picture", "video", "voice"}
     )
-
-
-def fill_nickname(text: str, *, translated: bool) -> str:
-    """The site puts the subscriber's nickname at this mark."""
-    return text.replace("%%%", "你" if translated else "あなた")
 
 
 @dataclass
@@ -188,7 +182,7 @@ class GroupArchive:
         self._files = files
         return changed
 
-    def _names(self, directory: str) -> dict[str, str]:
+    def names_in(self, directory: str) -> dict[str, str]:
         """File name of each finished download, by name without its extension."""
         names: dict[str, str] = {}
         try:
@@ -202,7 +196,7 @@ class GroupArchive:
         return names
 
     def _read_media(self) -> bool:
-        before, self.media = self.media, self._names("media")
+        before, self.media = self.media, self.names_in("media")
         return before != self.media
 
     def contains(self, message: dict[str, Any], needle: str) -> bool:
@@ -213,7 +207,7 @@ class GroupArchive:
         return any(needle in str(text or "").casefold() for text in words)
 
     def _read_small(self) -> bool:
-        self.small = self._names("small")
+        self.small = self.names_in("small")
         return False
 
     def read_optional(self, name: str, default: Any) -> Any:
@@ -382,7 +376,7 @@ class MessageLibrary:
 
     # -- archive discovery -------------------------------------------------
 
-    def _directories(self, service_id: str = "") -> Iterable[tuple[str, int, Path]]:
+    def directories(self, service_id: str = "") -> Iterable[tuple[str, int, Path]]:
         for service in SERVICE_PROFILES:
             if service_id and service != service_id:
                 continue
@@ -406,7 +400,7 @@ class MessageLibrary:
     def holdings(self) -> dict[str, Any]:
         """How many messages there are and from whom, without reading all of them."""
         count, members, newest = 0, [], ""
-        for service_id, group_id, root in self._directories():
+        for service_id, group_id, root in self.directories():
             history = History(root)
             found = {message["id"]: message for month in history.stamps() for message in history.read(month)}
             try:
@@ -431,7 +425,7 @@ class MessageLibrary:
     def names(self, service_id: str) -> dict[int, str]:
         """The members with local messages, without reading these."""
         found = {}
-        for _, group_id, root in self._directories(service_id):
+        for _, group_id, root in self.directories(service_id):
             try:
                 name = json.loads((root / "group.json").read_text(encoding="utf-8")).get("name")
             except (OSError, ValueError, AttributeError):
@@ -443,7 +437,7 @@ class MessageLibrary:
     def _archives(self, service_id: str = "") -> list[GroupArchive]:
         found = {
             root: self.groups.get(root) or GroupArchive(service, group_id, root)
-            for service, group_id, root in self._directories(service_id)
+            for service, group_id, root in self.directories(service_id)
         }
         for archive in found.values():
             archive.refresh()

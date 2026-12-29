@@ -40,7 +40,7 @@ from blog_rss import (
 )
 from history import japan_day
 from mentioned_dates import find_dates
-from names import plain_name
+from answering.basics import plain_name
 from nogizaka_downloader import format_timestamp, parse_timestamp
 from organizer import shrink
 from official_schedule import OfficialSchedule

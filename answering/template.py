@@ -1,12 +1,13 @@
-"""Safe, code-free Telegram message templates."""
+"""Safe, code-free templates for the messages in Telegram and QQ."""
 
 from __future__ import annotations
 
+import argparse
 import re
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from nogizaka_downloader import DownloadError
+from .basics import JAPAN, SERVICES, DownloadError, parse_timestamp
 
 
 MAX_TEMPLATE_LENGTH = 12_000
@@ -178,3 +179,50 @@ def render_telegram_template(
     rendered = "\n".join(lines).strip()
     rendered = re.sub(r"\n{3,}", "\n\n", rendered)
     return rendered or ("媒体消息" if media else "文字消息")
+
+
+def template_context(
+    message: dict[str, Any],
+    member_name: str,
+    service_id: str,
+) -> tuple[dict[str, Any], bool]:
+    timestamp = ""
+    raw_time = str(message.get("published_at", "")).strip()
+    if raw_time:
+        try:
+            value = parse_timestamp(raw_time).astimezone(JAPAN)
+            timestamp = f"{value.month}/{value.day} {value:%H:%M}"
+        except (ValueError, argparse.ArgumentTypeError):
+            timestamp = raw_time
+    message_type = str(message.get("type", "text")).strip().lower()
+    photo_types = {"photo", "image", "picture"}
+    media = message_type in photo_types | {"video"}
+    type_label = (
+        "图片" if message_type in photo_types else "视频" if message_type == "video" else "文字"
+    )
+    return (
+        {
+            "member_name": member_name.strip(),
+            "published_at": timestamp,
+            "translated_text": str(message.get("translation_zh", "")).strip(),
+            "original_text": str(message.get("text", "")).strip(),
+            "message_type": type_label,
+            "service_name": SERVICES.get(service_id, service_id),
+            "media_count": "1" if media else "0",
+            "message_id": str(message.get("id", "")),
+        },
+        media,
+    )
+
+
+def message_text(
+    message: dict[str, Any], member_name: str, service_id: str, settings: TelegramTemplateSettings
+) -> str:
+    context, media = template_context(message, member_name, service_id)
+    if settings.enabled:
+        return render_telegram_template(settings, context, media=media)
+    header = " · ".join(part for part in (context["member_name"], context["published_at"]) if part)
+    parts = [header, context["original_text"]]
+    if context["translated_text"]:
+        parts.append(f"译：{context['translated_text']}")
+    return "\n\n".join(part for part in parts if part) or "媒体消息"

@@ -43,7 +43,7 @@ LARGEST_CALL = 1 << 20
 OTHER_PLUGIN = "服务器上的插件不是从这里保存的。请重新保存插件文件，再到 AstrBot 里安装一次"
 
 # Takes what the plugin asks for and gives back the answer, or the path of a file.
-Handler = Callable[[str, dict[str, Any], Callable[[], bool]], "dict[str, Any] | Path"]
+Handler = Callable[[str, dict[str, Any], Callable[[], bool]], "dict[str, Any] | Path | bytes"]
 
 
 class Refused(Exception):
@@ -166,12 +166,15 @@ class Line:
         # Only good for this certificate, whose key nobody else has.
         self.headers = {"Authorization": f"Bearer {proof(secret, 'program', certificate)}"}
 
-    def ask(self, method: str, path: str, body: dict[str, Any] | Path | None = None) -> tuple[int, dict[str, Any]]:
+    def ask(self, method: str, path: str, body: dict[str, Any] | Path | bytes | None = None) -> tuple[int, dict[str, Any]]:
         if isinstance(body, Path):
             with body.open("rb") as file:
                 size = str(body.stat().st_size)
                 self.http.request(method, path, file, self.headers | {"Content-Type": "application/octet-stream", "Content-Length": size})
                 return self._answer()
+        if isinstance(body, bytes):
+            self.http.request(method, path, body, self.headers | {"Content-Type": "application/octet-stream"})
+            return self._answer()
         data = None if body is None else json.dumps(body, ensure_ascii=False).encode()
         self.http.request(method, path, data, self.headers | {"Content-Type": "application/json"})
         return self._answer()
@@ -340,7 +343,7 @@ class QqLink:
         if taken is False and isinstance(answer, dict) and answer.get("job"):
             self.handler("untaken", {"id": answer["job"]["id"]}, still_there)
 
-    def _bring(self, place: tuple[str, int, str], call_id: str, answer: dict[str, Any] | Path) -> bool | None:
+    def _bring(self, place: tuple[str, int, str], call_id: str, answer: dict[str, Any] | Path | bytes) -> bool | None:
         """Whether the plugin took the answer; None if that cannot be known."""
         sent = False
         for attempt in range(ANSWER_TRIES):

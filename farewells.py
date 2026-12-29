@@ -14,7 +14,7 @@ from typing import Any
 
 from history import japan_day
 from mentioned_dates import DATE, find_dates
-from names import plain_name
+from answering.basics import plain_name
 
 # Directly behind the name: "過去の卒業メンバーの振替" says nothing about anybody.
 # The title is compared in the form of plain_name(), so these words are written that way too.

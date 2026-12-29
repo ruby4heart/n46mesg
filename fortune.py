@@ -22,7 +22,7 @@ from urllib.error import HTTPError
 
 from history import JAPAN
 from meets import short_event
-from names import plain_name
+from answering.basics import plain_name
 from nogizaka_downloader import atomic_write_json, format_timestamp, load_json, parse_timestamp
 from portraits import Fetcher, fetch
 

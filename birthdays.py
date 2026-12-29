@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from names import plain_name
+from answering.basics import plain_name
 
 
 _DAYS = {

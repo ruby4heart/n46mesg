@@ -17,11 +17,11 @@ import json
 import os
 import threading
 import zlib
-from datetime import date, datetime, timedelta, timezone
-from functools import lru_cache
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable
 
+from answering.basics import JAPAN, japan_day
 from nogizaka_downloader import (
     MEDIA_KEYS,
     DownloadError,
@@ -33,8 +33,6 @@ from nogizaka_downloader import (
 )
 
 
-# Everything the members publish is dated in Japan.
-JAPAN = timezone(timedelta(hours=9))
 FIELDS = (
     "id",
     "member_id",
@@ -51,26 +49,6 @@ SUFFIX = ".jsonl.gz"
 READING = 2
 # Files are replaced while the window may be reading them, which Windows forbids.
 FILES = threading.RLock()
-
-
-@lru_cache(maxsize=8192)
-def _next_day(day: str) -> str:
-    return str(date.fromisoformat(day) + timedelta(days=1))
-
-
-def japan_day(moment: str) -> str:
-    """The date of a timestamp of the site, such as "2024-05-01"."""
-    try:
-        if moment[10] == "T" and moment[-1] == "Z":  # as good as always, and much faster
-            return moment[:10] if int(moment[11:13]) < 15 else _next_day(moment[:10])
-        return f"{parse_timestamp(moment).astimezone(JAPAN):%Y-%m-%d}"
-    except Exception:  # an argparse error for anything that is no timestamp
-        return ""
-
-
-def japan_clock(moment: str) -> str:
-    """Hour and minute in Japan, as "23:05"."""
-    return f"{parse_timestamp(moment).astimezone(JAPAN):%H:%M}"
 
 
 def japan_hour(moment: str) -> int:

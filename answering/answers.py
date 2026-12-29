@@ -19,14 +19,19 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-import qq_words
-from history import JAPAN, japan_clock, japan_day
-from library import fill_nickname
-from names import plain_name
-from nogizaka_downloader import DownloadError, format_timestamp
-from qq_bot import message_parts
-from qq_words import KINDS, Wish
-from site_sources import SERVICES
+from .basics import (
+    JAPAN,
+    SERVICES,
+    DownloadError,
+    fill_nickname,
+    format_timestamp,
+    is_private,
+    japan_clock,
+    japan_day,
+    message_parts,
+    plain_name,
+)
+from .words import KINDS, Wish, in_words, understand
 
 
 MOST_IN_GROUP, MOST_ALONE = 5, 4  # replies to one message that QQ lets through
@@ -84,6 +89,7 @@ class QqAnswers:
         with_media: Callable[[], bool],
         receiving: Callable[[], bool],
         folder: Path,
+        available: Callable[[dict[str, Any]], bool] = lambda item: True,
     ) -> None:
         self.library = library
         self.organizer = organizer
@@ -95,6 +101,7 @@ class QqAnswers:
         self.with_media = with_media
         self.receiving = receiving
         self.folder = folder  # for pictures that are not kept on this computer
+        self.available = available  # whether the file of a message can be had at all
         self.lock = threading.Lock()
         self.talks: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self.asked: dict[tuple[str, int, str], float] = {}
@@ -113,7 +120,7 @@ class QqAnswers:
 
     def _give(self, umo: str, parts: list[Part], most: int = 0) -> list[Part]:
         """As much as may be sent now; the rest is kept for "更多"."""
-        fits = most or (MOST_ALONE if ":FriendMessage:" in umo else MOST_IN_GROUP)
+        fits = most or (MOST_ALONE if is_private(umo) else MOST_IN_GROUP)
         talk = self._talk(umo)
         now, talk["rest"], talk["most"] = parts, [], most
         if len(parts) > fits:
@@ -179,7 +186,7 @@ class QqAnswers:
 
     def answer(self, umo: str, text: str) -> list[Part]:
         try:
-            wish = qq_words.understand(text, self._today())
+            wish = understand(text, self._today())
             return self._answer(umo, wish)
         except DownloadError as exc:
             return _text(str(exc))
@@ -261,7 +268,7 @@ class QqAnswers:
             return _text("电脑上还没有接收到任何消息。")
         if not members:
             return _text(f"没有找到“{wish.name}”。可以查询：{'、'.join(member['name'] for member in everybody)}")
-        when = qq_words.in_words(wish.first, wish.last, today)
+        when = in_words(wish.first, wish.last, today)
         if wish.first > f"{today}":
             return _text(f"{when}还没有到。")
         note = self._ask_site(wish, members) if wish.first and wish.first == wish.last else ""
@@ -301,7 +308,7 @@ class QqAnswers:
         text = self.write(self._filled(item), item["name"], item["service_id"])
         if item["type"] == "text":
             return _text(text)
-        if not self.with_media():
+        if not (self.with_media() and self.available(item)):
             return _text(f"{text}\n（{KINDS[item['type']]}可在电脑上的程序里查看）")
         return _with_media(text, item["type"], self._media_of(item))
 
@@ -309,7 +316,7 @@ class QqAnswers:
         """One text with everything that was written, and what belongs to it behind."""
         days = len({item["day"] for item in found}) > 1
         with_media, counts = self.with_media(), dict.fromkeys(KINDS, 0)
-        blocks, media = [head], []
+        blocks, media, missing = [head], [], False
         for item in map(self._filled, found):
             label = " ".join(filter(None, (
                 _short_day(item["day"], today) if days else "", japan_clock(item["published_at"]), item["name"] if names else "",
@@ -319,7 +326,9 @@ class QqAnswers:
                 counts[item["type"]] += 1
                 number = f"{kind} {counts[item['type']]}"
                 mark = f"［{number}］"
-                if with_media:
+                if not self.available(item):
+                    missing = True
+                elif with_media:
                     # Video and voice are shown without a text, in the order of their numbers.
                     caption = f"{number} · {label}" if item["type"] == "photo" else ""
                     media += _with_media(caption, item["type"], self._media_of(item))
@@ -327,8 +336,10 @@ class QqAnswers:
             blocks.append("\n".join(filter(None, (
                 f"{label} {mark}".strip(), item["text"].strip(), f"译：{translation}" if translation else "",
             ))))
-        if any(counts.values()) and not with_media:
+        if any(counts.values()) and not media:
             blocks.append("（照片、视频和语音可在电脑上的程序里查看）")
+        elif missing:
+            blocks.append("（没有附上的，可在电脑上的程序里查看）")
         return [*_text("\n\n".join(blocks)), *media]
 
     def _ask_site(self, wish: Wish, members: list[dict[str, Any]]) -> str:
@@ -386,7 +397,7 @@ class QqAnswers:
 
     def _articles(self, umo: str, wish: Wish) -> list[Part]:
         today, blog = self._today(), wish.what == "blog"
-        when = qq_words.in_words(wish.first, wish.last, today)
+        when = in_words(wish.first, wish.last, today)
         if wish.first > f"{today}":
             return _text(f"{when}还没有到。")
         found = self.articles().chosen(
@@ -467,7 +478,7 @@ class QqAnswers:
                     f"{when}{' 截止' if item.get('deadline') else ''}".strip(), title if len(title) <= 40 else title[:39] + "…",
                 )))
                 lines.setdefault((item["day"] + (item["time"] or "99"), entry), what + (f"（{people}）" if people else ""))
-        when = qq_words.in_words(wish.first, wish.last, today) or "接下来两周"
+        when = in_words(wish.first, wish.last, today) or "接下来两周"
         if not lines:
             return _text(f"{when}没有找到{f'“{wish.name}”的' if wish.name else ''}日程。")
         head = " · ".join(filter(None, (wish.name, f"{when}（日本时间）" if not wish.first else when)))

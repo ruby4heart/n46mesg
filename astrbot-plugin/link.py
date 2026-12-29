@@ -82,6 +82,8 @@ class Link:
         self.fingerprint = ""
         self.calls: deque[dict] = deque()  # not told to the program yet
         self.open: dict[str, tuple[asyncio.Future, str]] = {}
+        self.visits = 0  # how often the program has asked what there is to do
+        self.told: dict[str, int] = {}  # on which visit it was given a call
         self.taken: deque[str] = deque(maxlen=100)
         self.poll: asyncio.Future | None = None
         self.seen = float("-inf")
@@ -116,8 +118,13 @@ class Link:
         """Whether the program is connected."""
         return bool(self.poll and not self.poll.done()) or time.monotonic() - self.seen < GONE_SECONDS
 
-    async def call(self, action: str, body: dict, timeout: float, target: str = "") -> dict:
-        """Ask the program; a file it sends is written to the target."""
+    async def call(self, action: str, body: dict, timeout: float, target: str = "", patience: float = 0) -> dict:
+        """Ask the program; a file it sends is written to the target.
+
+        A program that is there takes a call at once and comes back for the next
+        one.  With some patience only so many seconds are waited for that: a
+        computer that has fallen asleep did not say goodbye.
+        """
         if not self.here:
             raise NotHere("电脑上的程序没有连接")
         call_id, waiting = secrets.token_hex(8), asyncio.get_running_loop().create_future()
@@ -126,9 +133,16 @@ class Link:
         if self.poll and not self.poll.done():
             self.poll.set_result(None)
         try:
+            if patience:
+                await asyncio.wait([waiting], timeout=patience)
+                if not waiting.done() and self.visits <= self.told.get(call_id, float("inf")):
+                    self.calls = deque(call for call in self.calls if call["id"] != call_id)
+                    self.seen = float("-inf")  # the next one need not wait, unless it has come back
+                    raise NotHere("电脑上的程序没有回应")
             return await asyncio.wait_for(waiting, timeout)
         finally:
             del self.open[call_id]
+            self.told.pop(call_id, None)
 
     # -- what the program does -----------------------------------------------
 
@@ -151,7 +165,7 @@ class Link:
             return answer({"error": "密钥不对"}, 403)
         if self.poll and not self.poll.done():
             self.poll.set_result(None)  # an earlier connection that was lost
-        self.seen = time.monotonic()
+        self.seen, self.visits = time.monotonic(), self.visits + 1
         if (session := request.query.get("session", "")) != self.session:
             self.session = session
             self._forget_former()
@@ -167,8 +181,9 @@ class Link:
         gone = request.transport is None or request.transport.is_closing()
         if gone or not self._waiting_call():
             return answer({})
-        self.seen = time.monotonic()
-        return answer(self.calls.popleft())
+        call = self.calls.popleft()
+        self.seen, self.told[call["id"]] = time.monotonic(), self.visits
+        return answer(call)
 
     def _forget_former(self) -> None:
         """The program was started again and knows nothing of what it was asked before."""

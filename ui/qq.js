@@ -115,6 +115,41 @@ async function followQq(settled = () => false) {
   }
 }
 
+/* ---------- what the server keeps for the time this computer is off ---------- */
+
+function qqCopyState({ copy, connected, reached }) {
+  if (copy.outdated_plugin && copy.mode !== "off") return ["AstrBot 里的插件是旧版。重新保存、安装一次插件文件就能用", "warn"];
+  if (copy.mode === "off") return ["电脑没开时，机器人查不到消息和博客", ""];
+  if (!connected) return [reached ? "正在等机器人回应…" : "连上服务器以后，会自动存一份压缩的过去", ""];
+  if (copy.problem) return [copy.problem, "warn"];
+  if (!copy.ready) return ["正在把消息和博客存到服务器…", ""];
+  const size = `占 ${fileSize(copy.bytes)}`;
+  if (copy.has !== copy.mode) return ["正在更新服务器上的那一份…", ""];
+  if (copy.left) return [`文字存好了，照片和语音还差 ${copy.left.toLocaleString()} 个 · ${size}`, ""];
+  if (copy.full) return [`已存到服务器，${size}。照片和语音只留较新的`, "ok"];
+  return [`已存到服务器，${size}${copy.mode === "all" ? "。照片和语音是电脑上已有的，视频不存" : ""}`, "ok"];
+}
+
+function drawQqCopy(data) {
+  const [text, tone] = qqCopyState(data);
+  $("qqCopyState").textContent = text;
+  $("qqCopyState").dataset.tone = tone;
+  $("qqCopy").querySelectorAll("button").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.copy === data.copy.mode)));
+}
+
+/* While something is on its way the page follows it, as long as it is open. */
+let qqCopyWatch = 0;
+
+function followQqCopy({ copy, connected, remote }) {
+  window.clearTimeout(qqCopyWatch);
+  if (!remote || !connected || copy.mode === "off" || copy.outdated_plugin || (copy.finished && copy.has === copy.mode && !copy.problem)) return;
+  qqCopyWatch = window.setTimeout(async () => {
+    if (app.page !== "settings") return;
+    if (document.hidden) return followQqCopy(set.qq);
+    await localApi("/api/qq").then(renderQq).catch(() => {});
+  }, 5000);
+}
+
 async function changeQqPlace(values) {
   await changeQq(values);
   if (!set.qq.connected) $("qqGuide").open = true; // the plugin has to be installed again
@@ -197,12 +232,14 @@ function drawQqMenu({ menu }) {
 
 function renderQq(data) {
   set.qq = data;
+  followQqCopy(data);
   /* Drawing again would take the focus away from a button for nothing. */
   const now = JSON.stringify(data);
   if (now === qqShown) return;
   qqShown = now;
   const [text, tone] = qqConnection(data);
   drawQqPlace(data);
+  drawQqCopy(data);
   $("qqState").textContent = text;
   $("qqState").dataset.tone = tone;
   $("qqRetry").hidden = !data.remote || !data.address || data.connected;
@@ -228,5 +265,9 @@ function connectQq() {
   });
   $("qqAddress").addEventListener("change", () => void changeQqPlace({ address: $("qqAddress").value }));
   $("qqRetry").addEventListener("click", () => void retryQq());
+  $("qqCopy").addEventListener("click", (event) => {
+    const mode = event.target.dataset.copy;
+    if (mode && mode !== set.qq?.copy.mode) void changeQq({ copy: mode });
+  });
   $("qqMediaSwitch").addEventListener("change", (event) => void changeQq({ send_media: event.target.checked }));
 }

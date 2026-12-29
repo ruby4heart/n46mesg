@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import server
 from nogizaka_downloader import DownloadError
-from telegram_templates import (
+from answering.template import (
     DEFAULT_TEMPLATE_SETTINGS,
     TelegramTemplateSettings,
     normalize_template_settings,

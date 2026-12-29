@@ -16,6 +16,7 @@ import threading
 import time
 import unittest
 import zipfile
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -23,6 +24,7 @@ from unittest.mock import patch
 import qq_bot
 import qq_link
 import server
+from answering import basics
 from nogizaka_downloader import DownloadError
 
 
@@ -137,7 +139,7 @@ class QueueTests(unittest.TestCase):
             queue = qq_bot.QqBotQueue(Path(folder) / "qq.sqlite3")
             queue.request_chat(GROUP, "", "qq_official", "group")
             queue.change_chat(GROUP, "on")
-            queue.enqueue("m1", "佐倉", time.time(), qq_bot.message_parts("一", None, "text"))
+            queue.enqueue("m1", "佐倉", time.time(), basics.message_parts("一", None, "text"))
             first = queue.next_job(0, PLUGIN)
             queue.received(None)  # the plugin has just been started and may have had it
             self.assertEqual(queue.status()["records"][0]["status"], "sending")
@@ -326,6 +328,41 @@ class LinkTests(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             self.server.do(self.server.link.call("next", {}, 0.2))
         until(lambda: ("untaken", {"id": 7}) in self.asked, "given back")
+
+    def test_a_program_that_has_just_gone_is_not_waited_for(self):
+        self.connect()
+        until(lambda: self.link.connected, "connected")
+        self.answers["command"] = lambda body, still_there: time.sleep(0.8) or {"ok": True}
+        self.assertEqual(self.server.do(self.server.link.call("command", {}, 10, patience=0.5)), {"ok": True})  # slow, but there
+        self.link.stop()
+        until(lambda: not (self.link.thread and self.link.thread.is_alive()), "stopped", 5)
+        self.assertTrue(self.server.link.here)  # it may come back in a moment
+        started = time.monotonic()
+        with self.assertRaises(ConnectionError):
+            self.server.do(self.server.link.call("command", {}, 10, patience=0.5))
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_a_computer_that_fell_asleep_is_not_waited_for(self):
+        """It took the question, as far as can be seen here, and never comes back."""
+        with closing(qq_link.Line("127.0.0.1", self.server.port, SECRET)) as line:
+            asked = []
+            thread = threading.Thread(target=lambda: asked.append(line.ask("GET", "/calls?wait=10&session=1")))
+            thread.start()
+            until(lambda: self.server.link.poll, "a connection")
+            started = time.monotonic()
+            with self.assertRaises(ConnectionError):
+                self.server.do(self.server.link.call("command", {}, 10, patience=0.5))
+            self.assertLess(time.monotonic() - started, 5)
+            thread.join(5)
+            self.assertEqual(asked[0][1]["action"], "command")
+        self.assertFalse(self.server.link.here)  # so the next question need not wait at all
+
+    def test_bytes_arrive_as_a_file(self):
+        self.answers["file"] = b"\x00small photo" * 1000
+        self.connect()
+        until(lambda: self.link.connected, "connected")
+        self.server.do(self.server.link.call("file", {}, 10, str(self.folder / "photo.jpg")))
+        self.assertEqual((self.folder / "photo.jpg").read_bytes(), self.answers["file"])
 
     def test_without_the_program(self):
         with self.assertRaises(ConnectionError):

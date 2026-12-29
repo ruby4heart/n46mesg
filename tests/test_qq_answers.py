@@ -11,8 +11,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-import qq_answers
 import server
+from answering import answers as qq_answers
+from answering.answers import QqAnswers
 from history import JAPAN
 from nogizaka_downloader import DownloadError, format_timestamp
 
@@ -63,7 +64,7 @@ class AnswerCase(SiteCase):
         self.site = Site()
         self.media = True
         self.receiving = True
-        self.robot = qq_answers.QqAnswers(
+        self.robot = QqAnswers(
             library=lambda: self.library, organizer=lambda: self.site, articles=lambda: self.manager,
             schedule=lambda: server.SCHEDULE, upcoming=server.upcoming, write=server.telegram_message_text,
             status=lambda: "正在接收", with_media=lambda: self.media, receiving=lambda: self.receiving,

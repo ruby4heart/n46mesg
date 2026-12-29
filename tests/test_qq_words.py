@@ -4,7 +4,7 @@ import unittest
 from datetime import date
 
 from nogizaka_downloader import DownloadError
-from qq_words import in_words, understand
+from answering.words import in_words, understand
 
 FRIDAY = date(2026, 12, 25)
 

@@ -23,7 +23,7 @@ from urllib.parse import urljoin
 
 from blog_rss import BlogRssError, entry_from_html
 from history import japan_day
-from names import plain_name
+from answering.basics import plain_name
 from nogizaka_downloader import atomic_write_json, format_timestamp, load_json
 from site_sources import SERVICES, member_number
 

@@ -48,7 +48,7 @@ from connections import open_url
 from history import JAPAN, History, japan_day
 from farewells import find_farewells
 from letters import LetterBox
-from library import MessageLibrary, fill_nickname, message_kind
+from library import MessageLibrary, message_kind
 from nogizaka_downloader import (
     SERVICE_PROFILES,
     ApiClient,
@@ -69,7 +69,8 @@ from nogizaka_downloader import (
     visible_groups,
 )
 from organizer import Organizer
-from names import plain_name
+from answering.answers import QqAnswers, article_text
+from answering.basics import fill_nickname, message_parts, plain_name
 from old_data import OldData, in_use
 from official_schedule import OfficialSchedule, calendar_file, is_told
 from meets import Meets, is_meeting, short_event, split_talk, worth_telling
@@ -77,8 +78,8 @@ from moving import Mover, left_behind, note
 from photo_folder import PhotoFolder
 from portraits import Portraits
 import qq_menu
-from qq_answers import QqAnswers, article_text
-from qq_bot import PLUGIN_NAME, QqBotQueue, message_parts, plugin_archive
+from qq_bot import PLUGIN_NAME, QqBotQueue, plugin_archive
+from qq_copy import ADDRESS as COPY_ADDRESS, MODES as COPY_MODES, QqCopy
 from qq_link import QqLink, chosen_address, in_words, split_address
 from reminders import Reminders, due_text
 from secure_store import DPAPI_SECRET_MARKER, TokenStoreError, TokenVault
@@ -109,11 +110,13 @@ from token_maintenance import (
     TokenMaintenanceManager,
     TokenMaintenanceSettings,
 )
-from telegram_templates import (
+from answering.template import (
     DEFAULT_TEMPLATE_SETTINGS,
     TelegramTemplateSettings,
     normalize_template_settings,
+    message_text,
     render_telegram_template,
+    template_context,
     template_payload,
 )
 from articles import ArticleManager, news_line
@@ -133,7 +136,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "1.19.1"
+APP_VERSION = "1.20.0"
 MENDED = mending.mend(ROOT)  # before anything below opens its files
 KEEPER = mending.Keeper(ROOT)
 DOWNLOAD_ROOT = ROOT / "downloads"
@@ -705,6 +708,16 @@ REMINDERS = Reminders(ROOT / "state" / "reminders.json")
 MEETS = Meets(ROOT / "state" / "meets.json", ROOT / "downloads" / "meets")
 FORTUNE = fortune.FortuneMusic(ROOT / "state" / "fortune.json", lambda: sign_ups_in_news())
 QQ_BOT = QqBotQueue(ROOT / "state" / "qq-bot.sqlite3")
+QQ_COPY = QqCopy(
+    ROOT / "state" / "qq-copy",
+    library=lambda: LIBRARY,
+    article_store=lambda: get_blog_manager().store.path,
+    schedule=lambda: SCHEDULE,
+    upcoming=lambda service, first, last: upcoming(service, first, last),
+    settings=lambda: qq_copy_settings(),
+    checked=lambda: str(WATCHER.status().get("last_cycle_finished") or "") if WATCHER else "",
+    changed=lambda: QQ_BOT.nudge(),
+)
 QQ_LINK = QqLink(lambda action, body, still_there: answer_remote_plugin(action, body, still_there))
 CONFIG_WRITE_LOCK = threading.RLock()
 
@@ -1376,44 +1389,6 @@ def configured_telegram_template(
         return DEFAULT_TEMPLATE_SETTINGS
 
 
-def telegram_template_context(
-    message: dict[str, Any],
-    member_name: str,
-    service_id: str,
-) -> tuple[dict[str, Any], bool]:
-    timestamp = ""
-    raw_time = str(message.get("published_at", "")).strip()
-    if raw_time:
-        try:
-            value = parse_timestamp(raw_time).astimezone(JST)
-            timestamp = f"{value.month}/{value.day} {value:%H:%M}"
-        except (ValueError, argparse.ArgumentTypeError):
-            timestamp = raw_time
-    message_type = str(message.get("type", "text")).strip().lower()
-    photo_types = {"photo", "image", "picture"}
-    media = message_type in photo_types | {"video"}
-    type_label = (
-        "图片" if message_type in photo_types else "视频" if message_type == "video" else "文字"
-    )
-    try:
-        service_name = get_service_profile(service_id).name
-    except DownloadError:
-        service_name = service_id
-    return (
-        {
-            "member_name": member_name.strip(),
-            "published_at": timestamp,
-            "translated_text": str(message.get("translation_zh", "")).strip(),
-            "original_text": str(message.get("text", "")).strip(),
-            "message_type": type_label,
-            "service_name": service_name,
-            "media_count": "1" if media else "0",
-            "message_id": str(message.get("id", "")),
-        },
-        media,
-    )
-
-
 def telegram_template_preview(
     settings_value: Any = None,
     preview_type: str = "text",
@@ -1433,7 +1408,7 @@ def telegram_template_preview(
         "text": "今日は撮影でした。とても楽しかったです！",
         "translation_zh": "今天参加了拍摄，非常开心！",
     }
-    context, media = telegram_template_context(sample, "示例成员", "nogizaka")
+    context, media = template_context(sample, "示例成员", "nogizaka")
     return {
         "preview_type": selected_type,
         "rendered": render_telegram_template(settings, context, media=media),
@@ -1879,19 +1854,7 @@ def telegram_message_text(
     service_id: str = "nogizaka",
     template_settings: TelegramTemplateSettings | None = None,
 ) -> str:
-    context, media = telegram_template_context(message, member_name, service_id)
-    settings = template_settings or configured_telegram_template()
-    if settings.enabled:
-        return render_telegram_template(settings, context, media=media)
-    header = " · ".join(
-        part
-        for part in (context["member_name"], context["published_at"])
-        if part
-    )
-    parts = [header, context["original_text"]]
-    if context["translated_text"]:
-        parts.append(f"译：{context['translated_text']}")
-    return "\n\n".join(part for part in parts if part) or "媒体消息"
+    return message_text(message, member_name, service_id, template_settings or configured_telegram_template())
 
 
 def archive_roots(service_id: str, group_id: int) -> list[Path]:
@@ -4451,14 +4414,33 @@ def for_remote_plugin(part: dict[str, Any]) -> dict[str, Any]:
     return offered | {"path": ""}
 
 
-def answer_remote_plugin(action: str, body: dict[str, Any], still_there: Callable[[], bool]) -> dict[str, Any] | Path:
+def qq_copy_settings() -> dict[str, Any]:
+    """What a plugin has to know to answer alone; only for chats the user has allowed."""
+    return {
+        "mode": QQ_BOT.setting("copy", "text"), "chats": QQ_BOT.allowed(), "send_media": QQ_BOT.send_media,
+        "template": configured_telegram_template().public(),
+    }
+
+
+def answer_remote_plugin(
+    action: str, body: dict[str, Any], still_there: Callable[[], bool]
+) -> dict[str, Any] | Path | bytes:
     """The same questions as from this computer, see _send_qq_job() and handle_qq_plugin()."""
     if action == "next":
+        report = (body.get("plugin") or {}).get("copy")
+        if report and (news := QQ_COPY.news()) and news["stamp"] != report.get("heard"):
+            body = body | {"wait": 0}
         job = next_qq_job(body, still_there)
-        return {"job": for_remote_plugin(job) if job else None}
+        news = QQ_COPY.news() if report else None
+        return {"job": for_remote_plugin(job) if job else None} | ({"copy": news} if news else {})
     if action == "untaken":
         QQ_BOT.give_back(int(body["id"]))
         return {}
+    if action == "copied":
+        QQ_BOT.plugin["copy"] = body
+        return {}
+    if action == "file" and str(body.get("url") or "").startswith(COPY_ADDRESS):
+        return QQ_COPY.file(str(body["url"]))
     if action == "file":
         path = OFFERED.get(str(body.get("url") or ""))
         if path is None or not path.is_file():
@@ -4489,6 +4471,8 @@ def qq_status() -> dict[str, Any]:
     return status | {
         "remote": remote, "address": QQ_BOT.setting("address"), "reached": QQ_LINK.connected, "link_problem": QQ_LINK.problem,
         "menu": qq_menu_status(status),
+        "copy": {"mode": QQ_BOT.setting("copy", "text"), "outdated_plugin": bool(status["connected"]) and not QQ_BOT.keeps_copies}
+        | (status["plugin"].get("copy") or {}),
     }
 
 
@@ -4558,12 +4542,19 @@ def change_qq_settings(body: dict[str, Any]) -> dict[str, Any]:
         QQ_LINK.try_now()
     if "send_media" in body:
         QQ_BOT.set_send_media(body["send_media"] is True)
+    if "copy" in body:
+        if body["copy"] not in COPY_MODES:
+            raise DownloadError("不支持的操作")
+        QQ_BOT.keep_setting("copy", body["copy"])
     if "menu" in body:
         return change_qq_menu(body["menu"] is True)
     if "umo" in body:
         QQ_BOT.change_chat(str(body["umo"]), str(body.get("action") or ""))
     if "retry" in body:
         QQ_BOT.retry(int(body["retry"]))
+    if qq_place():  # the copy there has to follow
+        QQ_COPY.soon()
+        QQ_BOT.nudge()
     return qq_status()
 
 

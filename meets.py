@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from names import plain_name
+from answering.basics import plain_name
 from nogizaka_downloader import DownloadError, atomic_write_json, format_timestamp, load_json
 
 

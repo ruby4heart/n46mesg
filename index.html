@@ -798,6 +798,10 @@
                   <label class="setting-name" for="qqAddress">服务器地址<small>只写 IP 或域名，不要写 AstrBot 网页的端口 6185</small></label>
                   <input id="qqAddress" maxlength="200" placeholder="1.2.3.4" spellcheck="false" autocapitalize="off">
                 </div>
+                <div class="setting" data-qq-at="remote" hidden>
+                  <span class="setting-name">电脑关机时也能查<small id="qqCopyState" aria-live="polite"></small></span>
+                  <div class="segmented" id="qqCopy" role="group" aria-label="在服务器上存什么"><button type="button" data-copy="off">不存</button><button type="button" data-copy="text">文字</button><button type="button" data-copy="all">加照片和语音</button></div>
+                </div>
               </div>
             </section>
             <details class="group" id="qqGuide">

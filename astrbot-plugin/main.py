@@ -20,9 +20,10 @@ from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, MessageChain, filter
 from astrbot.api.star import Context, Star, StarTools
 
+from .copies import Copy
 from .link import Link, NotHere
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 NAME = "astrbot_plugin_sakamichimsg"
 OFFICIAL = {"qq_official", "qq_official_webhook"}
 MENU_ROUTES = re.compile(r"/v2/(menu|panels(/[\w-]+)?(\?[\w=&%.-]+)?)", re.ASCII)
@@ -30,6 +31,7 @@ WAIT_SECONDS = 25
 FILE_SECONDS = 15 * 60
 RETRY_SECONDS = 15
 PAUSE_SECONDS = 1.5  # between two messages, so that QQ does not see a flood
+PATIENCE = 4  # with a program that may have been switched off just now
 # The program only answers requests addressed to this computer.
 HEADERS = {"Host": "127.0.0.1"}
 
@@ -45,6 +47,7 @@ class SakamichiMessage(Star):
         self.session: aiohttp.ClientSession | None = None
         self.task: asyncio.Task | None = None
         self.link: Link | None = None
+        self.copy: Copy | None = None  # only on another machine; here the program sleeps when this does
         self.got: int | None = None  # the last thing to send that arrived here
 
     async def initialize(self):
@@ -52,7 +55,10 @@ class SakamichiMessage(Star):
         place = Path(__file__).with_name("link.json")
         if place.is_file():
             values = json.loads(place.read_text("utf-8"))
-            self.link = Link(int(values["port"]), str(values["secret"]), Path(StarTools.get_data_dir(NAME)))
+            folder = Path(StarTools.get_data_dir(NAME))
+            self.link = Link(int(values["port"]), str(values["secret"]), folder)
+            self.copy = Copy(folder / "copy", self._fetch, lambda report: self._call("copied", report))
+            await asyncio.to_thread(self.copy.load)
         self.session = aiohttp.ClientSession(headers=HEADERS)
         self.task = asyncio.create_task(self._work())
 
@@ -60,6 +66,8 @@ class SakamichiMessage(Star):
         if self.task:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
+        if self.copy:
+            await self.copy.stop()
         if self.link:
             await self.link.stop()
         if self.session:
@@ -72,7 +80,8 @@ class SakamichiMessage(Star):
 
     async def _call(self, action: str, body: dict) -> dict:
         if self.link:
-            answer = await self.link.call(action, body, WAIT_SECONDS + 20)
+            patience = PATIENCE if action == "command" and self.copy.kept else 0
+            answer = await self.link.call(action, body, WAIT_SECONDS + 20, patience=patience)
             if answer.get("error"):
                 raise RuntimeError(answer["error"])
             return answer
@@ -98,9 +107,9 @@ class SakamichiMessage(Star):
                 path = wave if await convert_audio(path, wave) else path
             yield path
 
-    async def _fetch(self, url: str, path: str):
+    async def _fetch(self, url: str, path: str, seconds: float = FILE_SECONDS):
         if self.link:
-            answer = await self.link.call("file", {"url": url}, FILE_SECONDS, path)
+            answer = await self.link.call("file", {"url": url}, seconds, path)
             if answer.get("error"):
                 raise RuntimeError(answer["error"])
             return
@@ -143,17 +152,19 @@ class SakamichiMessage(Star):
             try:
                 if self.link:
                     await self._wait_for_program()
-                robots = self._robots()
+                robots, copy = self._robots(), {"copy": self.copy.report()} if self.copy else {}
                 answer = await self._call(
                     "next",
                     {
                         # Soon after the start some may still be signing in.
                         "wait": WAIT_SECONDS if robots else 3,
-                        "plugin": {"version": VERSION, "robots": robots},
+                        "plugin": {"version": VERSION, "robots": robots} | copy,
                         "got": self.got,
                     },
                 )
                 reachable = True
+                if self.copy:
+                    await self.copy.heard(answer.get("copy"))
                 if answer.get("job"):
                     self.got = answer["job"]["id"]
                     await self._report(await self._run(answer["job"]))
@@ -266,6 +277,7 @@ class SakamichiMessage(Star):
     async def command(self, event: AstrMessageEvent):
         """坂道消息：最新、今天、照片、博客、新闻、日程、搜索，加上名字和日期；发“/坂道 帮助”看全部"""
         words = event.message_str.split(maxsplit=1)
+        text = words[1] if len(words) > 1 else "帮助"
         platform = self.context.get_platform_inst(event.get_platform_id())
         scenes = getattr(platform, "_session_scene", {})
         group = await event.get_group() if event.get_group_id() else None
@@ -274,15 +286,14 @@ class SakamichiMessage(Star):
                 "command",
                 {
                     "umo": event.unified_msg_origin,
-                    "text": words[1] if len(words) > 1 else "帮助",
+                    "text": text,
                     "platform": event.get_platform_name(),
                     "scene": scenes.get(event.session_id, ""),
                     "name": getattr(group, "group_name", "") or "",
                 },
             )
         except (aiohttp.ClientConnectionError, asyncio.TimeoutError, NotHere):
-            yield plain_text_only(event.plain_result("电脑上的 sakamichimsg 没有运行或没有联网，请先打开它。"))
-            return
+            answer = await self._from_copy(event.unified_msg_origin, text)
         except Exception as exc:
             yield plain_text_only(event.plain_result(f"没有成功：{exc}"))
             return
@@ -292,6 +303,17 @@ class SakamichiMessage(Star):
                 continue
             async with self._file(part) as path:
                 yield plain_text_only(event.chain_result(await self._media(platform, part, path)))
+
+
+    async def _from_copy(self, umo: str, text: str) -> dict:
+        """What is known here while the program is away."""
+        parts = None
+        if self.copy:
+            try:
+                parts = await asyncio.to_thread(self.copy.answer, umo, text)
+            except Exception as exc:
+                logger.warning(f"没能用存下的内容回答：{type(exc).__name__}: {exc}")
+        return {"parts": parts or [{"kind": "text", "text": "电脑上的 sakamichimsg 没有运行或没有联网，请先打开它。"}]}
 
 
 def plain_text_only(chain):

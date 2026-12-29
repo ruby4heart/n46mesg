@@ -22,12 +22,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from nogizaka_downloader import DownloadError
+from answering.basics import DownloadError, is_private
 
 
 CHINA_STANDARD_TIME = timezone(timedelta(hours=8))
 PLUGIN_NAME = "astrbot_plugin_sakamichimsg"
-TEXT_LIMIT = 1500
 MAX_PENDING_CHATS = 30
 # A message this old is no news any more, for example after a week's holiday.
 STALE_SECONDS = 24 * 60 * 60
@@ -37,6 +36,7 @@ PERMISSION_RETRY_SECONDS = 30 * 60
 CONNECTED_SECONDS = 60
 MAX_WAIT_SECONDS = 25
 MENU_VERSION = (1, 2)  # of the plugin, which passes on questions to a robot since then
+COPY_VERSION = (1, 3)  # which answers by itself while this computer is off
 ROBOT_SECONDS = 25
 NIGHT_HOURS = 6  # official robots may not start a conversation before 6:00
 
@@ -90,32 +90,6 @@ CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)
 """
 
 
-def split_text(text: str, limit: int = TEXT_LIMIT) -> list[str]:
-    """Cut a long text at line ends where possible."""
-    parts = []
-    text = text.strip()
-    while len(text) > limit:
-        cut = text.rfind("\n", limit // 2, limit)
-        cut = cut if cut > 0 else limit
-        parts.append(text[:cut].rstrip())
-        text = text[cut:].lstrip("\n")
-    return [*parts, text] if text else parts
-
-
-def message_parts(text: str, media: Path | None, kind: str) -> list[dict[str, str]]:
-    """What to send for one message, one entry per message in QQ.
-
-    A picture carries the text along; QQ shows video and voice on their own.
-    """
-    parts = [{"kind": "text", "text": item, "path": ""} for item in split_text(text)]
-    if media is None:
-        return parts
-    if kind == "photo" and len(parts) <= 1:
-        caption = parts[0]["text"] if parts else ""
-        return [{"kind": "photo", "text": caption, "path": str(media)}]
-    return [*parts, {"kind": kind, "text": "", "path": str(media)}]
-
-
 def refusal(umo: str, error: str) -> str:
     """What to do about a message that QQ does not let through, or nothing."""
     if is_private(umo):
@@ -123,10 +97,6 @@ def refusal(umo: str, error: str) -> str:
             return FRIEND_HINT
         return PRIVATE_HINT if NO_PERMISSION.search(error) or REFUSED_BY_USER.search(error) else ""
     return GROUP_HINT if NO_PERMISSION.search(error) else ""
-
-
-def is_private(umo: str) -> bool:
-    return ":FriendMessage:" in umo
 
 
 def night_end(now: float) -> float:
@@ -142,12 +112,16 @@ def plugin_archive(directory: Path, link: dict[str, Any] | None = None) -> bytes
     """The plugin as the zip file that AstrBot installs.
 
     For another machine it says where to wait for this program, see qq_link.py.
+    There it also answers alone, and needs what this program answers with.
     """
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(directory.iterdir()):
             if path.is_file():
                 archive.write(path, f"{PLUGIN_NAME}/{path.name}")
+        for path in sorted((directory.parent / "answering").glob("*.py")):
+            archive.write(path, f"{PLUGIN_NAME}/answering/{path.name}")
+        archive.write(directory.parent / "ui" / "kanji.json", f"{PLUGIN_NAME}/answering/kanji.json")
         if link:
             archive.writestr(f"{PLUGIN_NAME}/link.json", json.dumps(link))
     return buffer.getvalue()
@@ -166,6 +140,7 @@ class QqBotQueue:
         self.errands: dict[int, dict[str, Any]] = {}  # questions to a robot, numbered below zero
         self.numbers = itertools.count(-1, -1)
         self.ready = False
+        self.nudged = False
 
     def _connect(self) -> closing[sqlite3.Connection]:
         if not self.ready:
@@ -265,6 +240,13 @@ class QqBotQueue:
 
     # -- queue -------------------------------------------------------------
 
+    def allowed(self) -> list[str]:
+        """The chats that are switched on."""
+        if not self.path.exists():
+            return []
+        with self.changed, self._connect() as db:
+            return [row["umo"] for row in db.execute("SELECT umo FROM chats WHERE state = 'on' ORDER BY umo")]
+
     def has_chats(self) -> bool:
         if not self.path.exists():
             return False
@@ -358,20 +340,34 @@ class QqBotQueue:
                         return None
                     job = self._errand(robots) or self._claim(robots)
                     remaining = deadline - time.monotonic()
-                    if job or remaining <= 0:
+                    if job or remaining <= 0 or self.nudged:
+                        self.nudged = False
                         return job
                     self.changed.wait(remaining)
             finally:
                 self.waiting -= 1
                 self.seen = self.clock()
 
+    def nudge(self) -> None:
+        """Have the plugin ask again at once, because it is told more than jobs."""
+        with self.changed:
+            self.nudged = True
+            self.changed.notify_all()
+
     # -- the robot itself --------------------------------------------------
+
+    def _is_at_least(self, version: tuple[int, int]) -> bool:
+        numbers = re.findall(r"\d+", str(self.plugin.get("version") or ""))
+        return tuple(map(int, numbers)) >= version
 
     @property
     def knows_menus(self) -> bool:
         """Whether the plugin is new enough to pass on questions to a robot."""
-        numbers = re.findall(r"\d+", str(self.plugin.get("version") or ""))
-        return tuple(map(int, numbers)) >= MENU_VERSION
+        return self._is_at_least(MENU_VERSION)
+
+    @property
+    def keeps_copies(self) -> bool:
+        return self._is_at_least(COPY_VERSION)
 
     def ask_robot(self, robot: str, method: str, route: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         """Have the plugin ask QQ something about a robot, and wait for the answer."""

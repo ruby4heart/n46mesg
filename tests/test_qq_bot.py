@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import qq_bot
 import server
+from answering import basics
 from nogizaka_downloader import DownloadError
 
 
@@ -24,7 +25,7 @@ HOUR = 3600
 
 
 def text(value):
-    return qq_bot.message_parts(value, None, "text")
+    return basics.message_parts(value, None, "text")
 
 
 class QueueTests(unittest.TestCase):
@@ -212,16 +213,16 @@ class QueueTests(unittest.TestCase):
         self.assertFalse(self.queue.connected)
 
     def test_messages_are_divided_the_way_qq_shows_them(self):
-        photo = qq_bot.message_parts("写真", Path("a.jpg"), "photo")
+        photo = basics.message_parts("写真", Path("a.jpg"), "photo")
         self.assertEqual([(part["kind"], part["text"]) for part in photo], [("photo", "写真")])
-        voice = qq_bot.message_parts("声", Path("a.m4a"), "audio")
+        voice = basics.message_parts("声", Path("a.m4a"), "audio")
         self.assertEqual([(part["kind"], part["text"]) for part in voice], [("text", "声"), ("audio", "")])
         long = "\n".join(["あ" * 100] * 40)
-        parts = qq_bot.split_text(long)
-        self.assertTrue(all(len(part) <= qq_bot.TEXT_LIMIT for part in parts))
+        parts = basics.split_text(long)
+        self.assertTrue(all(len(part) <= basics.TEXT_LIMIT for part in parts))
         self.assertEqual("\n".join(parts), long)
-        self.assertEqual("".join(qq_bot.split_text("あ" * 4000)), "あ" * 4000)
-        self.assertEqual(qq_bot.split_text("  "), [])
+        self.assertEqual("".join(basics.split_text("あ" * 4000)), "あ" * 4000)
+        self.assertEqual(basics.split_text("  "), [])
 
 
 class ServiceCase(unittest.TestCase):
@@ -362,9 +363,9 @@ class ServiceTests(ServiceCase):
             names = set(archive.namelist())
             metadata = archive.read(f"{qq_bot.PLUGIN_NAME}/metadata.yaml").decode()
             code = archive.read(f"{qq_bot.PLUGIN_NAME}/main.py").decode()
-        self.assertEqual(
-            names, {f"{qq_bot.PLUGIN_NAME}/{name}" for name in ("main.py", "link.py", "metadata.yaml", "_conf_schema.json")}
-        )
+        own = {name for name in names if "/answering/" not in name}  # the rest is in tests/test_qq_copy.py
+        files = ("main.py", "link.py", "copies.py", "metadata.yaml", "_conf_schema.json")
+        self.assertEqual(own, {f"{qq_bot.PLUGIN_NAME}/{name}" for name in files})
         self.assertIn(f"name: {qq_bot.PLUGIN_NAME}", metadata.splitlines())
         version = code.split('VERSION = "')[1].split('"')[0]
         self.assertIn(f'version: "{version}"', metadata)
