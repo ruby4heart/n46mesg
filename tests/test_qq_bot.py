@@ -75,6 +75,36 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(self.record()["status"], "waiting")
         self.assertIsNotNone(self.next())
 
+    def test_a_chat_is_told_that_photos_of_an_article_are_missing(self):
+        self.subscribe()
+        photos = [{"kind": "photo", "text": "", "path": name} for name in "ab"]
+        self.queue.enqueue("article:blog-1", "山下 美月", self.now, [*text("ブログ"), *photos])
+        self.queue.finish(self.next()["id"], ok=True)
+        first, second = self.next(), None
+        self.queue.finish(first["id"], ok=False, error="500")
+        self.queue.finish(self.next()["id"], ok=True)
+        self.assertIsNone(self.next())  # not yet, as it may work in a minute
+        self.now += qq_bot.RETRY_SECONDS[0] + 1
+        self.assertEqual(self.next()["id"], first["id"])
+        self.queue.finish(first["id"], ok=False, error="500")
+        second = self.next()
+        self.assertEqual(second["text"], "上面这篇博客的照片没有发全，稍后会自动再试。也可以发送“/坂道 博客 山下 美月”再看")
+        self.queue.finish(second["id"], ok=True)
+        for wait in qq_bot.RETRY_SECONDS[1:]:
+            self.now += wait + 1
+            self.assertEqual(self.next()["id"], first["id"])
+            self.queue.finish(first["id"], ok=False, error="500")
+        self.now += 100_000
+        self.assertIsNone(self.next())  # and it is said only once
+
+    def test_an_article_is_only_prepared_for_somebody(self):
+        self.assertFalse(self.queue.is_wanted("article:blog-1", self.now))
+        self.subscribe()
+        self.assertTrue(self.queue.is_wanted("article:blog-1", self.now))
+        self.assertFalse(self.queue.is_wanted("article:blog-1", self.now - qq_bot.STALE_SECONDS - 1))
+        self.queue.enqueue("article:blog-1", "", self.now, text("ブログ"))
+        self.assertFalse(self.queue.is_wanted("article:blog-1", self.now))
+
     def test_failure_is_retried_later_without_holding_up_the_rest(self):
         self.subscribe()
         self.send("nogizaka:7:1")

@@ -421,8 +421,11 @@ class QqCommandTests(SiteCase):
         self.assertIn("没有找到", self.answer("日程", "山田"))
 
     def test_robots_must_not_send_links(self):
-        found = self.manager.detail("blog-1") | {"body": "詳細 https://example.test/a をご覧ください"}
-        self.assertNotIn("http", server.article_parts(found, media=False)[0]["text"])
+        found = self.manager.detail("blog-1") | {"body": "詳細 https://example.test/a をご覧ください", "translation": ""}
+        with patch.object(self.manager, "detail", lambda _: found):
+            text = server.QQ_ANSWERS.new_article("blog-1")[0]["text"]
+        self.assertIn("ご覧ください", text)
+        self.assertNotIn("http", text)
 
 
 class NetworkTroubleTests(unittest.TestCase):

@@ -184,12 +184,20 @@ class SakamichiMessage(Star):
             reader.failed(umo, article)
             return
         reader.mark(umo, article, told=False)
+        chat, missing = {"id": 0, "umo": umo, "scene": scene}, False
         for number, part in enumerate(parts):
-            result = await self._run(part | {"id": 0, "umo": umo, "scene": scene})
+            result = await self._run(part | chat)
+            if number and not result["ok"] and not result.get("uncertain"):
+                await asyncio.sleep(RETRY_SECONDS)
+                result = await self._run(part | chat)
             await asyncio.sleep(PAUSE_SECONDS)
-            if number == 0 and not result["ok"] and not result.get("uncertain"):
-                reader.failed(umo, article)
-                return
+            if not result["ok"] and not result.get("uncertain"):
+                if number == 0:
+                    reader.failed(umo, article)
+                    return
+                missing = True
+        if missing:
+            await self._run({"kind": "text", "text": self.copy.what_is_missing(article)} | chat)
 
     # -- sending -------------------------------------------------------------
 
@@ -362,13 +370,24 @@ class SakamichiMessage(Star):
         except Exception as exc:
             yield plain_text_only(event.plain_result(f"没有成功：{exc}"))
             return
+        event.should_call_llm(True)  # which means that it should not
+        unsent, words = 0, []  # QQ counts the answers, so what is to be said about them is one
         for part in answer["parts"]:
-            if part["kind"] == "text":
-                yield plain_text_only(event.plain_result(part["text"]))
-                continue
-            async with self._file(part) as path:
-                yield plain_text_only(event.chain_result(await self._media(platform, part, path)))
-
+            if part["kind"] != "text":
+                try:
+                    # Not left to AstrBot, which would only log that it has not arrived.
+                    async with self._file(part) as path:
+                        await event.send(plain_text_only(event.chain_result(await self._media(platform, part, path))))
+                    continue
+                except Exception as exc:
+                    logger.warning(f"有照片、视频或语音没能发出去：{exc or type(exc).__name__}")
+                    unsent += 1
+                    words += [part["text"]] if part["text"] else []
+                    continue
+            yield plain_text_only(event.plain_result(part["text"]))
+        if unsent:
+            words.append(f"有 {unsent} 张图或语音、视频没能发出来，把刚才的指令再发一次可以重试。")
+            yield plain_text_only(event.plain_result("\n\n".join(words)))
 
     async def _from_copy(self, umo: str, text: str) -> dict:
         """What is known here while the program is away."""

@@ -991,11 +991,6 @@ class ArticleManager:
                 print(f"没有存下博客照片：{exc}")
         return found
 
-    def kept_picture(self, entry_id: str) -> Path | None:
-        directory = self.store.get(entry_id)["archive_directory"]
-        kept = self._kept(Path(directory)) if directory else {}
-        return kept[min(kept)] if kept else None
-
     def thumb(self, entry_id: str) -> Path:
         """The small picture of the lists, which is made once."""
         path = self.thumb_root / f"{re.sub(r'[^a-z0-9-]', '_', entry_id)}.jpg"

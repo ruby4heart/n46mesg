@@ -70,7 +70,7 @@ from nogizaka_downloader import (
     visible_groups,
 )
 from organizer import Organizer
-from answering.answers import ARTICLE_LENGTH, QqAnswers, article_text
+from answering.answers import QqAnswers
 from answering.basics import COMMAND, fill_nickname, message_parts, plain_name
 from answering.names import fan_words_in, names_in, titles_in
 from old_data import OldData, in_use
@@ -4302,27 +4302,15 @@ def queue_for_qq(service_id: str, group: dict[str, Any], message: dict[str, Any]
     )
 
 
-def article_parts(article: dict[str, Any], *, media: bool) -> list[dict[str, str]]:
-    """A new article, with its first picture if there is one on this computer."""
-    parts = message_parts(article_text(article, ARTICLE_LENGTH), None, "text")
-    picture = get_blog_manager().kept_picture(article["entry_id"]) if media else None
-    if picture:
-        parts.append({"kind": "photo", "text": "", "path": str(picture)})
-    return parts
-
-
 def queue_article_for_qq(article: dict[str, Any]) -> None:
     if not QQ_BOT.has_chats():
         return
     published = parse_timestamp(article["published_at"]).timestamp()
     if article["kind"] == "news":
         published += 24 * 60 * 60  # there is only a date, so it may be the end of that day
-    QQ_BOT.enqueue(
-        f"article:{article['entry_id']}",
-        article["member_name"],
-        published,
-        article_parts(article, media=QQ_BOT.send_media),
-    )
+    message = f"article:{article['entry_id']}"
+    if QQ_BOT.is_wanted(message, published):  # before any photo is fetched
+        QQ_BOT.enqueue(message, article["member_name"], published, with_known_command(QQ_ANSWERS.new_article(article["entry_id"])))
 
 
 def qq_status_text() -> str:
@@ -4355,12 +4343,14 @@ QQ_ANSWERS = QqAnswers(
 
 
 def qq_command(body: dict[str, Any]) -> list[dict[str, str]]:
-    """Answer to a command that somebody sent to the robot, with the name it has in that plugin."""
+    """Answer to a command that somebody sent to the robot."""
+    return with_known_command(answer_qq_command(body))
+
+
+def with_known_command(parts: list[dict[str, str]]) -> list[dict[str, str]]:
+    """With the name the command has in the plugin that is there."""
     name = QQ_BOT.command if QQ_BOT.plugin.get("version") else qq_menu.OLD_COMMAND  # which every plugin knows
-    return [
-        part | {"text": part["text"].replace(f"{COMMAND} ", f"{name} ")} if part.get("text") else part
-        for part in answer_qq_command(body)
-    ]
+    return [part | {"text": part["text"].replace(f"{COMMAND} ", f"{name} ")} if part.get("text") else part for part in parts]
 
 
 def answer_qq_command(body: dict[str, Any]) -> list[dict[str, str]]:

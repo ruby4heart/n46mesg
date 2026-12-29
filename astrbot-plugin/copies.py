@@ -19,7 +19,7 @@ from pathlib import Path
 from astrbot.api import logger
 
 from .answering import kept
-from .answering.answers import QqAnswers
+from .answering.answers import QqAnswers, ask_again
 from .answering.basics import BEIJING, JAPAN, UTC, DownloadError, parse_timestamp
 from .answering.sites import KINDS
 from .answering.template import TelegramTemplateSettings, message_text
@@ -311,6 +311,11 @@ class Copy:
             return self.answers.new_article(entry_id)
         finally:
             self.kept.release()
+
+    def what_is_missing(self, entry_id: str) -> str:
+        article = self._articles().detail(entry_id)
+        blog = article["kind"] == "blog"
+        return f"上面这篇{'博客' if blog else '新闻'}的照片没有发全，{ask_again(article['member_name'] if blog else '')}可以再看。"
 
     def asks_for(self, umo: str, text: str) -> str:
         """Whether an allowed chat asks for "blog" or "news", which may be newer in the feeds."""

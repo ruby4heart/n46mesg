@@ -21,6 +21,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, Callable
 
+from answering.answers import ask_again
 from answering.basics import COMMAND, DownloadError, is_private, night_end
 from qq_menu import OLD_COMMAND
 
@@ -38,6 +39,7 @@ MENU_VERSION = (1, 2)  # of the plugin, which passes on questions to a robot sin
 COPY_VERSION = (1, 3)  # which answers by itself while this computer is off
 FEED_VERSION = (1, 4)  # and also reads the blogs and the news then
 TRANSLATION_VERSION = (1, 5)  # and has them translated
+MISSING = 1000  # the part that says what is missing
 PASSED_ON = -1  # in place of the parts of a message, if the plugin was the one to send it
 ROBOT_SECONDS = 25
 
@@ -268,6 +270,16 @@ class QqBotQueue:
             ],
         )
 
+    def is_wanted(self, message: str, published: float) -> bool:
+        """Whether there is a chat that would get it and does not have it yet."""
+        if published < self.clock() - STALE_SECONDS:
+            return False
+        with self.changed, self._connect() as db, db:
+            return db.execute(
+                "SELECT 1 FROM chats WHERE state = 'on'"
+                " AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.umo = chats.umo AND message = ?)", (message,)
+            ).fetchone() is not None
+
     def enqueue(
         self, message: str, member: str, published: float, parts: list[dict[str, str]]
     ) -> None:
@@ -494,6 +506,18 @@ class QqBotQueue:
                 "UPDATE chats SET problem = ?, hold_until = ? WHERE umo = ?",
                 (problem, hold, job["umo"]),
             )
+            if status == "waiting" and attempts == 2 and job["kind"] != "text" and job["message"].startswith("article:"):
+                self._tell_what_is_missing(db, job)
+
+    def _tell_what_is_missing(self, db: sqlite3.Connection, job: sqlite3.Row) -> None:
+        """A photo of an article did not go out twice: the chat should know that there is more."""
+        text = f"上面这篇{'博客' if job['member'] else '新闻'}的照片没有发全，稍后会自动再试。也可以{ask_again(job['member'])}再看"
+        now = self.clock()
+        db.execute(
+            "INSERT OR IGNORE INTO jobs (umo, message, part, member, kind, text, path, status, created, updated)"
+            " VALUES (?, ?, ?, ?, 'text', ?, '', 'waiting', ?, ?)",
+            (job["umo"], job["message"], MISSING, job["member"], text.replace(COMMAND, self.command), now, now),
+        )
 
     def retry(self, job_id: int) -> None:
         """Send something again because the user asked for it."""

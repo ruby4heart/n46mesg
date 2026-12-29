@@ -674,12 +674,15 @@ class FeedTests(PluginCase):
         self.publish(article(23, title="三", text="あ" * 900, images=2))
         self.read()
         with patch.object(self.there.kept, "see", lambda url: (b"picture", "image/png")):
-            text, photo = self.there.new_article("blog-23")
+            text, photo, second = self.there.new_article("blog-23")
         self.assertIn("【乃木坂46 Blog · 久保史緒里】\n三23\n\nあああ", text["text"])
         self.assertTrue(text["text"].endswith("…\n（发送“/46 博客 久保史緒里”看全文）"), text["text"][-60:])
-        self.assertEqual((photo["kind"], photo["text"], Path(photo["path"]).read_bytes()), ("photo", "", b"picture"))
+        for one in (photo, second):
+            self.assertEqual((one["kind"], one["text"], Path(one["path"]).read_bytes()), ("photo", "", b"picture"))
+        self.assertEqual(self.there.what_is_missing("blog-23"), "上面这篇博客的照片没有发全，发送“/46 博客 久保史緒里”可以再看。")
         with patch.object(self.there.kept, "see", self.no_connection):
-            self.assertEqual(self.there.new_article("blog-23"), [text])  # better without the picture than not at all
+            only, = self.there.new_article("blog-23")  # better without the pictures than not at all
+        self.assertEqual(only["text"], f"{text['text']}\n\n（这篇有 2 张照片，2 张没有取到。发送“/46 博客 久保史緒里”再看）")
 
     def test_the_program_does_not_send_it_again(self):
         queue = qq_bot.QqBotQueue(self.root / "qq.sqlite3")

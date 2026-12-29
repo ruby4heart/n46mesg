@@ -19,6 +19,7 @@ from nogizaka_downloader import DownloadError, format_timestamp
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_articles import article
+from test_sheets import COLOURS, WITH_PILLOW, photo
 from test_site_server import SiteCase
 
 GROUP, ALONE = "qq:GroupMessage:1", "qq:FriendMessage:1"
@@ -216,9 +217,21 @@ class ArticleTests(AnswerCase):
         super().setUp()
         self.feeds["nogizaka:blog"] += [article(3, member="井上和", title="雪", days=1, images=6)]
         self.manager.check(self.manager.settings())
-        picture = patch.object(self.manager, "picture", lambda *_, **__: (b"picture", "image/png"))
+        self.missing = set()
+        picture = patch.object(self.manager, "picture", self.picture)
         picture.start()
         self.addCleanup(picture.stop)
+
+    def picture(self, _, index, **__):
+        if index in self.missing:
+            raise DownloadError("no connection")
+        return photo(COLOURS[index], (30, 40)), "image/png"
+
+    def tall(self, parts):
+        """How many photos are on each picture."""
+        from PIL import Image
+
+        return [round(Image.open(part["path"]).height / 40) for part in parts if part["kind"] == "photo"]
 
     def days_of(self, *numbers):
         return [self.manager.detail(f"blog-{number}")["day"] for number in numbers]
@@ -233,10 +246,56 @@ class ArticleTests(AnswerCase):
         chosen = self.ask(f"第{number}篇")
         self.assertIn("中文正文", chosen[0]["text"])
         self.assertIn("🕒 ", chosen[0]["text"])
-        self.assertEqual(self.kinds(chosen), ["text"] + ["photo"] * 4)
-        self.assertIn("还有 2 张照片", chosen[-1]["text"])
-        self.assertEqual(self.kinds(self.ask("更多")), ["photo"] * 2)
+        self.assertEqual(self.kinds(chosen)[0], "text")
+        self.assertIn("没有更多", self.text("更多"))
         self.assertIn("先发送", self.text("第9篇"))
+
+    @unittest.skipUnless(WITH_PILLOW, "needs Pillow")
+    def test_all_photos_come_at_once(self):
+        found = self.ask("博客 井上")
+        self.assertEqual(self.kinds(found), ["text"] + ["photo"] * 4)
+        self.assertEqual(self.tall(found), [2, 2, 1, 1])
+        self.assertEqual([part["text"] for part in found[1:]], ["6 张照片，按顺序拼成 4 张图", "", "", ""])
+        self.assertNotIn("更多", found[0]["text"])
+        self.assertIn("没有更多", self.text("更多"))
+        self.assertEqual(self.tall(self.ask("博客 井上", ALONE)), [2, 2, 2])  # one reply less
+
+    @unittest.skipUnless(WITH_PILLOW, "needs Pillow")
+    def test_a_photo_that_is_missing_is_told_and_comes_later(self):
+        self.missing = {1, 5}
+        found = self.ask("博客 井上")
+        self.assertEqual(self.tall(found), [1, 2, 1])
+        self.assertEqual(found[-1]["text"], "有 2 张照片没有取到，发送“/46 更多”再试一次")
+        self.missing = {5}
+        found = self.ask("更多")
+        self.assertEqual((self.kinds(found), self.tall(found)), (["photo", "text"], [1]))
+        self.assertIn("有 1 张照片没有取到", found[-1]["text"])
+        self.missing = set()
+        self.assertEqual(self.kinds(self.ask("更多")), ["photo"])
+        self.assertIn("没有更多", self.text("更多"))
+
+    @unittest.skipUnless(WITH_PILLOW, "needs Pillow")
+    def test_a_long_text_comes_first(self):
+        whole = self.manager.detail
+        with patch.object(self.manager, "detail", lambda number: whole(number) | {"translation": "あ" * 8000}):
+            first, second = self.ask("博客 井上"), self.ask("更多")
+        self.assertEqual(self.kinds(first), ["text"] * 5)
+        self.assertTrue(first[-1]["text"].endswith("还有后面的文字和 6 张照片，发送“/46 更多”接着看"), first[-1]["text"][-60:])
+        self.assertEqual((self.kinds(second), self.tall(second)), (["text"] + ["photo"] * 4, [2, 2, 1, 1]))
+
+    @unittest.skipUnless(WITH_PILLOW, "needs Pillow")
+    def test_a_new_article_has_all_photos(self):
+        found = self.robot.new_article("blog-3")
+        self.assertEqual((self.kinds(found), self.tall(found)), (["text"] + ["photo"] * 4, [2, 2, 1, 1]))
+        self.assertNotIn("没有取到", found[0]["text"])
+        self.assertEqual({Path(part["path"]).parent.name for part in found[1:]}, {"qq-files-new"})
+        self.missing = {0}
+        found = self.robot.new_article("blog-3")
+        self.assertEqual(self.tall(found), [1, 2, 1, 1])
+        self.assertTrue(found[-1]["text"].endswith("（这篇有 6 张照片，1 张没有取到。发送“/46 博客 井上和”再看）"), found[-1]["text"])
+        self.media = False
+        only, = self.robot.new_article("blog-3")
+        self.assertTrue(only["text"].endswith("（6 张照片可在电脑上的程序里查看）"))
 
     def test_one_member(self):
         self.assertIn("井上和", self.text("博客 井上 2篇"))

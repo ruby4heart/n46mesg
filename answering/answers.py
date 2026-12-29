@@ -2,11 +2,13 @@
 
 An official robot may reply to one message only a few times, so several
 messages become one text with the pictures behind it, and what does not fit
-waits until somebody asks for "更多".
+waits until somebody asks for "更多".  The photos of an article always go out
+together: if there are too many, several of them share one picture.
 """
 
 from __future__ import annotations
 
+import contextlib
 import mimetypes
 import re
 import secrets
@@ -32,6 +34,7 @@ from .basics import (
     message_parts,
     plain_name,
 )
+from .sheets import readable, shared_out, sheet
 from .words import KINDS, Wish, in_words, understand
 
 
@@ -39,13 +42,18 @@ MOST_IN_GROUP, MOST_ALONE = 5, 4  # replies to one message that QQ lets through
 MOST_MESSAGES = 60
 MOST_ARTICLES = 60
 LINES = 15  # of a list in one message
+ONLY_ON_COMPUTER = "（{} 张照片可在电脑上的程序里查看）"
 KEEP_SECONDS = 60 * 60
 KEEP_CHATS = 50
 MEDIA_SECONDS = 20  # the plugin waits 45 s for an answer
 SITE_SECONDS = 15
 ASK_AGAIN_SECONDS = 60 * 60
 ARTICLE_LENGTH = 700  # of a new article that nobody has asked for
+NEW_PHOTOS = 4  # messages with photos behind such an article
+NEW_SECONDS = 60  # to fetch them, as nobody is waiting
+NEW_KEEP_SECONDS = 3 * 24 * 60 * 60  # a chat may get them later, for example after the night
 Part = dict[str, Any]
+Fetch = Callable[[], "Path | tuple[bytes, str]"]
 
 
 def article_text(
@@ -68,7 +76,23 @@ def _text(text: str) -> list[Part]:
     return message_parts(text, None, "text")
 
 
-def _with_media(text: str, kind: str, fetch: Callable[[], Path | tuple[bytes, str]]) -> list[Part]:
+def ask_again(member: str) -> str:
+    """How to get a new article as a whole."""
+    return f"发送“{COMMAND} {f'博客 {member}' if member else '新闻'}”"
+
+
+def _packed(photos: list[Fetch], places: int) -> list[Part]:
+    """All photos of an article, in no more messages than there are places."""
+    parts, start = [], 0
+    for size in shared_out(len(photos), places):
+        parts.append({"kind": "photo", "text": "", "path": "", "photos": photos[start: start + size]})
+        start += size
+    if len(parts) < len(photos):
+        parts[0]["text"] = f"{len(photos)} 张照片，按顺序拼成 {len(parts)} 张图"
+    return parts
+
+
+def _with_media(text: str, kind: str, fetch: Fetch) -> list[Part]:
     """A photo carries its text; video and voice come behind it."""
     *before, last = message_parts(text, Path("-"), kind)
     return [*before, last | {"path": "", "fetch": fetch}]
@@ -122,18 +146,25 @@ class QqAnswers:
                 self.talks.popitem(last=False)
             return self.talks[umo]
 
+    @staticmethod
+    def _fits(umo: str) -> int:
+        return MOST_ALONE if is_private(umo) else MOST_IN_GROUP
+
     def _give(self, umo: str, parts: list[Part], most: int = 0) -> list[Part]:
         """As much as may be sent now; the rest is kept for "更多"."""
-        fits = most or (MOST_ALONE if is_private(umo) else MOST_IN_GROUP)
+        fits = most or self._fits(umo)
         talk = self._talk(umo)
         now, talk["rest"], talk["most"] = parts, [], most
         if len(parts) > fits:
             # The hint needs a place, and QQ shows video and voice without any text.
             place = fits if parts[fits - 1]["kind"] in {"text", "photo"} else fits - 1
             now, talk["rest"] = parts[:place], parts[place:]
-        now = self._fetched(now)
-        if talk["rest"]:
-            hint = f"还有{self._how_much(talk['rest'])}，发送“{COMMAND} 更多”接着看"
+        now, missed = self._fetched(now)
+        if talk["rest"] or missed:
+            hint = f"还有{self._how_much(talk['rest'])}，发送“{COMMAND} 更多”接着看" if talk["rest"] else ""
+            if missed:
+                hint = f"有 {len(missed)} 张照片没有取到，{hint or f'发送“{COMMAND} 更多”再试一次'}"
+                talk["rest"] = [*_packed(missed, fits), *talk["rest"]]
             if len(now) < fits:
                 now.append(_text(hint)[0])
             else:
@@ -142,49 +173,80 @@ class QqAnswers:
 
     @staticmethod
     def _how_much(parts: list[Part]) -> str:
-        kinds = [part["kind"] for part in parts]
+        kinds = [part["kind"] for part in parts for _ in part.get("photos") or [part]]
         counts = [(kinds.count(kind), unit) for kind, unit in (("photo", "张照片"), ("video", "段视频"), ("audio", "段语音"))]
-        words = [f"{count} {unit}" for count, unit in counts if count]
-        return "一些内容" if "text" in kinds else f" {'、'.join(words)}"
+        words = "、".join(f"{count} {unit}" for count, unit in counts if count)
+        return f" {words}" if "text" not in kinds else f"后面的文字和 {words}" if words else "一些内容"
 
     # -- pictures ----------------------------------------------------------
 
-    def _file(self, fetch: Callable[[], Path | tuple[bytes, str]]) -> Path:
+    def _file(self, fetch: Fetch, new: bool = False) -> Path:
         found = fetch()
         if isinstance(found, Path) and self.folder.parent not in found.parents:
             return found
-        self.folder.mkdir(parents=True, exist_ok=True)
-        for old in self.folder.iterdir():
-            if time.time() - old.stat().st_mtime > KEEP_SECONDS:
-                old.unlink(missing_ok=True)
+        folder = self.folder.with_name(f"{self.folder.name}-new") if new else self.folder
+        folder.mkdir(parents=True, exist_ok=True)
+        for old in folder.iterdir():
+            with contextlib.suppress(FileNotFoundError):  # somebody else has done it
+                if time.time() - old.stat().st_mtime > (NEW_KEEP_SECONDS if new else KEEP_SECONDS):
+                    old.unlink()
         name = secrets.token_hex(16)
         if isinstance(found, Path):  # a player's file, which goes away again
-            return Path(shutil.copy(found, self.folder / f"{name}{found.suffix}"))
+            return Path(shutil.copy(found, folder / f"{name}{found.suffix}"))
         data, content_type = found
         suffix = mimetypes.guess_extension(content_type.partition(";")[0].strip()) or ".jpg"
-        path = self.folder / f"{name}{suffix}"
+        path = folder / f"{name}{suffix}"
         path.write_bytes(data)
         return path
 
-    def _fetched(self, parts: list[Part]) -> list[Part]:
-        """The parts with their files; one that cannot be had leaves its text."""
-        workers = ThreadPoolExecutor(max_workers=4)
-        jobs = {index: workers.submit(self._file, part["fetch"]) for index, part in enumerate(parts) if "fetch" in part}
-        wait(jobs.values(), timeout=MEDIA_SECONDS)
+    @staticmethod
+    def _photo(fetch: Fetch, shares: bool) -> Path | tuple[bytes, str]:
+        found = fetch()
+        if shares and not readable(found if isinstance(found, Path) else found[0]):
+            raise DownloadError("照片读不出来")
+        return found
+
+    def _fetched(self, parts: list[Part], new: bool = False) -> tuple[list[Part], list[Fetch]]:
+        """The parts with their files, and the photos of an article that could not be had.
+
+        Any other file that is missing leaves its text and a word about it.
+        """
+        def got(job) -> bool:
+            if job.done() and not job.cancelled() and job.exception():
+                print(f"没有取到要发到 QQ 的文件：{job.exception()}")
+            return job.done() and not job.cancelled() and not job.exception()
+
+        def together(found: list[Path | tuple[bytes, str]]) -> Path | tuple[bytes, str]:
+            if len(found) == 1:
+                return found[0]
+            return sheet([item if isinstance(item, Path) else item[0] for item in found]), "image/jpeg"
+
+        workers = ThreadPoolExecutor(max_workers=6)
+        jobs = {index: [workers.submit(self._file, part["fetch"])] for index, part in enumerate(parts) if "fetch" in part}
+        jobs |= {
+            index: [workers.submit(self._photo, photo, len(part["photos"]) > 1) for photo in part["photos"]]
+            for index, part in enumerate(parts) if "photos" in part
+        }
+        wait([job for several in jobs.values() for job in several], timeout=NEW_SECONDS if new else MEDIA_SECONDS)
         workers.shutdown(wait=False, cancel_futures=True)
-        ready = []
+        ready, missed = [], []
         for index, part in enumerate(parts):
-            part = {name: value for name, value in part.items() if name != "fetch"}
-            if job := jobs.get(index):
-                if job.done() and not job.cancelled() and not job.exception():
-                    part["path"] = str(job.result())
+            arrived = [job.result() for job in jobs.get(index, []) if got(job)]
+            if photos := part.get("photos"):
+                missed += [photo for photo, job in zip(photos, jobs[index]) if not got(job)]
+                if arrived:
+                    path = self._file(lambda found=arrived: together(found), new)
+                    ready.append({"kind": "photo", "text": part["text"], "path": str(path)})
+                continue
+            if "fetch" in part:
+                part = {name: value for name, value in part.items() if name != "fetch"}
+                if arrived:
+                    part["path"] = str(arrived[0])
                 else:
-                    if job.done() and not job.cancelled():
-                        print(f"没有取到要发到 QQ 的文件：{job.exception()}")
                     text = f"{part['text']}\n（这{'张' if part['kind'] == 'photo' else '段'}{KINDS[part['kind']]}没有取到，可以在电脑上的程序里看）"
                     part = {"kind": "text", "text": text.strip(), "path": ""}
             ready.append(part)
-        return ready
+        return ready, missed
 
     # -- commands ----------------------------------------------------------
 
@@ -443,25 +505,32 @@ class QqAnswers:
         when = f"🕒 {_short_day(article['day'], self._today())} {japan_clock(article['published_at'])}"
         parts = _text(article_text(article, when=when))
         if self.with_media():
-            for index in range(article["pictures"]):
-                parts += _with_media("", "photo", lambda index=index: manager.picture(entry_id, index, reading=True))
+            fits = self._fits(umo)
+            parts += _packed(self._photos(article), fits - len(parts) % fits)
         elif article["pictures"]:
-            parts += _text(f"（{article['pictures']} 张照片可在电脑上的程序里查看）")
+            parts += _text(ONLY_ON_COMPUTER.format(article["pictures"]))
         return self._give(umo, parts)
 
+    def _photos(self, article: dict[str, Any]) -> list[Fetch]:
+        picture = self.articles().picture
+        return [
+            lambda index=index: picture(article["entry_id"], index, reading=True) for index in range(article["pictures"])
+        ]
+
     def new_article(self, entry_id: str) -> list[Part]:
-        """An article as it goes to a chat that wants to have everything new: the beginning and one picture."""
-        manager = self.articles()
-        article = manager.detail(entry_id)
-        name = f" {article['member_name']}" if article["kind"] == "blog" else ""
-        more = f"发送“{COMMAND} {'博客' if name else '新闻'}{name}”看全文"
-        parts = _text(article_text(article, ARTICLE_LENGTH, more=more))
-        if self.with_media() and article["pictures"]:
-            try:
-                path = self._file(lambda: manager.picture(entry_id, 0))
-                parts.append({"kind": "photo", "text": "", "path": str(path)})
-            except (DownloadError, OSError) as exc:
-                print(f"没有取到文章的照片：{exc}")
+        """An article as it goes to a chat that wants to have everything new: the beginning and all photos."""
+        article = self.articles().detail(entry_id)
+        again = ask_again(article["member_name"] if article["kind"] == "blog" else "")
+        parts, note = _text(article_text(article, ARTICLE_LENGTH, more=f"{again}看全文")), ""
+        if self.with_media():
+            photos, missed = self._fetched(_packed(self._photos(article), NEW_PHOTOS), new=True)
+            parts += photos
+            if missed:
+                note = f"（这篇有 {article['pictures']} 张照片，{len(missed)} 张没有取到。{again}再看）"
+        elif article["pictures"]:
+            note = ONLY_ON_COMPUTER.format(article["pictures"])
+        if note:
+            parts[-1]["text"] = f"{parts[-1]['text']}\n\n{note}".strip()
         return parts
 
     # -- dates -------------------------------------------------------------
