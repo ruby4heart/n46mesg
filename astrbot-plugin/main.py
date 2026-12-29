@@ -33,6 +33,7 @@ WAIT_SECONDS = 25
 FILE_SECONDS = 15 * 60
 RETRY_SECONDS = 15
 PAUSE_SECONDS = 1.5  # between two messages, so that QQ does not see a flood
+MOST_IN_A_MINUTE = 18  # to one chat; QQ takes 20
 PATIENCE = 4  # with a program that may have been switched off just now
 FEED_PATIENCE = 8  # with the RSS server, when somebody asks for articles
 TRANSLATION_PATIENCE = 20  # and with a new one that is being translated
@@ -68,6 +69,7 @@ class SakamichiMessage(Star):
         self.link: Link | None = None
         self.copy: Copy | None = None  # only on another machine; here the program sleeps when this does
         self.got: int | None = None  # the last thing to send that arrived here
+        self.sent: dict[str, list[float]] = {}  # when something went to a chat in the last minute
 
     async def initialize(self):
         # Only in a plugin file that was saved for another machine.
@@ -291,10 +293,23 @@ class SakamichiMessage(Star):
             answer = {}
         return answer
 
+    async def _wait_for_turn(self, umo: str):
+        while True:
+            now = time.monotonic()
+            for chat, moments in list(self.sent.items()):
+                self.sent[chat] = [moment for moment in moments if now - moment < 60]
+            moments = self.sent.setdefault(umo, [])
+            if len(moments) < MOST_IN_A_MINUTE:
+                moments.append(now)
+                return
+            await asyncio.sleep(60 - (now - moments[0]))
+
     async def _send(self, job: dict):
         platform = self.context.get_platform_inst(job["umo"].split(":", 1)[0])
         if platform is None:
             raise RuntimeError("AstrBot 里没有这个机器人")
+        if platform.meta().name in OFFICIAL:
+            await self._wait_for_turn(job["umo"])
         if job["kind"] == "text":
             await self._deliver(platform, job, [Comp.Plain(job["text"])])
             return
@@ -371,8 +386,12 @@ class SakamichiMessage(Star):
             yield plain_text_only(event.plain_result(f"没有成功：{exc}"))
             return
         event.should_call_llm(True)  # which means that it should not
+        # What does not fit into the replies to one message, and is sent like something new.
+        after = [part for part in answer["parts"] if part.get("after")]
         unsent, words = 0, []  # QQ counts the answers, so what is to be said about them is one
         for part in answer["parts"]:
+            if part.get("after"):
+                continue
             if part["kind"] != "text":
                 try:
                     # Not left to AstrBot, which would only log that it has not arrived.
@@ -388,6 +407,12 @@ class SakamichiMessage(Star):
         if unsent:
             words.append(f"有 {unsent} 张图或语音、视频没能发出来，把刚才的指令再发一次可以重试。")
             yield plain_text_only(event.plain_result("\n\n".join(words)))
+        chat = {"id": 0, "umo": event.unified_msg_origin, "scene": scenes.get(event.session_id, "")}
+        for part in after:
+            await asyncio.sleep(PAUSE_SECONDS)
+            result = await self._run(part | chat)
+            if not result["ok"] and not result.get("uncertain"):
+                break  # the last reply has said what to do now
 
     async def _from_copy(self, umo: str, text: str) -> dict:
         """What is known here while the program is away."""

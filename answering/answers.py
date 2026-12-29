@@ -2,8 +2,10 @@
 
 An official robot may reply to one message only a few times, so several
 messages become one text with the pictures behind it, and what does not fit
-waits until somebody asks for "更多".  The photos of an article always go out
-together: if there are too many, several of them share one picture.
+waits until somebody asks for "更多".  A blog always goes out as a whole, with
+its translation and all photos: if there are too many photos, several of them
+share one picture, and where the robot may speak without being asked, it goes on
+after the last reply.
 """
 
 from __future__ import annotations
@@ -48,7 +50,7 @@ KEEP_CHATS = 50
 MEDIA_SECONDS = 20  # the plugin waits 45 s for an answer
 SITE_SECONDS = 15
 ASK_AGAIN_SECONDS = 60 * 60
-ARTICLE_LENGTH = 700  # of a new article that nobody has asked for
+ARTICLE_LENGTH = 700  # of official news that nobody has asked for
 NEW_PHOTOS = 4  # messages with photos behind such an article
 NEW_SECONDS = 60  # to fetch them, as nobody is waiting
 NEW_KEEP_SECONDS = 3 * 24 * 60 * 60  # a chat may get them later, for example after the night
@@ -63,13 +65,32 @@ def article_text(
     group = SERVICES[article["service"]]
     what = article["member_name"] if article["kind"] == "blog" else article["category_name"]
     title = article["title_zh"] or article["title"]
-    body = re.sub(r"\s*\[IMAGE_\d+\]\s*", "\n\n", article["translation"] or article["body"]).strip()
-    body = re.sub(r"https?://\S+", "", re.sub(r"\n{3,}", "\n\n", body))
+    body = _in_chat(article["translation"] or article["body"])
     if limit and len(body) > limit:
         body = f"{body[:limit].rstrip()}…\n（{more}）"
     kind = "Blog" if article["kind"] == "blog" else "新闻"
     head = "\n".join(filter(None, (f"【{group} {kind} · {what}】", when, title)))
     return f"{head}\n\n{body}".strip()
+
+
+def _in_chat(body: str) -> str:
+    body = re.sub(r"\s*\[IMAGE_\d+\]\s*", "\n\n", body).strip()
+    return re.sub(r"https?://\S+", "", re.sub(r"\n{3,}", "\n\n", body))
+
+
+def blog_parts(article: dict[str, Any], when: str = "") -> list[Part]:
+    """A whole blog, and its whole translation behind it, in as many messages as it takes."""
+    texts = [("原文", article_text(article | {"translation": "", "title_zh": ""}, when=when))]
+    if article["translation"]:
+        texts.append(("译文", f"【译文】{article['title_zh']}\n\n{_in_chat(article['translation'])}"))
+    found = []
+    for name, text in texts:
+        parts = _text(text)
+        for number, part in enumerate(parts, 1):
+            if len(parts) > 1:
+                part["text"] += f"\n（{name} {number}/{len(parts)}）"
+        found += parts
+    return found
 
 
 def _text(text: str) -> list[Part]:
@@ -118,6 +139,7 @@ class QqAnswers:
         receiving: Callable[[], bool],
         folder: Path,
         available: Callable[[dict[str, Any]], bool] = lambda item: True,
+        goes_on: Callable[[str], bool] = lambda umo: False,
     ) -> None:
         self.library = library
         self.organizer = organizer
@@ -130,6 +152,7 @@ class QqAnswers:
         self.receiving = receiving
         self.folder = folder  # for pictures that are not kept on this computer
         self.available = available  # whether the file of a message can be had at all
+        self.goes_on = goes_on  # whether the robot may speak to a chat without being asked
         self.lock = threading.Lock()
         self.talks: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self.asked: dict[tuple[str, int, str], float] = {}
@@ -150,8 +173,12 @@ class QqAnswers:
     def _fits(umo: str) -> int:
         return MOST_ALONE if is_private(umo) else MOST_IN_GROUP
 
-    def _give(self, umo: str, parts: list[Part], most: int = 0) -> list[Part]:
-        """As much as may be sent now; the rest is kept for "更多"."""
+    def _give(self, umo: str, parts: list[Part], most: int = 0, whole: bool = False) -> list[Part]:
+        """As much as may be sent now; the rest is kept for "更多".
+
+        With "whole" the rest comes along, to be sent without being a reply.  That
+        may fail, so the last reply says what to do then.
+        """
         fits = most or self._fits(umo)
         talk = self._talk(umo)
         now, talk["rest"], talk["most"] = parts, [], most
@@ -159,9 +186,12 @@ class QqAnswers:
             # The hint needs a place, and QQ shows video and voice without any text.
             place = fits if parts[fits - 1]["kind"] in {"text", "photo"} else fits - 1
             now, talk["rest"] = parts[:place], parts[place:]
-        now, missed = self._fetched(now)
+        now, missed = self._fetched([*now, *(part | {"after": True} for part in talk["rest"] if whole)])
+        now, after = [part for part in now if "after" not in part], [part for part in now if "after" in part]
         if talk["rest"] or missed:
             hint = f"还有{self._how_much(talk['rest'])}，发送“{COMMAND} 更多”接着看" if talk["rest"] else ""
+            if after:
+                hint = f"还有{self._how_much(talk['rest'])}，会接着发。没有收全时，发送“{COMMAND} 更多”"
             if missed:
                 hint = f"有 {len(missed)} 张照片没有取到，{hint or f'发送“{COMMAND} 更多”再试一次'}"
                 talk["rest"] = [*_packed(missed, fits), *talk["rest"]]
@@ -169,7 +199,7 @@ class QqAnswers:
                 now.append(_text(hint)[0])
             else:
                 now[-1] = now[-1] | {"text": f"{now[-1]['text']}\n\n{hint}".strip()}
-        return now
+        return now + after
 
     @staticmethod
     def _how_much(parts: list[Part]) -> str:
@@ -236,7 +266,7 @@ class QqAnswers:
                 missed += [photo for photo, job in zip(photos, jobs[index]) if not got(job)]
                 if arrived:
                     path = self._file(lambda found=arrived: together(found), new)
-                    ready.append({"kind": "photo", "text": part["text"], "path": str(path)})
+                    ready.append({name: value for name, value in part.items() if name != "photos"} | {"path": str(path)})
                 continue
             if "fetch" in part:
                 part = {name: value for name, value in part.items() if name != "fetch"}
@@ -503,13 +533,16 @@ class QqAnswers:
         manager = self.articles()
         article = manager.detail(entry_id)
         when = f"🕒 {_short_day(article['day'], self._today())} {japan_clock(article['published_at'])}"
-        parts = _text(article_text(article, when=when))
+        parts = blog_parts(article, when) if article["kind"] == "blog" else _text(article_text(article, when=when))
+        whole = self.goes_on(umo)
         if self.with_media():
             fits = self._fits(umo)
-            parts += _packed(self._photos(article), fits - len(parts) % fits)
+            left = fits - len(parts) if whole else fits - len(parts) % fits
+            # Rather behind the last reply than all on one picture.
+            parts += _packed(self._photos(article), NEW_PHOTOS if whole and left < 2 else left)
         elif article["pictures"]:
             parts += _text(ONLY_ON_COMPUTER.format(article["pictures"]))
-        return self._give(umo, parts)
+        return self._give(umo, parts, whole=whole)
 
     def _photos(self, article: dict[str, Any]) -> list[Fetch]:
         picture = self.articles().picture
@@ -518,10 +551,15 @@ class QqAnswers:
         ]
 
     def new_article(self, entry_id: str) -> list[Part]:
-        """An article as it goes to a chat that wants to have everything new: the beginning and all photos."""
+        """An article as it goes to a chat that wants to have everything new.
+
+        A blog as a whole, of official news the beginning, and all photos.
+        """
         article = self.articles().detail(entry_id)
         again = ask_again(article["member_name"] if article["kind"] == "blog" else "")
         parts, note = _text(article_text(article, ARTICLE_LENGTH, more=f"{again}看全文")), ""
+        if article["kind"] == "blog":
+            parts = blog_parts(article)
         if self.with_media():
             photos, missed = self._fetched(_packed(self._photos(article), NEW_PHOTOS), new=True)
             parts += photos

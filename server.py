@@ -4339,6 +4339,7 @@ QQ_ANSWERS = QqAnswers(
     with_media=lambda: QQ_BOT.send_media,
     receiving=lambda: WATCHER is not None and bool(WATCHER.status().get("running")),
     folder=ROOT / "state" / "qq-files",
+    goes_on=lambda umo: QQ_BOT.may_speak(umo),
 )
 
 

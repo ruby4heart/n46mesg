@@ -20,7 +20,7 @@ from astrbot.api import logger
 
 from .answering import kept
 from .answering.answers import QqAnswers, ask_again
-from .answering.basics import BEIJING, JAPAN, UTC, DownloadError, parse_timestamp
+from .answering.basics import BEIJING, JAPAN, UTC, DownloadError, night_end, parse_timestamp
 from .answering.sites import KINDS
 from .answering.template import TelegramTemplateSettings, message_text
 from .answering.words import understand
@@ -58,6 +58,7 @@ class Copy:
             schedule=lambda: self.kept, upcoming=lambda *days: self.kept.upcoming(*days),
             write=self._write, status=self._status, with_media=lambda: self.kept.contents["send_media"],
             receiving=lambda: False, folder=folder / "sent", available=lambda item: self._stored(item) is not None,
+            goes_on=lambda umo: not night_end(time.time()),
         )
 
     # -- what is here ------------------------------------------------------
@@ -315,7 +316,7 @@ class Copy:
     def what_is_missing(self, entry_id: str) -> str:
         article = self._articles().detail(entry_id)
         blog = article["kind"] == "blog"
-        return f"上面这篇{'博客' if blog else '新闻'}的照片没有发全，{ask_again(article['member_name'] if blog else '')}可以再看。"
+        return f"上面这篇{'博客' if blog else '新闻'}没有发全，{ask_again(article['member_name'] if blog else '')}可以再看。"
 
     def asks_for(self, umo: str, text: str) -> str:
         """Whether an allowed chat asks for "blog" or "news", which may be newer in the feeds."""

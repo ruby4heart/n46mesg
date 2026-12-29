@@ -181,6 +181,13 @@ class QqBotQueue:
             row = db.execute("SELECT * FROM chats WHERE umo = ?", (umo,)).fetchone()
         return dict(row) if row else None
 
+    def may_speak(self, umo: str) -> bool:
+        """Whether the robot can say something to a chat that is no answer, as far as is known."""
+        chat, now = self.chat(umo), self.clock()
+        if chat is None or chat["state"] == "pending" or chat["problem"]:
+            return False
+        return not (str(chat["platform"]).startswith("qq_official") and night_end(now))
+
     def request_chat(self, umo: str, label: str, platform: str, scene: str) -> tuple[str, bool]:
         """A chat asks for messages; returns its state and whether it is new."""
         if umo.count(":") < 2 or len(umo) > 300:
@@ -342,8 +349,12 @@ class QqBotQueue:
                 " WHERE jobs.status = 'waiting' AND jobs.next_try <= ?"
                 " AND chats.state != 'pending' AND chats.hold_until <= ?"
                 f" AND substr(umo, 1, instr(umo, ':') - 1) IN ({', '.join('?' * len(robots))})"
+                # A long text stays in order, also when a part of it has to be sent again.
+                " AND (jobs.part = ? OR NOT EXISTS (SELECT 1 FROM jobs AS before WHERE before.umo = jobs.umo"
+                " AND before.message = jobs.message AND before.part BETWEEN 0 AND jobs.part - 1"
+                " AND before.kind = 'text' AND before.status = 'waiting'))"
                 " ORDER BY jobs.id LIMIT 1",
-                (now, now, *robots),
+                (now, now, *robots, MISSING),
             ).fetchone()
             if row is None:
                 return None
@@ -506,12 +517,12 @@ class QqBotQueue:
                 "UPDATE chats SET problem = ?, hold_until = ? WHERE umo = ?",
                 (problem, hold, job["umo"]),
             )
-            if status == "waiting" and attempts == 2 and job["kind"] != "text" and job["message"].startswith("article:"):
+            if status == "waiting" and attempts == 2 and 0 < job["part"] < MISSING and job["message"].startswith("article:"):
                 self._tell_what_is_missing(db, job)
 
     def _tell_what_is_missing(self, db: sqlite3.Connection, job: sqlite3.Row) -> None:
-        """A photo of an article did not go out twice: the chat should know that there is more."""
-        text = f"上面这篇{'博客' if job['member'] else '新闻'}的照片没有发全，稍后会自动再试。也可以{ask_again(job['member'])}再看"
+        """A part of an article did not go out twice: the chat should know that there is more."""
+        text = f"上面这篇{'博客' if job['member'] else '新闻'}没有发全，稍后会自动再试。也可以{ask_again(job['member'])}再看"
         now = self.clock()
         db.execute(
             "INSERT OR IGNORE INTO jobs (umo, message, part, member, kind, text, path, status, created, updated)"

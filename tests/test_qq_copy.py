@@ -466,8 +466,8 @@ class PluginTests(PluginCase):
         self.sync()
         with patch.object(self.there.kept, "see", lambda url: (b"picture", "image/png")):
             parts = self.ask("博客 井上")
-        self.assertEqual([part["kind"] for part in parts], ["text", "photo", "photo"])
-        self.assertEqual(Path(parts[1]["path"]).read_bytes(), b"picture")
+        self.assertEqual([part["kind"] for part in parts], ["text", "text", "photo", "photo"])
+        self.assertEqual(Path(parts[2]["path"]).read_bytes(), b"picture")
 
     @unittest.skipUnless(WITH_PILLOW, "needs Pillow")
     def test_photos_and_voice_messages(self):
@@ -671,18 +671,19 @@ class FeedTests(PluginCase):
             self.assertIsNone(self.next())
 
     def test_what_goes_to_a_chat(self):
-        self.publish(article(23, title="三", text="あ" * 900, images=2))
+        self.publish(article(23, title="三", text="あ" * 1600, images=2))
         self.read()
         with patch.object(self.there.kept, "see", lambda url: (b"picture", "image/png")):
-            text, photo, second = self.there.new_article("blog-23")
+            text, more, photo, second = self.there.new_article("blog-23")
         self.assertIn("【乃木坂46 Blog · 久保史緒里】\n三23\n\nあああ", text["text"])
-        self.assertTrue(text["text"].endswith("…\n（发送“/46 博客 久保史緒里”看全文）"), text["text"][-60:])
+        self.assertTrue(text["text"].endswith("あ\n（原文 1/2）"), text["text"][-60:])
+        self.assertEqual((text["text"] + more["text"]).count("あ"), 1600)  # all of it
         for one in (photo, second):
             self.assertEqual((one["kind"], one["text"], Path(one["path"]).read_bytes()), ("photo", "", b"picture"))
-        self.assertEqual(self.there.what_is_missing("blog-23"), "上面这篇博客的照片没有发全，发送“/46 博客 久保史緒里”可以再看。")
+        self.assertEqual(self.there.what_is_missing("blog-23"), "上面这篇博客没有发全，发送“/46 博客 久保史緒里”可以再看。")
         with patch.object(self.there.kept, "see", self.no_connection):
-            only, = self.there.new_article("blog-23")  # better without the pictures than not at all
-        self.assertEqual(only["text"], f"{text['text']}\n\n（这篇有 2 张照片，2 张没有取到。发送“/46 博客 久保史緒里”再看）")
+            *_, last = self.there.new_article("blog-23")  # better without the pictures than not at all
+        self.assertEqual(last["text"], f"{more['text']}\n\n（这篇有 2 张照片，2 张没有取到。发送“/46 博客 久保史緒里”再看）")
 
     def test_the_program_does_not_send_it_again(self):
         queue = qq_bot.QqBotQueue(self.root / "qq.sqlite3")
@@ -710,7 +711,7 @@ class FeedTests(PluginCase):
                 sent.append((job["umo"], job["article"]))
                 queue.finish(job["id"], ok=True)
                 job = ask(passed_on=passed_on)  # it may say so more than once
-            self.assertEqual(sorted(sent), [(ALONE, "blog-22"), (ALONE, "blog-23")])
+            self.assertEqual(sorted(sent), [(ALONE, "blog-22")] * 2 + [(ALONE, "blog-23")] * 2)  # with the translation
             records = [record for record in queue.status()["records"] if record["umo"] == GROUP]
             self.assertEqual({(record["status"], record["text"]) for record in records}, {("sent", "二22"), ("sent", "三23")})
             queue.enqueue("article:blog-23", "久保史緒里", time.time(), [{"kind": "text", "text": "三", "path": ""}])
@@ -854,8 +855,9 @@ class FeedTests(PluginCase):
         self.assertEqual([(entry, key) for entry, key, _ in self.asked], [("blog-23", "sk-geheim")])
         self.assertIn("「夜明け」→「破晓」", self.asked[0][2])
         self.assertEqual(self.next()[2], "blog-23")
-        text = self.there.new_article("blog-23")[0]["text"]
-        self.assertTrue(text.endswith("译夜明け23\n\n译文 blog-23"), text)
+        text, translation = self.there.new_article("blog-23")
+        self.assertTrue(text["text"].endswith("夜明け23\n\n本文です。"), text)
+        self.assertEqual(translation["text"], "【译文】译夜明け23\n\n译文 blog-23")
         self.assertIn("译夜明け23", self.ask("博客 最新 4 篇")[0]["text"])
         self.there = self.start()
         self.read()

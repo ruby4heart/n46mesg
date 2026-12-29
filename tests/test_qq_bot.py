@@ -88,7 +88,7 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(self.next()["id"], first["id"])
         self.queue.finish(first["id"], ok=False, error="500")
         second = self.next()
-        self.assertEqual(second["text"], "上面这篇博客的照片没有发全，稍后会自动再试。也可以发送“/坂道 博客 山下 美月”再看")
+        self.assertEqual(second["text"], "上面这篇博客没有发全，稍后会自动再试。也可以发送“/坂道 博客 山下 美月”再看")
         self.queue.finish(second["id"], ok=True)
         for wait in qq_bot.RETRY_SECONDS[1:]:
             self.now += wait + 1
@@ -96,6 +96,35 @@ class QueueTests(unittest.TestCase):
             self.queue.finish(first["id"], ok=False, error="500")
         self.now += 100_000
         self.assertIsNone(self.next())  # and it is said only once
+
+    def test_a_long_text_stays_in_order(self):
+        self.subscribe()
+        self.queue.enqueue("article:blog-1", "山下 美月", self.now, [*text("一"), *text("二"), *text("三")])
+        self.send(value="別の話")
+        first = self.next()
+        self.queue.finish(first["id"], ok=False, error="500")
+        other = self.next()
+        self.assertEqual(other["text"], "別の話")  # but nothing else has to wait
+        self.queue.finish(other["id"], ok=True)
+        self.assertIsNone(self.next())
+        self.now += qq_bot.RETRY_SECONDS[0] + 1
+        for expected in "一二三":
+            job = self.next()
+            self.assertEqual(job["text"], expected)
+            self.queue.finish(job["id"], ok=True)
+
+    def test_when_the_robot_may_speak_first(self):
+        self.assertFalse(self.queue.may_speak(GROUP))
+        self.queue.request_chat(GROUP, "", "qq_official", "group")
+        self.assertFalse(self.queue.may_speak(GROUP))
+        self.queue.change_chat(GROUP, "on")
+        self.assertTrue(self.queue.may_speak(GROUP))
+        noon, self.now = self.now, self.now - 11 * 60 * 60  # an official robot has to be quiet at night
+        self.assertFalse(self.queue.may_speak(GROUP))
+        self.now = noon
+        self.send()
+        self.queue.finish(self.next()["id"], ok=False, error="主动消息失败, 无权限")
+        self.assertFalse(self.queue.may_speak(GROUP))
 
     def test_an_article_is_only_prepared_for_somebody(self):
         self.assertFalse(self.queue.is_wanted("article:blog-1", self.now))
