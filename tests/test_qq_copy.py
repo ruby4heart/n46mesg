@@ -132,6 +132,20 @@ class SameAnswerTests(CopyCase):
                     one, two = here.answer(umo, text), there.answer(umo, text)
                     self.assertEqual([(part["kind"], part["text"]) for part in two], [(part["kind"], part["text"]) for part in one])
 
+    def test_news_of_one_day_keep_their_order(self):
+        """The official sites say on which day, but not at what time."""
+        for number, service in enumerate(("hinatazaka", "nogizaka", "hinatazaka", "nogizaka", "hinatazaka"), 51):
+            self.feeds.setdefault(f"{service}:news", []).append(
+                article(number, title="お知らせ") | {"publishedAt": "2026-01-05T15:00:00Z"}
+            )
+            self.manager.check(self.manager.settings())
+        here, there = self.robots()
+        for text in ("新闻 2026-01-06", "第2篇", "新闻 2026-01-06 3篇", "第3篇", "新闻 搜索 お知らせ"):
+            with self.subTest(text=text):
+                one, two = here.answer(GROUP, text), there.answer(GROUP, text)
+                self.assertEqual([part["text"] for part in two], [part["text"] for part in one])
+                self.assertIn("お知らせ", one[0]["text"])
+
     def test_a_day_in_other_years(self):
         now = datetime.now(JAPAN)
         if (now.month, now.day) == (2, 29):
@@ -348,6 +362,20 @@ class PluginTests(CopyCase):
         again = self.start()  # AstrBot was restarted while the program is away
         self.assertEqual(self.ask("昨天 山下", there=again)[0]["text"], text)
         self.assertIn("消息 9 条", self.ask("状态")[0]["text"])
+
+    def test_a_program_that_packs_differently(self):
+        self.sync()
+        before = self.ask("最新")
+        with patch.object(kept, "FORMAT", kept.FORMAT + 1):
+            report = self.sync()
+            self.assertIn("重新保存、安装", report["problem"])
+            self.assertFalse(report["finished"])
+            self.assertEqual(self.ask("最新"), before)  # what it had is still good
+            with patch.object(self.module.kept, "FORMAT", kept.FORMAT):  # the newer plugin
+                there = self.start()
+                self.assertIsNone(self.ask("最新", there=there))
+                self.assertTrue(self.sync(there)["finished"])
+                self.assertEqual(self.ask("最新", there=there), before)
 
     def test_only_chats_that_are_allowed_get_an_answer(self):
         self.sync()

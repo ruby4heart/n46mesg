@@ -311,13 +311,13 @@ class QqCopy:
     @staticmethod
     def _articles_of(db: sqlite3.Connection, source: str, period: str) -> Iterable[dict[str, Any]]:
         rows = db.execute(
-            "SELECT * FROM blog_entries WHERE source = ? AND strftime('%Y-%m', published_at, '+9 hours') LIKE ?"
+            "SELECT rowid AS number, * FROM blog_entries WHERE source = ? AND strftime('%Y-%m', published_at, '+9 hours') LIKE ?"
             " ORDER BY published_at, rowid", (source, f"{period}%"),
         )
         for row in rows:
             entry, translation = _json(row["entry_json"]), _json(row["translation_json"])
             yield {
-                "id": row["entry_id"], "published_at": row["published_at"], "member_name": row["member_name"],
+                "id": row["entry_id"], "number": row["number"], "published_at": row["published_at"], "member_name": row["member_name"],
                 "title": row["title"], "title_zh": str(translation.get("titleZh") or ""),
                 "category_name": CATEGORY_NAMES.get(row["category"], ""),
                 "body": article_text(entry), "translation": str(translation.get("bodyZh") or ""),

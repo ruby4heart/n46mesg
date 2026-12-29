@@ -127,15 +127,21 @@ ARTICLE_COLUMNS = ("id", "member_name", "title", "title_zh", "category_name", "b
 
 
 def pack_articles(articles: Rows) -> dict[str, Any]:
-    """The articles of one site, the earliest first."""
+    """The articles of one site, the earliest first.
+
+    News have a day but no time.  Of one day the last to be found comes last,
+    which the numbers tell for several sites together.
+    """
     rows = list(articles)
     columns = {name: [row[name] for row in rows] for name in ARTICLE_COLUMNS}
-    return columns | {"times": _steps(_seconds(row["published_at"]) for row in rows)}
+    return columns | {
+        "times": _steps(_seconds(row["published_at"]) for row in rows), "numbers": _steps(row["number"] for row in rows),
+    }
 
 
 def unpack_articles(block: dict[str, Any]) -> list[dict[str, Any]]:
-    columns = zip(_sums(block["times"]), *(block[name] for name in ARTICLE_COLUMNS), strict=True)
-    return [dict(zip(("at", *ARTICLE_COLUMNS), row)) for row in columns]
+    columns = zip(_sums(block["times"]), _sums(block["numbers"]), *(block[name] for name in ARTICLE_COLUMNS), strict=True)
+    return [dict(zip(("at", "number", *ARTICLE_COLUMNS), row)) for row in columns]
 
 
 def pack_media(rows: Rows) -> dict[str, Any]:
@@ -181,7 +187,7 @@ class Kept:
         self.opened: dict[str, list[dict[str, Any]]] = {}
         self.contents = self.read(name)
         if self.contents.get("format") != FORMAT:
-            raise ValueError("这一份是别的版本存的")
+            raise ValueError("程序和插件的版本对不上，请重新保存、安装一次插件文件")
 
     def path(self, name: str) -> Path:
         return self.folder / f"{name}.bz2"
@@ -329,12 +335,12 @@ class KeptArticles:
                     continue
                 if query and not self._speaks_of(row, query, kind):
                     continue
-                found.append((row["at"], source, row))
+                found.append((row["at"], row["number"], source, row))
                 count += 1
                 if count == limit:
                     break
-        found.sort(key=lambda item: item[0], reverse=True)
-        return [self._card(source, row) for _, source, row in found[:limit]]
+        found.sort(key=lambda item: item[:2], reverse=True)
+        return [self._card(source, row) for _, _, source, row in found[:limit]]
 
     @staticmethod
     def _speaks_of(row: dict[str, Any], query: str, kind: str) -> bool:
