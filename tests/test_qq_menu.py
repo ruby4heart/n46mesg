@@ -95,7 +95,7 @@ class MenuTests(unittest.TestCase):
             with self.subTest(text):
                 self.assertTrue(text.startswith("/46 "))
                 command = text.removeprefix("/46 ").strip()
-                if command in {"订阅", "搜索"}:  # the one is for the program, the other needs a word
+                if command in {"订阅", "只看", "搜索"}:  # two are for the program, the last needs a word
                     continue
                 wish = understand(command, date(2026, 12, 25))
                 self.assertTrue(wish.what)
