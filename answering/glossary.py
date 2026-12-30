@@ -1,9 +1,10 @@
-"""The dictionary for translations: nicknames, songs, programmes, and what fans say.
+"""The dictionary: nicknames, songs, programmes, and what fans say.
 
 What is built in is in glossary.json, the nicknames come from people.json.  An entry
-without a translation stays the way it is in Japanese.  The user can change every
-entry, take it out, and add others; only that is saved, so the built-in ones can get
-better with the next version.
+without a translation stays the way it is in Japanese.  What only Chinese fans call a
+member is for looking somebody up and has nothing to do with translations.  The user
+can change every entry, take it out, and add others; only that is saved, so the
+built-in ones can get better with the next version.
 """
 
 from __future__ import annotations
@@ -18,7 +19,8 @@ from typing import Any, Iterable
 from .people import people
 
 
-KINDS = {"nickname": "爱称", "song": "歌曲", "show": "节目和活动", "term": "用语"}
+KINDS = {"nickname": "日文爱称", "called": "中文叫法", "song": "歌曲", "show": "节目和活动", "term": "用语"}
+NAMES = ("nickname", "called")  # these belong to members
 
 
 @dataclass(frozen=True)
@@ -34,11 +36,15 @@ class Entry:
 @lru_cache(maxsize=1)
 def built_in() -> dict[str, Entry]:
     saved = json.loads((Path(__file__).resolve().parent / "glossary.json").read_text(encoding="utf-8"))
-    called: dict[str, list[str]] = {}
-    for row in people().values():
-        for nickname in row.get("nicknames", ()):
-            called.setdefault(nickname, []).append(row["name"])
-    entries = {ja: Entry(ja, kind="nickname", who=tuple(names)) for ja, names in called.items()}
+    entries: dict[str, Entry] = {}
+    for kind, field in (("called", "called"), ("nickname", "nicknames")):
+        for row in people().values():
+            for nickname in row.get(field, ()):
+                before = entries.get(nickname)
+                others = before.who if before and before.kind == kind else ()
+                # 小小樱 is often typed as xxy.
+                letters = row["called"][nickname][1:] if kind == "called" else ()
+                entries[nickname] = Entry(nickname, kind=kind, who=(*others, row["name"]), note="".join(letters))
     for kind in ("term", "show", "song"):
         entries |= {ja: Entry(ja, zh, kind, note=note) for ja, zh, note in saved[kind]}
     return entries
@@ -76,13 +82,26 @@ class Glossary:
     @cached_property
     def words(self) -> dict[str, str]:
         """What the user wants to have translated in a certain way."""
-        return {entry.ja: entry.zh for entry in self.entries.values() if entry.own and entry.zh}
+        return {entry.ja: entry.zh for entry in self.entries.values() if entry.own and entry.zh and entry.kind != "called"}
 
     @cached_property
     def nicknames(self) -> dict[str, tuple[str, ...]]:
-        """The nicknames of the user, by which a member can be looked up."""
-        mine = [entry for entry in self.entries.values() if entry.own and entry.kind == "nickname" and entry.who]
-        return {word: entry.who for entry in mine for word in (entry.ja, entry.zh) if word}
+        """What the user has made of the nicknames, for looking a member up; nobody is behind those taken out."""
+        found: dict[str, tuple[str, ...]] = {ja: () for ja in self.hidden if built_in()[ja].kind in NAMES}
+        for entry in self.entries.values():
+            if entry.own and entry.kind in NAMES and entry.who:
+                for word in filter(None, (entry.ja, entry.zh)):
+                    found[word] = tuple(dict.fromkeys((*found.get(word, ()), *entry.who)))
+        return found
+
+    @cached_property
+    def called(self) -> dict[str, list[str]]:
+        """What Chinese fans call each member, the words of the user first."""
+        found: dict[str, list[str]] = {}
+        for entry in self.entries.values():
+            for name in entry.who if entry.kind == "called" else ():
+                found.setdefault("".join(name.split()), []).append(entry.ja)
+        return found
 
     @cached_property
     def _written(self) -> dict[str, Entry]:

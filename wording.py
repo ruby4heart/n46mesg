@@ -12,8 +12,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from answering.glossary import KINDS, Glossary, built_in, from_words
-from answering.people import also_known_as, member_of, people, plain_word
+from answering.glossary import KINDS, NAMES as OF_MEMBERS, Glossary, built_in, from_words
+from answering.people import KANA, also_known_as, in_japanese, member_of, people
 from answering.translating import Wording, word_rule
 from app_paths import DATA_ROOT
 from nogizaka_downloader import DownloadError, atomic_write_json
@@ -51,6 +51,18 @@ def merged(right: Saved, other: Saved) -> Saved:
     return {"own": [own[ja] for ja in list(own)[::-1] if ja not in hidden], "hidden": list(hidden)}
 
 
+@lru_cache(maxsize=1)
+def _members() -> list[dict[str, Any]]:
+    """Everybody a nickname can belong to, with the Chinese name, its first letters, and nagi or sakura."""
+    return [
+        {
+            "name": row["name"], "zh": row["cn"], "short": row["initials"][0], "latin": row["latin"].split()[-1], "service": row["service"],
+            "generation": row["generation"], "left": bool(row.get("graduated")),
+        }
+        for row in people().values()
+    ]
+
+
 @lru_cache(maxsize=2)
 def _glossary(saved: str) -> Glossary:
     parts = json.loads(saved)
@@ -77,7 +89,7 @@ class WordBook:
         """Everything for the page, what the user has added first."""
         glossary, known = self.glossary(), built_in()
         return {
-            "kinds": KINDS, "hidden": len(glossary.hidden), "words": glossary.words,
+            "kinds": KINDS, "hidden": len(glossary.hidden), "words": glossary.words, "members": _members(),
             "entries": [
                 {
                     "ja": entry.ja, "zh": entry.zh, "kind": entry.kind, "who": list(entry.who), "note": entry.note,
@@ -88,7 +100,7 @@ class WordBook:
         }
 
     def change(self, body: dict[str, Any]) -> dict[str, Any]:
-        """Add or change one entry, take one out, or have one as it was."""
+        """Add or change one entry, take one out, or have one as it was; or say what a member is called."""
         ja, zh, old = (" ".join(str(body.get(name) or "").split()) for name in ("ja", "zh", "old"))
         with self.lock:
             saved = self.saved()
@@ -96,8 +108,11 @@ class WordBook:
             hidden = dict.fromkeys(saved["hidden"])
             if body.get("restore_all") is True:
                 hidden = {}
+            elif body.get("member"):
+                self._call(own, hidden, ja, body)
+                own = {word: own[word] for word in sorted(own, key=lambda word: word != ja)}
             elif not ja:
-                raise DownloadError("请先填写日文")
+                raise DownloadError("请先写上这个词")
             elif body.get("remove") is True or body.get("restore") is True:
                 own.pop(ja, None)
                 hidden.pop(ja, None)
@@ -108,10 +123,37 @@ class WordBook:
                 hidden.pop(ja, None)
                 if old and old != ja and old in built_in():
                     hidden[old] = None  # it is written differently now
-                if len(own) > MOST:
-                    raise DownloadError(f"最多自己加 {MOST} 条，请先删掉几条用不到的")
+            if len(own) > max(MOST, len(saved["own"])):
+                raise DownloadError(f"最多自己加 {MOST} 条，请先删掉几条用不到的")
             atomic_write_json(self.path, {"own": list(own.values()), "hidden": list(hidden)})
         return self.listing()
+
+    @staticmethod
+    def _call(own: dict[str, dict[str, Any]], hidden: dict[str, None], word: str, body: dict[str, Any]) -> None:
+        """One more way to call a member, or one less; whoever else is called that stays."""
+        if not word:
+            raise DownloadError("请先写上叫法")
+        if len(word) > LONGEST:
+            raise DownloadError(f"一条最多 {LONGEST} 个字")
+        member = next(iter(member_of(str(body["member"]))), "")
+        if not member:
+            raise DownloadError("没有找到这位成员")
+        known = built_in().get(word)
+        now = own.get(word) or (
+            {"ja": word, "zh": known.zh, "kind": known.kind, "who": list(known.who)} if known and word not in hidden else {}
+        )
+        if now and now["kind"] not in OF_MEMBERS:
+            raise DownloadError(f"“{word}”已经是词典里的{KINDS[now['kind']]}，换一个写法吧")
+        who = [name for name in now.get("who", ()) if name != member] + ([] if body.get("remove") is True else [member])
+        own.pop(word, None)
+        hidden.pop(word, None)
+        if known and set(who) == set(known.who) and not now.get("zh"):
+            return  # as it is built in
+        if who:
+            kind = now.get("kind") or (known.kind if known else "nickname" if KANA.search(word) else "called")
+            own[word] = {"ja": word, "zh": now.get("zh", ""), "kind": kind, "who": who}
+        elif known:
+            hidden[word] = None
 
     @staticmethod
     def _entry(ja: str, zh: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -129,24 +171,26 @@ class WordBook:
             raise DownloadError(f"没有找到叫“{who.strip()}”的成员")
         if len(members) > 6:
             raise DownloadError(f"“{who.strip()}”对应的成员太多了，请写全名")
-        entry: dict[str, Any] = {"ja": ja, "zh": zh, "kind": kind}
-        if kind == "nickname":
+        entry: dict[str, Any] = {"ja": ja, "zh": "" if kind == "called" else zh, "kind": kind}
+        if kind in OF_MEMBERS:
             entry["who"] = members or (list(known.who) if known else [])
+        if kind == "called" and not entry["who"]:
+            raise DownloadError("请写上这是谁的叫法")
         return entry
 
-    def rule(self, text: str, *, into_japanese: bool = False) -> str:
-        """What the translator is told, only as far as it has to do with this text."""
+    def rule(self, text: str, *, into_japanese: bool = False, to: str = "") -> str:
+        """What the translator is told, only as far as it has to do with this text; `to` is whom a letter is for."""
         glossary = self.glossary()
         words = glossary.in_japanese if into_japanese else glossary.words
-        return word_rule({word: meaning for word, meaning in words.items() if word in text})
+        words = {word: meaning for word, meaning in words.items() if word in text}
+        if into_japanese:
+            words = in_japanese(text, to, glossary.called.get("".join(to.split()), ())) | words
+        return word_rule(words)
 
     def known_as(self) -> dict[str, list[str]]:
         """All that leads to each member, for looking somebody up in the page."""
-        found = {name: also_known_as(name) for name in people()}
-        for nickname, members in self.glossary().nicknames.items():
-            for member in members:
-                found.setdefault("".join(member.split()), []).append(plain_word(nickname))
-        return found
+        own = self.glossary().nicknames
+        return {name: also_known_as(name, own) for name in people()}
 
 
 class KnownNames:

@@ -13,6 +13,7 @@ from urllib.request import Request, urlopen
 from . import names
 from .feeds import BlogRssError
 from .glossary import Glossary, from_words
+from .people import in_chinese
 
 
 DEEPSEEK = "https://api.deepseek.com"
@@ -22,6 +23,7 @@ SERVERS = {"deepseek": DEEPSEEK, "gemini": "https://generativelanguage.googleapi
 # One answer of a translation service has room for about this much.
 TRANSLATION_PART = 3500
 # The page has the same words for what it sends to the service itself, see ui/tools.js.
+MOST_WAYS = 3  # to say a nickname, besides the plain ones
 STYLE = (
     "译文要像中文母语的人平时说话、写博客那样自然：先弄懂整句话的意思，再用中文里顺口的说法写出来，"
     "不要逐字对译，也不要照搬日语的语序和句式。撒娇、玩笑、口癖和语气词换成中文里相当的说法，"
@@ -29,9 +31,12 @@ STYLE = (
     "颜文字、emoji、换行和段落保持原样。不要漏译，不要补充、解释或总结。"
 )
 KEEP_NAMES = (
-    "专有名词一律照抄日文原文：人名和昵称、团体名、歌名、专辑名、节目名、电台名、舞台和影视作品名、杂志和写真集名、"
-    "演唱会和活动名。不翻译、不音译、不改成简体字，也不要换成别人的名字；名字后面的ちゃん、さん、くん一起照抄。"
+    "专有名词一律照抄日文原文：人的姓名、团体名、歌名、专辑名、节目名、电台名、舞台和影视作品名、杂志和写真集名、"
+    "演唱会和活动名。不翻译、不音译、不改成简体字，也不要换成别人的名字；名字后面的さん、くん一起照抄。"
     "「」和『』里的内容，是作品名或节目名就照抄，是说的话就正常翻译。"
+    "爱称和带ちゃん的叫法不照抄，译成中文粉丝平时的叫法，比如“某某酱”“小某某”：看语境挑读起来最顺的一种，"
+    "亲昵、撒娇、开玩笑、本人自称，口气都要对得上，同一个人在同一篇里前后一致。"
+    "只有在说明一个爱称怎么来的、请大家以后这样叫的时候，才写出日文，后面用括号注上中文。"
 )
 
 
@@ -88,15 +93,22 @@ class Wording:
         return names.names_in(text, self.names(), self.glossary())
 
     def rules(self, text: str) -> str:
-        found = names.look(text, self.names(), self.glossary())
-        called = "、".join(
-            f"{name}（{'或'.join(''.join(who.split()) for who in members)}）" if members else name
-            for name, members in found.nicknames.items()
+        glossary = self.glossary()
+        found = names.look(text, self.names(), glossary)
+
+        def said(nickname: str, member: str) -> str:
+            name = "".join(member.split())
+            words = dict.fromkeys((*in_chinese(member, nickname), *glossary.called.get(name, ())[:MOST_WAYS]))
+            return f"{name}，可以译成{'、'.join(words)}"
+
+        called = "；".join(
+            f"{nickname}是{'，或者是'.join(said(nickname, member) for member in members)}"
+            for nickname, members in found.nicknames.items() if members
         )
         return (
             STYLE + KEEP_NAMES
             + ("这次的原文里有这些专有名词，译文里必须一字不差地出现：" + "、".join(found.names) + "。" if found.names else "")
-            + (f"这些是成员的爱称，说的是人时照抄日文，不要音译或意译：{called}。" if called else "")
+            + (f"这次的原文里有这些成员的爱称（说的确实是人时）：{called}。" if called else "")
             + ("粉丝用语通常这样说（原文确实是这个意思时）：" + _pairs(found.usual) if found.usual else "")
             + word_rule(found.own)
         )

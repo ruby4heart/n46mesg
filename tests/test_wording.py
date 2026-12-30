@@ -1,4 +1,5 @@
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,7 +7,9 @@ from unittest.mock import patch
 
 import wording
 from answering.glossary import KINDS, Glossary, built_in
-from answering.people import member_of, people
+from answering.names import look
+from answering.people import CALLED, FAMILIAR, WRITTEN, member_of, people, plain_word
+from answering.translating import Wording
 from blog_rss import BlogTranslationSettings, BlogTranslator
 from nogizaka_downloader import DownloadError
 from watcher import TranslationClient, TranslationSettings
@@ -68,6 +71,61 @@ class WordingTests(unittest.TestCase):
             with self.assertRaises(DownloadError):
                 self.book.change({"ja": "あだ名", "kind": "nickname", "who": who})
 
+    def called(self, typed):
+        return member_of(typed, self.book.glossary().nicknames)
+
+    def test_what_a_member_is_called_can_be_added_and_taken_away(self):
+        nagi, sakura = "井上 和", "川﨑 桜"
+        self.book.change({"ja": "和和酱", "member": nagi})
+        self.assertEqual((self.entry("和和酱")["kind"], self.called("和和酱")), ("called", [nagi]))
+        self.book.change({"ja": "なぎっち", "member": nagi})
+        self.assertEqual((self.entry("なぎっち")["kind"], self.called("nagicchi")), ("nickname", [nagi]))
+        self.assertNotIn("和和酱", self.book.words())
+        self.book.change({"ja": "和和酱", "member": sakura})
+        self.assertEqual(self.called("和和酱"), [sakura, nagi])  # it is both now
+        self.book.change({"ja": "和和酱", "member": nagi, "remove": True})
+        self.assertEqual(self.called("和和酱"), [sakura])
+        self.book.change({"ja": "和和酱", "member": sakura, "remove": True})
+        self.assertIsNone(self.entry("和和酱"))
+        self.assertIn("nagicchi", self.book.known_as()["井上和"])
+
+    def test_what_is_built_in_leads_nowhere_once_it_is_taken_away(self):
+        self.assertEqual((self.called("嫂子"), self.called("saozi")), (["秋元 真夏"],) * 2)
+        self.book.change({"ja": "嫂子", "member": "秋元 真夏", "remove": True})
+        self.assertEqual((self.called("嫂子"), self.called("saozi"), self.entry("嫂子")), ([], [], None))
+        self.assertFalse({"嫂子", "saozi"} & set(self.book.known_as()["秋元真夏"]))
+        self.book.change({"ja": "嫂子", "member": "秋元 真夏"})
+        self.assertEqual((self.called("saozi"), self.entry("嫂子")["own"]), (["秋元 真夏"], False))
+        # Of two who are called the same only one is left, or it is somebody else from now on.
+        both = built_in()["なおちゃん"].who
+        self.assertEqual(len(both), 2)
+        self.book.change({"ja": "なおちゃん", "member": both[0], "remove": True})
+        self.assertEqual(self.called("なおちゃん"), [both[1]])
+        self.book.change({"ja": "小樱", "kind": "called", "who": "川﨑 桜", "old": "小樱"})
+        self.assertEqual(self.called("小樱"), ["川﨑 桜"])
+        self.assertEqual(self.book.change({"restore_all": True})["hidden"], 0)
+
+    def test_a_translation_stays_with_the_nickname(self):
+        self.book.change({"ja": "かっきー", "zh": "柿子", "kind": "nickname", "who": "賀喜 遥香"})
+        self.book.change({"ja": "かっきー", "member": "井上 和"})
+        self.assertEqual((self.entry("かっきー")["zh"], self.called("柿子")), ("柿子", ["井上 和", "賀喜 遥香"]))
+        self.book.change({"ja": "かっきー", "member": "井上 和", "remove": True})
+        self.assertEqual((self.entry("かっきー")["zh"], self.called("kakki")), ("柿子", ["賀喜 遥香"]))
+
+    def test_what_a_member_cannot_be_called(self):
+        for body in ({"ja": ""}, {"ja": "a" * 61}, {"ja": "ミーグリ"}, {"ja": "某", "member": "谁也不是"}):
+            with self.assertRaises(DownloadError):
+                self.book.change({"member": "井上 和"} | body)
+        with self.assertRaises(DownloadError):
+            self.book.change({"ja": "某", "kind": "called", "who": ""})
+        self.assertFalse(self.path.exists())
+
+    def test_chinese_nicknames_have_nothing_to_do_with_translations(self):
+        self.book.change({"ja": "花火", "member": "井上 和"})
+        found = look("少年と花火の社長、苹果", (), self.book.glossary())
+        self.assertEqual((found.nicknames, found.names, found.own), ({}, [], {}))
+        self.assertEqual(self.book.rule("少年と花火"), "")
+
     def test_what_makes_no_sense_is_refused(self):
         for body in ({}, {"ja": "あ"}, {"zh": "啊"}, {"ja": "あ" * 61, "zh": "啊"}, {"ja": "あ", "zh": "啊", "kind": "x"}):
             with self.assertRaises(DownloadError):
@@ -106,6 +164,25 @@ class WordingTests(unittest.TestCase):
         self.assertIn("「小澄」→「おすみん」", self.book.rule("小澄，早安", into_japanese=True))
         self.assertIn("「千秋乐」→「千秋楽」", self.book.rule("千秋乐辛苦了", into_japanese=True))
 
+    def test_a_letter_says_the_nickname_in_japanese(self):
+        rule = self.book.rule("小和，早安！樱酱和嫂子也是，像少年一样", into_japanese=True, to="井上 和")
+        self.assertIn("「小和」→「なぎちゃん」", rule)
+        self.assertIn("さくちゃん（遠藤さくら）", rule)  # it may be one of several
+        for word in ("嫂子", "少年"):  # which may well be what it says
+            self.assertNotIn(word, rule)
+        self.assertIn("「嫂子」→「まなつさん」", self.book.rule("嫂子好", into_japanese=True, to="秋元真夏"))
+        self.assertEqual(self.book.rule("你好", into_japanese=True, to="谁"), "")
+        self.book.change({"ja": "なぎ様", "zh": "小和", "kind": "nickname", "who": "井上 和"})
+        self.assertIn("「小和」→「なぎ様」", self.book.rule("小和，早安", into_japanese=True, to="井上 和"))
+
+    def test_what_the_user_calls_a_member_is_offered_first(self):
+        self.book.change({"ja": "柿柿", "member": "賀喜 遥香"})
+        self.assertIn("かっきー是賀喜遥香，可以译成贺喜酱、柿柿、喜子", Wording(self.book.glossary).rules("かっきー"))
+        self.book.change({"ja": "かっきー", "zh": "柿子", "kind": "nickname", "who": "賀喜 遥香"})
+        rules = Wording(self.book.glossary).rules("かっきー")
+        self.assertIn("「かっきー」→「柿子」", rules)
+        self.assertNotIn("喜子哥", rules)
+
     def test_every_translator_keeps_to_them(self):
         self.book.change({"ja": "おすみん", "zh": "小澄"})
         asked = []
@@ -134,7 +211,7 @@ class BuiltInTests(unittest.TestCase):
         for ja, entry in entries.items():
             self.assertTrue(ja.strip() == ja and ja and len(ja) <= wording.LONGEST, ja)
             self.assertTrue(entry.zh if entry.kind == "term" else not entry.zh, ja)
-            self.assertEqual(bool(entry.who), entry.kind == "nickname", ja)
+            self.assertEqual(bool(entry.who), entry.kind in {"nickname", "called"}, ja)
         self.assertGreater(sum(entry.kind == "song" for entry in entries.values()), 450)
         self.assertEqual(Glossary().own, [])
 
@@ -146,6 +223,38 @@ class BuiltInTests(unittest.TestCase):
                 self.assertRegex(words, r"^[a-z ]+$")
             if row["generation"]:  # not somebody who was only there for a while
                 self.assertTrue(row["nicknames"], name)
+            for word, letters in row.get("called", {}).items():
+                self.assertNotIn(word, row["nicknames"])
+                self.assertTrue(len(letters) <= 2 and all(re.fullmatch("[a-z]+", typed) for typed in letters), word)
+
+    def test_every_member_is_found_the_way_chinese_fans_write_the_name(self):
+        for row in people().values():
+            name, chinese, given = row["name"], row["cn"], row["latin"].split()[-1]
+            self.assertRegex(chinese, r"^[\u4e00-\u9fff]{3,9}$")
+            for typed in (chinese, chinese + "酱", given):
+                self.assertIn(name, member_of(typed), typed)
+            self.assertEqual((member_of(name), member_of(chinese)), ([name], [name]))
+            self.assertIn(name, member_of(row["initials"][0]))
+            for word, letters in row.get("called", {}).items():
+                for typed in (word, *letters):
+                    self.assertIn(name, member_of(typed), typed)
+
+    def test_the_names_fans_use(self):
+        for typed, name in {
+            "nagi": "井上 和", "nagichan": "井上 和", "小和": "井上 和", "和宝": "井上 和", "xxy": "川﨑 桜", "小小樱": "川﨑 桜", "城主": "五百城 茉央",
+            "teresa": "池田 瑛紗", "捏宝": "冨里 奈央", "彩彩": "小川 彩", "月宝": "菅原 咲月", "小樱": "遠藤 さくら", "kakki": "賀喜 遥香",
+            "喜子哥": "賀喜 遥香", "彩芽": "筒井 あやめ", "来来": "早川 聖来", "莲糖": "岩本 蓮加", "阿梅": "梅澤 美波", "嫂子": "秋元 真夏",
+            "白麻": "白石 麻衣", "小鸟": "齋藤 飛鳥", "小鱼": "小坂 菜緒", "寿司": "金村 美玖", "咪胖": "佐々木 美玲", "京哥": "齊藤 京子",
+            "一之濑美空": "一ノ瀬 美空", "美空宝宝": "一ノ瀬 美空", "佐佐木美玲": "佐々木 美玲", "理理杏": "伊藤 理々杏",
+        }.items():
+            self.assertEqual(member_of(typed), [name], typed)
+        self.assertEqual(member_of("樱酱"), ["川﨑 桜", "遠藤 さくら", "松尾 桜"])  # it could be any of them
+
+    def test_the_page_compares_names_in_the_same_way(self):
+        page = (Path(wording.__file__).parent / "ui" / "finder.js").read_text(encoding="utf-8")
+        self.assertIn(CALLED.pattern, page)
+        self.assertIn(FAMILIAR.pattern, page)
+        self.assertEqual(plain_word("".join(WRITTEN)), plain_word("".join(WRITTEN.values())))
 
 
 if __name__ == "__main__":

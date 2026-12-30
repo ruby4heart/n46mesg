@@ -34,12 +34,22 @@ class NameTests(unittest.TestCase):
         found = names.look("かっきーとなぎちゃん、つなぎの服", MORE)
         self.assertEqual(found.nicknames, {"かっきー": ("賀喜 遥香",), "なぎちゃん": ("井上 和",)})
         self.assertEqual(found.names, [])  # they are no names that have to be in the translation
-        self.assertIn("かっきー（賀喜遥香）", Wording().rules("かっきーと"))
+        rules = Wording().rules("かっきーとなぎちゃん")
+        self.assertIn("かっきー是賀喜遥香，可以译成贺喜酱、喜子、喜子哥；なぎちゃん是井上和，可以译成和酱、小和、和宝、阿和。", rules)
         own = Glossary([{"ja": "かっきー", "zh": "柿子", "kind": "nickname"}], ["ミーグリ"])
         rules = Wording(lambda: own).rules("かっきーとミーグリ")
         self.assertIn("「かっきー」→「柿子」", rules)
         self.assertNotIn("賀喜", rules)
         self.assertNotIn("咪咕力", rules)  # taken out by the user
+
+    def test_a_name_with_chan_is_a_nickname(self):
+        found = names.look("瑠奈ちゃんと遥香さん、賀喜 遥香ちゃん", MORE)
+        self.assertEqual((found.names, found.nicknames), (["遥香", "賀喜 遥香"], {"瑠奈ちゃん": ("林 瑠奈",)}))
+        self.assertIn("瑠奈ちゃん是林瑠奈，可以译成瑠奈酱。", Wording(names=lambda: MORE).rules("瑠奈ちゃん"))
+        # Two are called that, and the translator is told of both.
+        self.assertIn("，或者是", Wording().rules("なおちゃん"))
+        # Somebody who has no place in the dictionary keeps the name.
+        self.assertEqual(names.look("花子ちゃん", ("山田 花子",)).names, ["花子"])
 
     def test_songs_only_count_between_quotation_marks(self):
         self.assertEqual(names.names_in("歩道橋を渡って「歩道橋」と『Kissのタイミング』を聴いた", MORE), ["歩道橋", "Kissのタイミング"])
@@ -53,7 +63,7 @@ class NameTests(unittest.TestCase):
         text = names.mended(found, "贺喜和远藤さくら上了《乃木坂工事中》，贺喜笑了")
         self.assertEqual(text, "賀喜和遠藤さくら上了《乃木坂工事中》，賀喜笑了")
         self.assertEqual(names.lost(found, text), [])
-        self.assertEqual(names.names_in("瑠奈ちゃんと遥香さん", MORE), ["瑠奈", "遥香"])
+        self.assertEqual(names.names_in("瑠奈さんと遥香さん", MORE), ["瑠奈", "遥香"])
         self.assertEqual(names.mended(["桜"], "樱花开了"), "樱花开了")
         self.assertEqual(names.lost(["Kissのタイミング"], "《接吻的时机》"), ["Kissのタイミング"])
 

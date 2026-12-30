@@ -57,7 +57,6 @@
 
 :root {
   --buttons: 0px; /* width that the window buttons take at the top right */
-  --rim: 8px; /* of the group's colour around the pages */
   /* One scale for corners, and one for how far things lie above the ground. */
   --round-s: 8px;
   --round: 11px;
@@ -241,14 +240,11 @@ button svg, .icon-button svg, .search svg { width: 20px; height: 20px; flex: non
 /* ---------- window ---------- */
 
 /* There is no title bar: pages reach the top edge and the buttons float on them. */
-.window-buttons { position: fixed; top: var(--rim); right: var(--rim); z-index: 60; display: flex; height: 34px; color: var(--ink); }
+.window-buttons { position: fixed; top: 0; right: 0; z-index: 60; display: flex; height: 34px; color: var(--ink); }
 .window-buttons button { display: grid; place-items: center; width: 46px; }
 .window-buttons svg { width: 18px; height: 18px; stroke-width: 1.4; }
 .window-buttons button:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); }
-.window-buttons button.close { border-top-right-radius: var(--round-l); }
 .window-buttons button.close:hover { background: #d13438; color: #fff; }
-.maximized { --rim: 0px; }
-.maximized .window-buttons button.close { border-radius: 0; }
 .on-dark .window-buttons { color: #fff; }
 .on-dark .window-buttons button:hover { background: rgb(255 255 255 / .2); }
 .on-dark .window-buttons button.close:hover { background: #d13438; }
@@ -302,9 +298,8 @@ button svg, .icon-button svg, .search svg { width: 20px; height: 20px; flex: non
 
 /* ---------- pages ---------- */
 
-/* The pages lie on the colour of the group, like a sheet of paper on a desk. */
-.sheet { position: relative; min-width: 0; margin: var(--rim) var(--rim) var(--rim) 0; border-radius: var(--round-l); background: var(--paper); box-shadow: 0 0 0 1px rgb(20 8 26 / .12), 0 8px 30px rgb(20 8 26 / .22); overflow: hidden; }
-.maximized .sheet { border-radius: var(--round-l) 0 0 var(--round-l); }
+/* The pages reach the edges of the window; only the bar at the left has the colour of the group. */
+.sheet { position: relative; min-width: 0; background: var(--paper); overflow: hidden; }
 .page { position: absolute; inset: 0; display: flex; flex-direction: column; animation: page-in .16s ease-out; }
 @keyframes page-in { from { opacity: 0; transform: translateY(6px); } }
 .scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
@@ -457,7 +452,7 @@ input[type="checkbox"]:checked::after {
 
 /* The newest pictures as slanted panels; the page's text starts below them. */
 .cover {
-  position: relative; display: flex; align-items: end; height: clamp(240px, 40vh, 390px); margin: 10px 10px 0; padding: 0 calc(var(--room) - 10px) 32px; overflow: hidden; border-radius: var(--round-m);
+  position: relative; display: flex; align-items: end; height: clamp(250px, 41vh, 390px); padding: 0 var(--room) 34px; overflow: hidden;
   background: linear-gradient(115deg, var(--shell-top), var(--shell) 40%, var(--shell-low)); color: #fff;
 }
 .cover .slope { width: 62%; height: 62%; }
@@ -1568,7 +1563,8 @@ body:has(.memory:not([hidden]) .say-bar) .toasts { bottom: 92px; }
 .when li::marker { color: var(--accent-line, var(--line)); }
 .when .hint { grid-column: 1 / -1; margin: 0; }
 .rows { border-radius: var(--round-m); background: var(--raised); box-shadow: var(--lift-1); }
-.rows > * + * { border-top: 1px solid var(--line); }
+.rows > * + *, .rows-part > * + * { border-top: 1px solid var(--line); }
+.rows > [hidden]:first-child + * { border-top: 0; }
 .rows > .operation-copy { padding: 16px 18px; }
 /* The menu of the robot, as it lies below a chat in QQ. */
 .qq-menu-below { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 2px 24px; align-content: start; min-height: 100px; padding: 14px 18px; }

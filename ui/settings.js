@@ -494,56 +494,6 @@ const FOLDS = {
   foldRecords: () => refreshOperations()
 };
 
-/* ---------- backup ---------- */
-
-const plainSize = (bytes) => (bytes < 1e6 ? "不到 1 MB" : bytes < 1e9 ? `约 ${Math.round(bytes / 1e6)} MB` : `约 ${(bytes / 1e9).toFixed(1)} GB`);
-
-async function saveBackup() {
-  const sizes = await localApi("/api/backup");
-  const all = h("input", { type: "checkbox" });
-  const wanted = await askDialog({
-    title: "备份到一个文件",
-    body: [
-      h("p", {}, `包括全部消息、博客、收藏、小图和设置，大小${plainSize(sizes.small)}。登录、API Key 和机器人的 Token 不会放进去。`),
-      sizes.originals ? h("label", { class: "checkline" }, all, h("span", {}, `连同原图、视频和语音（再加 ${plainSize(sizes.originals)}）`)) : null
-    ].filter(Boolean),
-    ok: "备份"
-  });
-  if (!wanted) return;
-  const query = new URLSearchParams({ nickname: app.nickname });
-  if (all.checked) query.set("originals", "1");
-  toast("正在整理备份文件…");
-  saveFile(`/api/backup/file?${query}`, "sakamichimsg-backup.zip");
-}
-
-async function restoreBackup(file) {
-  if (!await askDialog({
-    title: "从备份恢复",
-    body: `把“${file.name}”里的内容加进来。这台电脑上已有的消息和收藏都会保留，设置会换成备份里的。`,
-    ok: "恢复"
-  })) return;
-  toast("正在恢复，请稍等…");
-  await busy($("backupRestore"), async () => {
-    const response = await fetch("/api/backup/restore", { method: "POST", body: file });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error);
-    if (result.nickname && !app.nickname) setNickname(result.nickname);
-    app.watch = await localApi("/api/watch/status");
-    await refreshLibrary();
-    await refreshSite(true);
-    await refreshSettings();
-    const again = [app.connected.length ? "" : "登录账号", ...result.again.map((name) => (name === "翻译" ? "填写翻译的 API Key" : `连接 ${name}`))].filter(Boolean);
-    await askDialog({
-      title: "恢复好了",
-      body: [
-        h("p", {}, `新加进来 ${result.messages} 条消息、${result.articles} 篇文章和 ${result.files} 个文件。`),
-        again.length ? h("p", {}, `还需要重新${again.join("、")}。`) : null
-      ].filter(Boolean),
-      ok: "好的", cancel: false
-    });
-  });
-}
-
 function setNickname(name) {
   app.nickname = name.trim();
   localStorage.setItem(NICKNAME_STORAGE, app.nickname);
@@ -615,7 +565,7 @@ async function refreshSettings() {
   await refreshWords();
   drawRunning();
   drawSettingsList();
-  await refreshPlaces();
+  await Promise.all([refreshPlaces(), refreshWeekly()]);
   if ($("foldConsole").open && $("foldConsole").offsetParent) await openConsole();
   if ($("foldRecords").open && $("foldRecords").offsetParent) await refreshOperations();
 }
@@ -689,6 +639,7 @@ function connectSettings() {
   });
   on("forgetKeyBtn", () => void forgetTranslation());
   on("wordOpen", () => void openGlossary().catch((error) => toast(error.message, "error")));
+  on("callOpen", () => void openGlossary("names").catch((error) => toast(error.message, "error")));
 
   on("forwardTo", (event) => { if (event.target.dataset.to) showForward(event.target.dataset.to); });
   $("telegramBotToken").value = localStorage.getItem(TELEGRAM_BOT_TOKEN_STORAGE) || "";
@@ -745,13 +696,6 @@ function connectSettings() {
   });
   on("nickname", () => setNickname($("nickname").value), "input");
   on("findOldData", () => void busy($("findOldData"), searchOldData));
-  on("backupSave", () => void busy($("backupSave"), saveBackup));
-  on("backupRestore", () => $("backupFile").click());
-  on("backupFile", () => {
-    const [file] = $("backupFile").files;
-    $("backupFile").value = "";
-    if (file) void restoreBackup(file);
-  }, "change");
   on("runWatchNowBtn", () => void busy($("runWatchNowBtn"), async () => {
     app.watch = await post("/api/watch/run-once");
     drawRunning();

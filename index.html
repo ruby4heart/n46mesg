@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="/ui/glossary.css">
   <link rel="stylesheet" href="/ui/atlas.css">
   <link rel="stylesheet" href="/ui/stage.css">
+  <link rel="stylesheet" href="/ui/tour.css">
   <link rel="stylesheet" href="/ui/motion.css">
 </head>
 <body data-world="nogizaka" data-page="home" spellcheck="false">
@@ -687,8 +688,12 @@
             <header><h2>词典</h2></header>
             <div class="rows">
               <div class="setting">
-                <span class="setting-name">翻译词典<small id="wordCount">爱称、歌曲、节目和用语怎么译，都可以自己改</small></span>
-                <button class="btn secondary" id="wordOpen" type="button">打开</button>
+                <span class="setting-name">成员叫法<small id="callCount">缩写和爱称，都可以自己加、自己删</small></span>
+                <button class="btn secondary" id="callOpen" type="button">查看和修改</button>
+              </div>
+              <div class="setting">
+                <span class="setting-name">翻译词典<small id="wordCount">歌曲、节目和用语怎么译，都可以自己改</small></span>
+                <button class="btn secondary" id="wordOpen" type="button">查看和修改</button>
               </div>
             </div>
           </section>
@@ -910,8 +915,16 @@
           <section class="group">
             <header><h2>备份</h2></header>
             <div class="rows">
+              <div class="rows-part" id="autoBackupRows" hidden>
+                <label class="setting"><span class="setting-name">自动备份<small>每周存一份到别的硬盘或网盘，电脑坏了也能找回来</small></span><span class="switch"><input id="autoBackup" type="checkbox" role="switch"><i></i></span></label>
+                <div class="setting place moving" id="autoBackupPlace" hidden>
+                  <svg class="place-icon"><use href="#i-disk"/></svg>
+                  <span class="setting-name"><b id="autoBackupFolder"></b><small id="autoBackupState" role="status"></small><progress id="autoBackupProgress" class="thin" value="0" hidden></progress></span>
+                  <span class="with-unit"><button class="btn secondary" id="openBackupFolder" type="button">打开</button><button class="btn secondary" id="changeAutoBackup" type="button" aria-haspopup="menu">更改…</button></span>
+                </div>
+              </div>
               <div class="setting">
-                <span class="setting-name">备份到一个文件<small id="backupState">消息、收藏和设置，不包括登录和 API Key</small></span>
+                <span class="setting-name">备份到一个文件<small id="backupState"></small></span>
                 <span class="with-unit"><button class="btn secondary" id="backupRestore" type="button">从备份恢复</button><button class="btn" id="backupSave" type="button">备份</button></span>
               </div>
               <div class="setting">
@@ -924,12 +937,12 @@
           <details class="group" id="foldState">
             <summary>运行状态</summary>
             <div class="ai-status" id="watchStatus"></div>
-            <div class="actions"><button class="btn secondary" id="runWatchNowBtn" type="button">立即检查一次</button><button class="btn secondary" id="welcomeAgain" type="button">重新看一遍引导</button></div>
+            <div class="actions"><button class="btn secondary" id="runWatchNowBtn" type="button">立即检查一次</button><button class="btn secondary" id="welcomeAgain" type="button">重新走一遍登录</button></div>
           </details>
           <div class="about">
             <svg><use href="#logo"/></svg>
             <div><b>sakamichimsg <span id="appVersion"></span></b><p>粉丝自制的非官方软件，与乃木坂46、日向坂46 及其运营方无关。仅用于查看自己账号已订阅的内容。</p></div>
-            <button class="btn secondary" id="openAtlas" type="button">全部功能</button>
+            <span class="about-ways"><button class="btn secondary" id="openTour" type="button">新手教程</button><button class="btn secondary" id="openAtlas" type="button">全部功能</button></span>
           </div>
         </div>
       </div>
@@ -976,6 +989,8 @@
   </div>
 
   <div class="guide" id="guide" role="dialog" aria-label="开始使用" data-drag hidden></div>
+
+  <dialog class="tour" id="tour" aria-labelledby="tourTitle" aria-describedby="tourText" data-drag><div class="tour-light" id="tourLight"></div><div class="tour-card" id="tourCard"></div></dialog>
 
   <dialog class="dialog" id="dialog">
     <form method="dialog">
@@ -1049,7 +1064,7 @@
     <button type="button" class="icon-button card-close" id="looksClose" title="关闭（Esc）" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
   </dialog>
   <dialog class="glossary" id="glossary" aria-labelledby="glossaryTitle" tabindex="-1">
-    <header><h2 id="glossaryTitle">翻译词典</h2><p>翻译时照这里写的来，没写中文的保留原文。爱称也能用来找成员。</p></header>
+    <header><h2 id="glossaryTitle">叫法和词典</h2><p id="glossaryHint"></p></header>
     <div class="glossary-bar">
       <label class="search"><svg><use href="#i-search"/></svg><input type="search" id="glossaryFind" placeholder="日文、中文，或者成员的名字" aria-label="在词典里找" autocomplete="off"></label>
       <button type="button" class="btn" id="glossaryAdd"><svg><use href="#i-plus"/></svg>添加</button>
@@ -1095,6 +1110,7 @@
   <script src="/ui/tools.js"></script>
   <script src="/ui/settings.js"></script>
   <script src="/ui/guide.js"></script>
+  <script src="/ui/tour.js"></script>
   <script src="/ui/olddata.js"></script>
   <script src="/ui/news.js"></script>
   <script src="/ui/folder.js"></script>
@@ -1107,6 +1123,7 @@
   <script src="/ui/timeline.js"></script>
   <script src="/ui/letter.js"></script>
   <script src="/ui/official.js"></script>
+  <script src="/ui/backup.js"></script>
   <script src="/ui/atlas.js"></script>
   <script src="/ui/mail.js"></script>
   <script src="/ui/memories.js"></script>
@@ -1124,6 +1141,7 @@
   <script src="/ui/collect.js"></script>
   <script src="/ui/wording.js"></script>
   <script src="/ui/glossary.js"></script>
+  <script src="/ui/callnames.js"></script>
   <script src="/ui/front.js"></script>
   <script src="/ui/schedule.js"></script>
   <script src="/ui/app.js"></script>

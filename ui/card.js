@@ -111,7 +111,9 @@ function drawCardRows(member, { blog, plan }) {
   const row = (name, title, note, run) => h(run ? "button" : "div", { ...(run ? { type: "button", onclick: run } : {}), class: "card-row" },
     icon(name), h("b", {}, title), h("span", {}, note));
   const about = member.subscription && subscriptionWords(member.subscription);
+  const calls = callsOf(member.name).map(({ ja }) => ja);
   $("cardRows").replaceChildren(...[
+    calls.length > 0 && row("person", calls.join("、"), "改叫法", () => { $("card").close(); void openCallsOf(member.name).catch((error) => toast(error.message, "error")); }),
     about && row("bell", about.title, PHONE_STORES[member.subscription.store] ? `在${PHONE_STORES[member.subscription.store]}里处理` : about.note,
       PHONE_STORES[member.subscription.store] ? null : leaveCard(member, () => openMessageSite(member.service_id, "subscriptions"))),
     !about && member.subscribed === false && row("bell", "现在没有订阅", "去官网看看", leaveCard(member, () => openOfficialChat(member))),

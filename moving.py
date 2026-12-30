@@ -84,7 +84,7 @@ def left_behind() -> list[dict[str, Any]]:
 # ---------- where it may go ----------
 
 
-def _inside(folder: Path, outer: Path) -> bool:
+def is_inside(folder: Path, outer: Path) -> bool:
     return any(same(place, outer) for place in (folder, *folder.parents))
 
 
@@ -116,10 +116,10 @@ def destination(chosen: Path, root: Path) -> Path:
     """The chosen folder if it is free; otherwise one of its own inside, so that nothing gets mixed up."""
     if same(chosen, root):
         raise DownloadError("数据现在就存在这个文件夹里")
-    if _inside(chosen, root):
+    if is_inside(chosen, root):
         raise DownloadError("不能放进现在的数据文件夹里面，请选别的位置")
     program = program_folder()
-    if not same(chosen, usual_root()) and (_is_program(chosen) or _inside(chosen, program)):
+    if not same(chosen, usual_root()) and (_is_program(chosen) or is_inside(chosen, program)):
         raise DownloadError("这是程序自己的文件夹，换新版本时可能被整个删掉。请选别的位置")
     whole_disk = chosen.parent == chosen  # an empty one too: things put there later would lie among the data
     if (not _content(chosen) and not whole_disk) or _is_ours(chosen) or old_data.holds_data(chosen):
@@ -128,7 +128,7 @@ def destination(chosen: Path, root: Path) -> Path:
         inside = chosen / name
         if same(inside, root):
             raise DownloadError("数据现在就存在这个文件夹里")
-        if _is_program(inside) or _inside(inside, program):
+        if _is_program(inside) or is_inside(inside, program):
             continue
         if not _content(inside) or _is_ours(inside) or old_data.holds_data(inside):
             return inside
@@ -143,10 +143,15 @@ def _check_writing(folder: Path) -> None:
         raise DownloadError("这个位置不能写入，请选别的文件夹") from exc
 
 
+def in_cloud(folder: Path) -> bool:
+    """Whether OneDrive keeps this folder in step; Windows says where that is."""
+    clouds = [value for name in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial") if (value := os.environ.get(name))]
+    return any(is_inside(folder, Path(cloud)) for cloud in clouds)
+
+
 def _warning(folder: Path) -> str:
     """What is good to know before the data goes to a place like this."""
-    clouds = [value for name in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial") if (value := os.environ.get(name))]
-    if any(_inside(folder, Path(cloud)) for cloud in clouds):
+    if in_cloud(folder):
         return "这个文件夹会同步到网盘，程序又一直在写入，可能很占网速。只想在手机上看照片，用“新照片自动放一份”更合适。"
     if os.name != "nt":
         return ""
@@ -516,7 +521,7 @@ class Mover:
     def clear_left(self) -> None:
         for copy in left_behind():
             folder = Path(copy["folder"])
-            if same(folder, self.root) or any(_inside(self.root, folder / part) for part in PARTS):
+            if same(folder, self.root) or any(is_inside(self.root, folder / part) for part in PARTS):
                 continue  # never what is in use
             try:
                 clear(folder)

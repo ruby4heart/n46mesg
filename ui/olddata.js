@@ -55,7 +55,7 @@ function closeOldData() {
   window.clearTimeout(old.timer);
   $("guide").hidden = true;
   void askOldData("leave").catch(() => {});
-  if (needsGuide()) openGuide();
+  if (needsGuide()) welcome();
   else shadeButtons();
 }
 

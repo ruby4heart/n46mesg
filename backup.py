@@ -54,6 +54,8 @@ BLOG_PICTURE = re.compile(r"downloads/blog/.+\.(?:png|jpe?g|webp|gif)", re.IGNOR
 PORTRAIT_INDEX = re.compile(r"downloads/portraits/[a-z]+\.json")
 LETTERS = re.compile(r"downloads/(?:nogizaka|hinatazaka)/group-\d+/letters\.json")
 SUBTITLES = re.compile(rf"downloads/(?:nogizaka|hinatazaka)/group-\d+/{re.escape(SPOKEN)}")
+# Pictures, voices and videos are written once and never changed.
+PICTURE = re.compile(r".+\.(?:jpe?g|png|webp|gif|heic|avif|mp4|mov|webm|m4a|mp3|aac|ogg|wav)", re.IGNORECASE)
 SMALL_PICTURE = 400_000  # bytes; what the program makes smaller itself stays below
 UNFINISHED = (".part", ".tmp", ".damaged")
 # Always replaced as a whole and never changed, so that two folders can share them.
@@ -95,6 +97,14 @@ def _files(root: Path) -> Iterable[tuple[Path, str, int, bool]]:
         yield path, name, length, large or bool(GROUP_MEDIA.match(name))
 
 
+def pictures(root: Path, *, originals: bool) -> list[tuple[Path, str, int]]:
+    """Every picture, voice and video with its name and its size."""
+    return [
+        (path, name, length) for path, name, length, original in _files(root)
+        if PICTURE.fullmatch(name) and (originals or not original)
+    ]
+
+
 def size(root: Path) -> dict[str, int]:
     """How many bytes a backup takes, and how many more with the original pictures."""
     total = {"small": 0, "originals": 0}
@@ -103,26 +113,35 @@ def size(root: Path) -> dict[str, int]:
     return total
 
 
-def write(root: Path, target: Path, *, originals: bool, version: str, nickname: str = "") -> dict[str, int]:
-    """Write the backup; the program goes on working in the meantime."""
+def write(
+    root: Path, target: Path, *, originals: bool, version: str, nickname: str = "", beside: bool = False
+) -> dict[str, int]:
+    """Write the backup; the program goes on working in the meantime.
+
+    With ``beside`` the pictures are left out, as they are kept in a folder next to it.
+    """
     counts = {"messages": 0, "members": 0, "files": 0}
     target.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
         members = set()
         for path, name, _, original in _files(root):
-            if original and not originals:
+            if (original and not originals) or (beside and PICTURE.fullmatch(name)):
                 continue
             try:
                 data = path.read_bytes()
             except FileNotFoundError:
                 continue  # replaced or removed since it was listed
+            if name.endswith(SUFFIX):
+                try:
+                    counts["messages"] += gzip.decompress(data).count(b"\n") + 1
+                except (OSError, EOFError, zlib.error) as exc:
+                    print(f"没有放进备份，这个文件已经读不出来：{name}（{exc}）")
+                    continue  # it would keep all the others from coming back
             packed = not name.endswith((".json", ".html", ".txt"))
             archive.writestr(name, data, zipfile.ZIP_STORED if packed else zipfile.ZIP_DEFLATED)
             counts["files"] += 1
             if found := GROUP_FILE.match(name):
                 members.add(found[0])
-                if name.endswith(SUFFIX):
-                    counts["messages"] += gzip.decompress(data).count(b"\n") + 1
         counts["members"] = len(members)
         for name in LISTS:
             if (root / "state" / name).is_file():
@@ -141,7 +160,7 @@ def write(root: Path, target: Path, *, originals: bool, version: str, nickname: 
         archive.writestr(CONFIG, json.dumps(config, ensure_ascii=False))
         manifest = {
             "kind": KIND, "format": 1, "version": version, "nickname": nickname,
-            "created": datetime.now(timezone.utc).isoformat(), "originals": originals, **counts,
+            "created": datetime.now(timezone.utc).isoformat(), "originals": originals, "beside": beside, **counts,
         }
         archive.writestr(MANIFEST, json.dumps(manifest, ensure_ascii=False))
     return counts
@@ -159,6 +178,23 @@ def _open(source: Path) -> tuple[zipfile.ZipFile, dict[str, Any]]:
         archive.close()
         raise DownloadError("这个备份来自更新的版本，请先更新程序")
     return archive, manifest
+
+
+def about(source: Path) -> dict[str, Any]:
+    """What a backup says of itself; an error if it is none."""
+    archive, manifest = _open(source)
+    archive.close()
+    return manifest
+
+
+def is_whole(source: Path) -> bool:
+    """Reads the file from its beginning to its end."""
+    try:
+        archive, _ = _open(source)
+        with closing(archive):
+            return archive.testzip() is None
+    except (DownloadError, zipfile.BadZipFile, zlib.error, EOFError, OSError):
+        return False
 
 
 def _inside(name: str) -> bool:
@@ -453,6 +489,7 @@ def read_in(root: Path, source: Path) -> dict[str, Any]:
         return added | {
             "created": manifest.get("created", ""),
             "nickname": str(manifest.get("nickname") or ""),
+            "beside": bool(manifest.get("beside")),
             "config": config,
         }
 

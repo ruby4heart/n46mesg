@@ -610,6 +610,7 @@ async function openChat(member, messageId = 0, goingOn = false) {
   await loadTimeline(from ? { around: from } : {});
   if (goingOn) letterOf(from)?.scrollIntoView({ block: "start" });
   offerUnread();
+  tourOfChat();
 }
 
 function findInChat(open) {
@@ -1487,6 +1488,7 @@ async function initializeDesktop() {
   const api = window.pywebview?.api;
   if (!api?.frame) return;
   $("folderGroup").hidden = false;
+  $("autoBackupRows").hidden = false;
   tellGround();
   const frame = await api.frame();
   if (!frame) return;
@@ -1691,11 +1693,13 @@ function connectEvents() {
   connectSite();
   connectSettings();
   connectPlaces();
+  connectBackup();
   connectCard();
   connectLooks();
   connectCollect();
   connectPoster();
   connectGlossary();
+  connectTour();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) markChatRead(); });
 }
 
@@ -1734,9 +1738,10 @@ async function start() {
   renderReceiving();
   goTo(app.page); /* the first page, or the one chosen while this was going on */
   const back = await meetOldData().catch(() => false);
-  if (!back && needsGuide()) openGuide();
+  if (!back && needsGuide()) welcome();
   if (!await followNotice()) await splashSeen;
   $("splash").classList.add("done");
+  tourIfDue();
   void tellMove().then(tellUpdate).catch(() => {});
   void drawSplashChoice().catch(() => {});
   window.setInterval(() => {

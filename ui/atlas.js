@@ -22,6 +22,9 @@ const toForward = (kind) => () => { goTo("settings", "forward"); showForward(kin
 function atlasGroups() {
   const here = WORLDS[app.world].name;
   return [
+    ["刚开始用", [
+      ["slope", "新手教程", "设置 → 程序，最下面", () => openTour(), "帮助 怎么用 引导 说明 jiaocheng bangzhu xinshou help"]
+    ]],
     ["官网 Message", [
       ["out", "打开官网 Message", "“消息”左上角的“打开官网”", () => openMessageSite(), "主页 网页 guanwang dakai"],
       ["chat", "某位成员在官网的聊天", "聊天右上角的 ⋯，或在成员上点右键", () => inChat(openOfficialChat), "网页 guanwang liaotian"],
@@ -60,13 +63,15 @@ function atlasGroups() {
     ]],
     ["翻译", [
       ["translate", "翻译服务和 API Key", "设置 → 翻译", toSetting("translate", "翻译服务"), "deepseek openai miyao"],
-      ["text", "翻译词典", "设置 → 翻译", toSetting("translate", "翻译词典"), "昵称 爱称 术语 cidian"],
+      ["person", "成员叫法", "设置 → 翻译，或点成员头像，在名片里", () => void openGlossary("names"), "缩写 昵称 爱称 外号 jiaofa nicheng"],
+      ["text", "翻译词典", "设置 → 翻译", () => void openGlossary(), "专有名词 歌曲 节目 术语 cidian"],
       ["sound", "语音和视频的字幕", "在语音上点右键，选“听写成字幕”", toSetting("translate", "把语音和视频写成日文"), "zimu tingxie"]
     ]],
     ["转发和保存", [
       ["share", "转发到 QQ", "设置 → 转发 → QQ", toForward("qq"), "astrbot 机器人 jiqiren zhuanfa"],
       ["telegram", "转发到 Telegram", "设置 → 转发 → Telegram", toForward("telegram"), "tg zhuanfa"],
       ["disk", "保存位置", "设置 → 程序", toSetting("app", "保存位置"), "c盘 硬盘 文件夹 baocun"],
+      ["history", "自动备份", "设置 → 程序", toSetting("app", "自动备份"), "每周 定期 beifen"],
       ["disk", "备份和搬家", "设置 → 程序", toSetting("app", "备份到一个文件"), "beifen huifu 换电脑"]
     ]]
   ];

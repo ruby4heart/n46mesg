@@ -1,7 +1,7 @@
 /* What the translations say: correcting one by hand, and words that are always put
    the same way.  Uses the helpers of app.js. */
 
-const wording = { kinds: {}, entries: [], hidden: 0 };
+const wording = { kinds: {}, entries: [], members: [], hidden: 0 };
 
 async function changeWords(values) {
   Object.assign(wording, await post("/api/wording", values));
@@ -35,7 +35,9 @@ function wordFields(label, done) {
 /* How many of each kind, in the settings. */
 function drawWordCount() {
   const count = (kind) => wording.entries.filter((entry) => entry.kind === kind).length;
-  $("wordCount").textContent = Object.entries(wording.kinds).map(([kind, name]) => `${name} ${count(kind)}`).join(" · ");
+  const kinds = Object.entries(wording.kinds);
+  $("callCount").textContent = kinds.filter(([kind]) => OF_MEMBERS.includes(kind)).map(([kind, name]) => `${name} ${count(kind)}`).join(" · ");
+  $("wordCount").textContent = kinds.filter(([kind]) => !OF_MEMBERS.includes(kind)).map(([kind, name]) => `${name} ${count(kind)}`).join(" · ");
 }
 
 async function refreshWords() {

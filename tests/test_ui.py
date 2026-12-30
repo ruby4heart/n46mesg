@@ -250,6 +250,35 @@ class SettingsPageTests(unittest.TestCase):
             self.assertIn(name, body)
         self.assertIn('id="guide" role="dialog"', PAGE)
 
+    def test_the_introduction_comes_once_and_can_be_seen_again(self):
+        tour = ui_file("tour.js")
+        # Only somebody who starts from nothing gets it without asking, and not twice.
+        self.assertIn('setItem(TOUR_STORAGE, "due")', function_body(GUIDE, "welcome"))
+        for name, source in (("start", APP), ("closeOldData", ui_file("olddata.js"))):
+            self.assertRegex(function_body(source, name), r"needsGuide\(\)\) welcome\(\);")
+        self.assertIn("tourIfDue();", function_body(GUIDE, "finishGuide"))
+        self.assertIn('=== "due"', function_body(tour, "tourIfDue"))
+        self.assertIn('!== "chat"', function_body(tour, "tourOfChat"))
+        self.assertIn("localStorage.setItem(TOUR_STORAGE", function_body(tour, "endTour"))
+        self.assertIn('"cancel"', function_body(tour, "connectTour"))  # Esc leaves it out
+        self.assertIn('id="openTour"', PAGE)
+        self.assertIn('"新手教程"', ui_file("atlas.js"))
+        # What it points at is there, and so are its symbols and pages.
+        for name in re.findall(r'\$\("(\w+)"\)', tour) + re.findall(r'inPage\("\w+", "(\w+)"\)', tour):
+            self.assertIn(f'id="{name}"', PAGE)
+        for symbol in re.findall(r'icon: "(\w+)"', tour):
+            self.assertIn(f'id="i-{symbol}"', PAGE)
+        for page in re.findall(r'goTo\("(\w+)"\)', tour):
+            self.assertIn(f'data-goto="{page}"', PAGE)
+        self.assertGreater(tour.count("title:"), 8)
+
+    def test_what_a_member_is_called_is_changed_from_the_card_and_the_settings(self):
+        self.assertIn("改叫法", function_body(ui_file("card.js"), "drawCardRows"))
+        for name in ("callOpen", "wordOpen"):
+            self.assertIn(f'id="{name}"', PAGE)
+            self.assertIn(f'"{name}"', SETTINGS)
+        self.assertRegex(ui_file("finder.js"), "加成一位成员的叫法")
+
     def test_the_program_starts_light_and_pictures_stay_light(self):
         self.assertIn('|| "light"', function_body((ROOT / "ui" / "splash.js").read_text(encoding="utf-8"), "chosenLook"))
         colours = function_body((ROOT / "ui" / "review.js").read_text(encoding="utf-8"), "sheetColours")
@@ -277,6 +306,14 @@ class ManagementPanelTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.source = PAGE + TOOLS
+
+    def test_the_page_reaches_the_edges_of_the_window(self):
+        """Nothing of the colour of the group is seen around it, only in the bar at the left."""
+        self.assertNotIn("--rim", STYLE)
+        sheet = re.search(r"^\.sheet \{([^}]*)\}", STYLE, re.MULTILINE)[1]
+        for word in ("margin", "border-radius", "box-shadow", "inset"):
+            self.assertNotIn(word, sheet)
+        self.assertRegex(STYLE, r"\.window-buttons \{[^}]*top: 0; right: 0;")
 
     def test_failure_and_delivery_management_uses_expected_apis(self):
         for path in (

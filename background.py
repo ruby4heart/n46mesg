@@ -207,7 +207,7 @@ class BackgroundApp:
                 APP_NAME,
                 pystray.Menu(
                     pystray.MenuItem("打开主窗口", self.show, default=True),
-                    pystray.MenuItem("立即检查更新", self.check_now),
+                    pystray.MenuItem("立即检查新消息", self.check_now),
                     pystray.Menu.SEPARATOR,
                     pystray.MenuItem("退出", self.quit),
                 ),

@@ -248,7 +248,7 @@ class BlogTranslationTests(unittest.TestCase):
         )
 
         system_prompt = captured["payload"]["messages"][0]["content"]
-        self.assertIn("人名和昵称", system_prompt)
+        self.assertIn("人的姓名", system_prompt)
         self.assertIn("歌名", system_prompt)
         self.assertIn("专有名词一律照抄日文原文", system_prompt)
         self.assertIn("必须一字不差地出现：歩道橋、乃木坂工事中、井上 和", system_prompt)

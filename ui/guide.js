@@ -8,6 +8,12 @@ function needsGuide() {
   return !localStorage.getItem(GUIDE_STORAGE) && !app.connected.length && !app.members.length && !app.watch?.settings?.enabled;
 }
 
+/* The first time: the three steps, and then what is where. */
+function welcome() {
+  localStorage.setItem(TOUR_STORAGE, "due");
+  openGuide();
+}
+
 function openGuide(step = 1) {
   Object.assign(guide, { open: true, step });
   $("guide").hidden = false;
@@ -41,7 +47,8 @@ async function finishGuide(button) {
   renderReceiving();
   goTo("home");
   await refreshSite(true).catch(() => {});
-  if (app.page === "home") void renderHome();
+  if (app.page === "home") await renderHome();
+  tourIfDue();
 }
 
 function guideWorlds() {

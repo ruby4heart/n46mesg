@@ -15,6 +15,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
+import auto_backup
 from app_paths import APP_NAME, DATA_ROOT
 from desktop_common import ICON_PATH, SHOW_AGAIN, redirect_output, show_error
 from photo_folder import place_for, read_settings, usual_folder
@@ -77,6 +78,11 @@ class DesktopApi:
         if not chosen:
             folder.mkdir(parents=True, exist_ok=True)
         if os.name == "nt" and folder.is_dir():
+            os.startfile(folder)
+
+    def open_backup_folder(self) -> None:
+        folder = Path(auto_backup.read_settings(DATA_ROOT / "state")["folder"])
+        if os.name == "nt" and folder.is_absolute() and folder.is_dir():
             os.startfile(folder)
 
     def choose_folder(self) -> str:

@@ -42,6 +42,7 @@ import fortune
 import mending
 import wording
 from app_paths import DATA_ROOT, DEFAULT_PORT, RESOURCE_ROOT, program_folder, usual_root
+from auto_backup import AutoBackup
 from birthdays import next_birthdays
 from browser_login import BrowserLoginError
 from clipboard import Clipboard
@@ -73,6 +74,7 @@ from organizer import Organizer
 from answering.answers import QqAnswers
 from answering.basics import COMMAND, MORNINGS, fill_nickname, message_parts, morning_of, plain_name
 from answering.names import look, titles_in
+from answering.people import WRITTEN
 from old_data import OldData, in_use
 from official_schedule import OfficialSchedule, calendar_file, is_told
 from message_site import follows, situation, site_path
@@ -140,7 +142,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 MENDED = mending.mend(ROOT)  # before anything below opens its files
 KEEPER = mending.Keeper(ROOT)
 DOWNLOAD_ROOT = ROOT / "downloads"
@@ -4216,6 +4218,19 @@ OLD_DATA.former = lambda: [usual_root(), *(Path(place) for place in (note().get(
 OLD_DATA.copies = lambda: [Path(copy["folder"]) for copy in left_behind()]
 MOVER = Mover(ROOT)
 PHOTO_FOLDER = PhotoFolder(ROOT / "state", DOWNLOAD_ROOT)
+AUTO_BACKUP = AutoBackup(ROOT, APP_VERSION)
+AUTO_BACKUP.writing = BACKUP_LOCK
+AUTO_BACKUP.hold = lambda: MOVER.is_busy or OLD_DATA.is_busy
+
+
+def tell_backup_trouble(text: str) -> bool:
+    if DESKTOP_NOTICE is None or not LIBRARY.reader.may_notify("", datetime.now()):
+        return False
+    DESKTOP_NOTICE(text, "自动备份", {"page": "settings", "tab": "app"})
+    return True
+
+
+AUTO_BACKUP.tell = tell_backup_trouble
 
 
 def change_data_folder(action: str, folder: str) -> dict[str, Any]:
@@ -4225,6 +4240,8 @@ def change_data_folder(action: str, folder: str) -> dict[str, Any]:
     if action == "move":
         if OLD_DATA.is_busy:
             raise DownloadError("正在带以前的数据过来，等它做完再换位置")
+        if AUTO_BACKUP.at_work.locked():
+            raise DownloadError("正在自动备份，等它存完再换位置")
         MOVER.begin(folder)
     elif action == "stop":
         MOVER.give_up()
@@ -4273,6 +4290,13 @@ def restore_backup(source: Path) -> dict[str, Any]:
     if get_blog_manager().settings().enabled:
         get_blog_manager().start()
     return result
+
+
+def restore_auto_backup(folder: str) -> dict[str, Any]:
+    if MOVER.is_busy or OLD_DATA.is_busy:
+        raise DownloadError("正在搬数据，等它做完再恢复")
+    with BACKUP_LOCK:
+        return AUTO_BACKUP.bring_back(folder, restore_backup)
 
 
 def set_library_favorite(body: dict[str, Any]) -> dict[str, Any]:
@@ -5094,7 +5118,7 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == "/api/wording":
                 self._json(HTTPStatus.OK, wording.BOOK.listing())
             elif parsed.path == "/api/known-as":
-                self._json(HTTPStatus.OK, {"members": wording.BOOK.known_as()})
+                self._json(HTTPStatus.OK, {"members": wording.BOOK.known_as(), "written": WRITTEN})
             elif parsed.path == "/api/photo-folder":
                 measure = bool(parse_qs(parsed.query).get("measure"))
                 self._json(HTTPStatus.OK, PHOTO_FOLDER.status(measure=measure))
@@ -5104,6 +5128,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, MOVER.status())
             elif parsed.path == "/api/backup":
                 self._json(HTTPStatus.OK, backup.size(ROOT))
+            elif parsed.path == "/api/backup/auto":
+                self._json(HTTPStatus.OK, AUTO_BACKUP.status())
             elif parsed.path == "/api/backup/file":
                 self._send_backup(parse_qs(parsed.query))
             elif parsed.path == "/api/app/wallpaper":
@@ -5733,6 +5759,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, OLD_DATA.status())
             elif parsed.path == "/api/photo-folder":
                 self._json(HTTPStatus.OK, PHOTO_FOLDER.change(body))
+            elif parsed.path == "/api/backup/auto":
+                self._json(HTTPStatus.OK, AUTO_BACKUP.change(body))
+            elif parsed.path == "/api/backup/auto/look":
+                self._json(HTTPStatus.OK, AUTO_BACKUP.consider(str(body.get("folder") or "")))
+            elif parsed.path == "/api/backup/look":
+                self._json(HTTPStatus.OK, AUTO_BACKUP.look_at(str(body.get("folder") or "")))
+            elif parsed.path == "/api/backup/restore-folder":
+                self._json(HTTPStatus.OK, restore_auto_backup(str(body.get("folder") or "")))
             elif parsed.path.startswith("/api/data-folder/"):
                 action = parsed.path.removeprefix("/api/data-folder/")
                 self._json(HTTPStatus.OK, change_data_folder(action, str(body.get("folder") or "")))
@@ -6119,6 +6153,7 @@ class LocalService:
         BIRTHDAYS.start()
         MORNING_DATES.start()
         PHOTO_FOLDER.start()
+        AUTO_BACKUP.start()
         ORGANIZER.release()  # what a crash may have left behind
         KEEPER.start()
         QQ_LINK.start(qq_place())
@@ -6146,6 +6181,7 @@ class LocalService:
         BIRTHDAYS.stop()
         MORNING_DATES.stop()
         PHOTO_FOLDER.stop()
+        AUTO_BACKUP.stop()
         QQ_LINK.stop()
         get_background_watcher().stop()
         ORGANIZER.stop()

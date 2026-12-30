@@ -42,9 +42,9 @@ dialog[open]::backdrop { opacity: 1; -webkit-backdrop-filter: blur(5px); backdro
 
 /* What is scrolled below the window buttons goes out of focus there. */
 .framed:not(.on-dark) .window-buttons::before {
-  position: absolute; z-index: -1; inset: 6px 6px -8px -34px; content: ""; pointer-events: none;
-  background: color-mix(in srgb, var(--page) 8%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
-  -webkit-mask: linear-gradient(90deg, transparent, #000 34px calc(100% - 8px), transparent) intersect, linear-gradient(transparent, #000 5px 22px, transparent); mask: linear-gradient(90deg, transparent, #000 34px calc(100% - 8px), transparent) intersect, linear-gradient(transparent, #000 5px 22px, transparent);
+  position: absolute; z-index: -1; inset: 0 0 -8px -34px; content: ""; pointer-events: none;
+  background: color-mix(in srgb, var(--page) 30%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  -webkit-mask: linear-gradient(90deg, transparent, #000 34px) intersect, linear-gradient(#000 24px, transparent); mask: linear-gradient(90deg, transparent, #000 34px) intersect, linear-gradient(#000 24px, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {

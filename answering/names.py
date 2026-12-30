@@ -17,10 +17,12 @@ from typing import Iterable
 
 from .basics import same_letters
 from .glossary import Glossary
+from .people import member_of
 
 
 SHORT_NICKNAME = 3  # shorter ones may be a part of any word: なぎ is also in つなぎ
 AFTER_A_NAME = r"(?=さん|ちゃん|くん|先輩|さま|様|キャプテン)"
+FONDLY = "ちゃん"
 OPEN, CLOSE = "「『“\"", "」』”\""
 KANJI = re.compile("[㐀-鿿]")
 QUOTED = re.compile(r"[「『]([^「」『』\n]{2,40})[」』]")
@@ -88,7 +90,7 @@ def look(text: str, more: Iterable[str] = (), glossary: Glossary | None = None) 
     glossary = glossary or usual_glossary()
     found, flat = Found(), plain(text)
     own = {ja: zh for ja, zh in glossary.words.items() if glossary.entries[ja].kind != "song" and plain(ja) in flat}
-    finder = _sorted_out(tuple(more), tuple((entry.ja, entry.kind) for entry in glossary.entries.values()))
+    finder = _sorted_out(tuple(more), tuple((entry.ja, entry.kind) for entry in glossary.entries.values() if entry.kind != "called"))
     for match in finder.finditer(text):
         written = match[0].strip()
         entry = glossary.written(plain(written))
@@ -98,6 +100,8 @@ def look(text: str, more: Iterable[str] = (), glossary: Glossary | None = None) 
             found.usual[entry.ja] = entry.zh
         elif entry and entry.kind == "nickname":
             found.nicknames[written] = entry.who
+        elif text.startswith(FONDLY, match.end()) and (who := [name for name in member_of(written) if written in name.split()]):
+            found.nicknames[written + FONDLY] = tuple(who)
         elif written not in found.names:
             found.names.append(written)
     # A word of the user counts more than any longer name it is a part of.

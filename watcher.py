@@ -853,7 +853,7 @@ class TranslationClient:
             f"下面是粉丝写给日本偶像{name}的中文信。翻译成自然的日语：用亲切而有礼貌的です・ます体，"
             "保留称呼、表情符号和换行，不要添加原文没有的内容。人名、团体名、歌名和节目名写成日文里的官方写法。"
             "再把日语译文逐句译回中文，让不懂日语的人可以核对意思。"
-            + wording.BOOK.rule(text, into_japanese=True)
+            + wording.BOOK.rule(text, into_japanese=True, to=name)
             + '只返回 JSON：{"letter_ja":"日语信","meaning_zh":"译回中文"}\n\n' + text
         )
         letter = {key: str(answer.get(key) or "").strip() for key in ("letter_ja", "meaning_zh")}
@@ -891,7 +891,7 @@ class TranslationClient:
             "助词按实际发音写（は写成わ、へ写成え、を写成お），不要漏掉任何词；"
             "zh 是这一行的简体中文意思，说得自然，人名、歌名和节目名保留原文。"
             "行数和顺序必须和原来一样，不要补充解释。"
-            + wording.BOOK.rule("\n".join(lines), into_japanese=True)
+            + wording.BOOK.rule("\n".join(lines), into_japanese=True, to=name)
             + '只返回 JSON：{"lines":[{"ja":"…","kana":"…","zh":"…"}]}\n\n' + json.dumps(lines, ensure_ascii=False)
         ).get("lines")
         if not isinstance(result, list) or len(result) != len(lines) or not all(isinstance(line, dict) for line in result):

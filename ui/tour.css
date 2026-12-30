@@ -1,0 +1,20 @@
+/* The introduction: everything is dark but the part that is explained. */
+
+.tour { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: none; max-height: none; padding: 0; border: 0; overflow: hidden; background: none; color: var(--ink); }
+.tour[open]::backdrop { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+[data-look] .tour { outline: none; }
+.tour-light { position: absolute; border-radius: var(--round-l); box-shadow: 0 0 0 2px #fff, 0 0 0 8px rgb(255 255 255 / .22), 0 0 0 200vmax rgb(30 20 38 / .62); pointer-events: none; transition: left .32s var(--glide), top .32s var(--glide), width .32s var(--glide), height .32s var(--glide); }
+.tour-card { position: absolute; display: grid; gap: 8px; width: min(372px, calc(100vw - 32px)); padding: 20px 22px 18px; border-radius: var(--round-xl); background: var(--raised); box-shadow: var(--lift-3); }
+.tour-card.fresh { animation: tour-in .3s var(--glide); }
+@keyframes tour-in { from { opacity: 0; transform: translateY(8px); } }
+.tour-card header { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tour-card header > svg { width: 34px; height: 34px; padding: 8px; border-radius: 11px; background: var(--tint); color: var(--accent); }
+.tour-card h2 { margin-top: 4px; font-size: 18px; font-weight: 700; line-height: 1.45; }
+.tour-card p { color: var(--muted); font-size: 14px; line-height: 1.75; text-wrap: pretty; }
+.tour-card p svg { width: 16px; height: 16px; margin: 0 1px; vertical-align: -3px; }
+.tour-keys { display: flex; gap: 4px; margin-left: auto; }
+.tour-keys kbd { min-width: 24px; padding: 0 7px; border: 1px solid var(--tint-line); border-bottom-width: 2px; border-radius: 6px; background: var(--raised); color: var(--ink); font: inherit; line-height: 22px; text-align: center; }
+.tour-line { display: block; height: 3px; margin: 8px 0 4px; border-radius: 2px; background: var(--tint); overflow: hidden; }
+.tour-line i { display: block; height: 100%; border-radius: 2px; background: linear-gradient(90deg, var(--slope-far), var(--accent)); }
+.tour-card footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.tour-card footer .link { margin-right: auto; color: var(--muted); font-size: 13px; }

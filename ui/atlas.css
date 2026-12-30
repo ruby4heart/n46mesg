@@ -19,5 +19,6 @@
 .atlas-groups b { display: block; font-size: 13.5px; font-weight: 600; }
 .atlas-groups small { display: block; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .atlas-groups small svg { width: 15px; height: 15px; margin: 0 1px; vertical-align: -3px; }
-.about .btn { margin-left: auto; white-space: nowrap; }
+.about-ways { display: grid; gap: 8px; margin-left: auto; }
+.about .btn { white-space: nowrap; }
 @media (max-width: 760px) { .atlas-groups > div { columns: 1; } }

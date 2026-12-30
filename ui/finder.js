@@ -17,10 +17,12 @@ const nameMatches = (member, typed) => {
 /* What each member is called as well: かっきー, kakki, jsh.  See people.py, which makes this list
    and writes the words the same way. */
 let nicknames = {};
+let written = {};
 
 const plainWord = (text) => {
   const plain = plainName(String(text).normalize("NFKC")).replace(/[ー〜～~・.·'’"\-_]/g, "")
-    .replace(/[ァ-ヶ]/g, (letter) => String.fromCharCode(letter.charCodeAt(0) - 0x60));
+    .replace(/[ァ-ヶ]/g, (letter) => String.fromCharCode(letter.charCodeAt(0) - 0x60))
+    .replace(/./gu, (letter) => written[letter] || letter).replace(/(.)々/gu, "$1$1");
   return /^[\x20-\x7e]*$/.test(plain) ? plain.replace(/ou|oo|uu/g, (pair) => pair[0]) : plain;
 };
 
@@ -29,13 +31,15 @@ function calledSo(name, typed) {
   const wanted = plainWord(typed);
   if (!wanted) return 0;
   const words = nicknames[String(name).replace(/\s/g, "")] || [];
-  if (words.includes(wanted)) return 2;
+  /* 小樱 and 飞鸟酱 as well. */
+  const bare = plainWord(String(typed).trim().replace(/(?:さん|ちゃん|さま|様|くん|酱|桑|宝宝|宝|chan)$/i, "").replace(/^[小阿](?=.)|^(.)(?=\1$)/u, ""));
+  if (words.includes(wanted) || (bare && words.includes(bare))) return 2;
   const enough = /^[\x20-\x7e]*$/.test(wanted) ? 3 : 2;
   return Number(wanted.length >= enough && words.some((word) => word.startsWith(wanted)));
 }
 
 async function learnNicknames() {
-  nicknames = (await localApi("/api/known-as")).members;
+  ({ members: nicknames, written } = await localApi("/api/known-as"));
 }
 
 /* "2025-9-12", "9月12日", "9/12", "2025年9月", "昨天" */
@@ -81,6 +85,7 @@ function finderPlaces() {
     place("下一位未读", "chat", "xiayiwei weidu", () => void readNext()),
     place("制图", "studio", "zhitu", () => goTo("studio")),
     place("打开官网 Message", "out", "guanwang yuanwangye message dakai 主页 网页", () => void openMessageSite()),
+    place("成员叫法", "person", "jiaofa aicheng nicheng suoxie 爱称 昵称 缩写", () => void openGlossary("names")),
     place("全部功能", "slope", "gongneng yilan bangzhu help 帮助 怎么 在哪", openAtlas),
     place(`切换到${WORLDS[WORLDS[app.world].other].name}`, "split", "qiehuan rixiangban naimuban", () => setWorld(WORLDS[app.world].other)),
     place(receiving ? "停止自动接收" : "开始自动接收", "inbox", "jieshou", () => void setReceiving(!receiving)),
@@ -93,7 +98,8 @@ function finderPlaces() {
 const SETTING_WORDS = {
   外观: "深色 夜间 主题 waiguan shense dark", 开屏画面: "启动 kaiping", 你的昵称: "名字 称呼 nicheng mingzi",
   保存位置: "数据 文件夹 硬盘 c盘 baocun weizhi", 存出的照片: "图片 文件夹 tupian", 备份到一个文件: "恢复 搬家 beifen huifu",
-  翻译词典: "固定译法 昵称 爱称 歌曲 节目 用词 术语 yifa cidian", 有新内容时提醒: "通知 tongzhi tixing", 勿扰时段: "免打扰 wurao", 翻译服务: "fanyi deepseek openai", "API Key": "密钥 miyao",
+  成员叫法: "昵称 爱称 缩写 外号 nicheng aicheng suoxie", 翻译词典: "固定译法 专有名词 歌曲 节目 用词 术语 yifa cidian",
+  自动备份: "定期 每周 zidong beifen", 有新内容时提醒: "通知 tongzhi tixing", 勿扰时段: "免打扰 wurao", 翻译服务: "fanyi deepseek openai", "API Key": "密钥 miyao",
   成员消息: "接收 jieshou", 开机后在后台接收: "自启动 kaiji qidong", 自动保持登录: "登录 denglu", 把语音和视频写成日文: "字幕 听写 zimu"
 };
 
@@ -247,6 +253,11 @@ function useFound(position) {
   item.run();
 }
 
+/* When nothing was found, it may be a name for somebody that is not known here. */
+function finderUnknown(typed) {
+  return ["没有找到", [{ icon: "plus", label: `把“${typed}”加成一位成员的叫法`, note: "以后就找得到", run: () => void openGlossary("names", { add: typed }) }]];
+}
+
 async function runFinder() {
   const text = $("finderInput").value.trim();
   const asked = ++finder.asked;
@@ -259,7 +270,11 @@ async function runFinder() {
     const query = new URLSearchParams({ service: app.world, q: text, limit: FINDER_MESSAGES });
     const [data, articles] = await Promise.all([localApi(`/api/library/messages?${query}`), findArticles(text), meetsLoaded()]);
     const met = finderMeets(text);
-    if (asked !== finder.asked || !(data.total || articles.length || met.length)) return;
+    if (asked !== finder.asked) return;
+    if (!(data.total || articles.length || met.length)) {
+      if (!finder.items.length) drawFinder([finderUnknown(text)]);
+      return;
+    }
     const { active } = finder;
     const found = data.messages.reverse().map((message) => finderMessage(message, text.toLowerCase()));
     if (data.total > found.length) {
