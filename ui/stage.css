@@ -32,7 +32,7 @@
 .cue-who span { color: var(--muted); font-size: 13px; }
 .cue-lines { display: flex; flex: 1; flex-direction: column; gap: 6px; min-height: 0; padding: 4vh 40px 14vh; overflow-y: auto; }
 .cue-lines::before, .cue-lines::after { flex: 1; content: ""; }
-.cue-lines button { display: grid; gap: 4px; width: min(1060px, 100%); margin: 0 auto; padding: .5em .8em; border-radius: 20px; font-size: calc(var(--size) * .5); text-align: center; opacity: .5; transition: opacity .2s, background .2s; }
+.cue-lines button { display: grid; gap: 4px; width: min(1060px, 100%); margin: 0 auto; padding: .5em .8em; border-radius: var(--round-xl); font-size: calc(var(--size) * .5); text-align: center; opacity: .5; transition: opacity .2s, background .2s; }
 .cue-lines b { font-size: var(--size); font-weight: 600; line-height: 1.4; white-space: pre-wrap; text-wrap: balance; overflow-wrap: anywhere; }
 .cue-lines b:lang(ja) { word-break: auto-phrase; }
 .cue-lines .cue-kana { color: var(--accent-dark); font-size: max(17px, calc(var(--size) * .5)); line-height: 1.5; text-wrap: balance; }
@@ -54,7 +54,7 @@
 .pens { display: inline-flex; flex: none; }
 .pens i { width: 13px; height: 13px; border-radius: 50%; background: var(--pen, var(--tint)); box-shadow: 0 0 0 1px rgb(43 36 48 / .16); }
 .pens i + i { margin-left: -4px; }
-.card-pens { display: flex; width: fit-content; align-items: center; gap: 8px; margin: 8px 0 0 -10px; padding: 4px 12px 4px 10px; border-radius: 14px; background: var(--soft); font-size: 12.5px; }
+.card-pens { display: flex; width: fit-content; align-items: center; gap: 8px; margin: 8px 0 0 -10px; padding: 4px 12px 4px 10px; border-radius: var(--round-m); background: var(--soft); font-size: 12.5px; }
 .card-pens:hover { background: var(--tint); }
 .pen-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 5px; }
 .pen-row small { width: 100%; color: var(--muted); }
@@ -71,8 +71,8 @@
 }
 .light-name { position: absolute; inset: 0 0 34vh; display: grid; place-content: center; justify-items: center; gap: 8px; color: #fff; text-align: center; text-shadow: 0 1px 3px rgb(0 0 0 / .45), 0 6px 34px rgb(0 0 0 / .5); pointer-events: none; transition: opacity .5s; }
 .light-name b { font-family: var(--font-ja); font-size: clamp(34px, 7vw, 84px); font-weight: 700; letter-spacing: .06em; line-height: 1.2; }
-.light-name span { padding: 3px 16px 4px; border-radius: 16px; background: rgb(0 0 0 / .3); font-size: 16px; font-weight: 500; letter-spacing: .1em; text-shadow: none; }
-.light-bar { position: absolute; right: 20px; bottom: 20px; left: 20px; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; max-width: 1080px; max-height: 38vh; margin: 0 auto; padding: 14px 16px 16px; border-radius: 20px; background: var(--raised); color: var(--ink); box-shadow: 0 16px 50px rgb(0 0 0 / .35); transition: opacity .35s, transform .35s; }
+.light-name span { padding: 3px 16px 4px; border-radius: var(--round-l); background: rgb(0 0 0 / .3); font-size: 16px; font-weight: 500; letter-spacing: .1em; text-shadow: none; }
+.light-bar { position: absolute; right: 20px; bottom: 20px; left: 20px; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; max-width: 1080px; max-height: 38vh; margin: 0 auto; padding: 14px 16px 16px; border-radius: var(--round-xl); background: var(--raised); color: var(--ink); box-shadow: 0 16px 50px rgb(0 0 0 / .35); transition: opacity .35s, transform .35s; }
 .light-tools { display: flex; align-items: center; gap: 8px; }
 .light-tools .btn { min-height: 32px; margin-left: auto; padding: 0 14px; font-size: 13px; }
 .light-tools .segmented button:lang(ja) { font-family: var(--font-ja); }
@@ -86,7 +86,7 @@
 .light.alone .light-bar { opacity: 0; transform: translateY(14px); pointer-events: none; }
 
 /* The rounds in which one can apply. */
-.signups { margin-bottom: 18px; padding: 16px 20px 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); }
+.signups { margin-bottom: 18px; padding: 16px 20px 8px; border-radius: var(--round-l); background: var(--raised); box-shadow: var(--lift-1); }
 .signups > header { display: flex; align-items: center; gap: 10px; min-height: 30px; }
 .signups > header h3 { font-size: 15px; font-weight: 700; }
 .signups > header p { margin-right: auto; color: var(--muted); font-size: 12px; }

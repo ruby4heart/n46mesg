@@ -36,7 +36,7 @@
 /* ---------- nothing here yet ---------- */
 
 .memory-empty::before, .blank:not(.media-open)::before {
-  content: ""; width: 216px; height: 116px; border-radius: 18px;
+  content: ""; width: 216px; height: 116px; border-radius: var(--round-l);
   background:
     linear-gradient(168deg, transparent 71%, color-mix(in srgb, var(--slope-near) 62%, transparent) 71.5%),
     linear-gradient(157deg, transparent 57%, color-mix(in srgb, var(--slope-far) 40%, transparent) 57.5%),

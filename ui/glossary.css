@@ -1,6 +1,6 @@
 /* The dictionary for translations. */
 
-.glossary { position: fixed; width: min(760px, 94vw); height: min(720px, 90vh); padding: 0; border: 0; border-radius: 20px; background: var(--raised); color: var(--ink); box-shadow: 0 30px 90px rgb(43 36 48 / .42); overflow: hidden; }
+.glossary { position: fixed; width: min(760px, 94vw); height: min(720px, 90vh); padding: 0; border: 0; border-radius: var(--round-xl); background: var(--raised); color: var(--ink); box-shadow: var(--lift-3); overflow: hidden; }
 .glossary::backdrop { background: rgb(43 30 50 / .45); }
 .glossary:focus { outline: none; }
 .glossary[open] { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr) auto; animation: card-in .32s cubic-bezier(.2, .8, .3, 1); }
@@ -13,7 +13,7 @@
 
 .glossary-list { padding: 0 16px 12px; border-top: 1px solid var(--line); overflow-y: auto; outline: 0; }
 .entry { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1.1fr) 72px; gap: 14px; align-items: center; min-height: 44px; padding: 5px 4px 5px 12px; border-bottom: 1px solid var(--line); font-size: 14px; content-visibility: auto; contain-intrinsic-height: auto 44px; }
-.entry:hover, .entry:focus-within { background: var(--tint); border-radius: 10px; border-bottom-color: transparent; }
+.entry:hover, .entry:focus-within { background: var(--tint); border-radius: var(--round); border-bottom-color: transparent; }
 .entry b { font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
 .entry-zh { line-height: 1.45; overflow-wrap: anywhere; }
 .entry-zh.same { color: var(--faint); font-size: 13px; }
@@ -24,7 +24,7 @@
 .entry-tools svg { width: 17px; height: 17px; }
 @media (hover: none) { .entry-tools { opacity: 1; } }
 
-.entry-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; margin: 10px 4px; padding: 16px 18px; border-radius: 14px; background: var(--side); }
+.entry-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; margin: 10px 4px; padding: 16px 18px; border-radius: var(--round-m); background: var(--side); }
 .entry-form label { display: grid; gap: 5px; min-width: 0; }
 .entry-form label[hidden] { display: none; }
 .entry-form small { color: var(--muted); font-size: 12px; }

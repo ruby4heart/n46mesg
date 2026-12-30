@@ -1,8 +1,8 @@
 /* The card of a member, and the picture maker. */
 
 .member-card {
-  position: fixed; width: min(760px, 94vw); padding: 0; border: 0; border-radius: 20px; background: var(--raised); color: var(--ink);
-  box-shadow: 0 30px 90px rgb(43 36 48 / .42); overflow: visible;
+  position: fixed; width: min(760px, 94vw); padding: 0; border: 0; border-radius: var(--round-xl); background: var(--raised); color: var(--ink);
+  box-shadow: var(--lift-3); overflow: visible;
 }
 .member-card::backdrop { background: rgb(43 30 50 / .45); }
 .member-card { grid-template-columns: 43% 1fr; min-height: 468px; }
@@ -48,7 +48,7 @@
 .card-since .link { margin-left: auto; font-size: 12px; }
 
 .card-rows { display: grid; margin: 0 -10px; }
-.card-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 6px 10px; border-radius: 10px; font-size: 13px; text-align: left; }
+.card-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 6px 10px; border-radius: var(--round); font-size: 13px; text-align: left; }
 .card-row svg { width: 17px; height: 17px; color: var(--accent); }
 .card-row b { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .card-row > span { color: var(--muted); font-size: 12px; white-space: nowrap; }
@@ -64,14 +64,14 @@ button.card-row:hover { background: var(--tint); }
 
 /* ---------- the picture maker ---------- */
 
-.poster { position: fixed; width: min(1080px, 95vw); height: min(680px, 92vh); padding: 0; border: 0; border-radius: 20px; background: linear-gradient(90deg, var(--shell) 50%, var(--raised) 50%); color: var(--ink); box-shadow: 0 30px 90px rgb(43 36 48 / .42); overflow: hidden; }
+.poster { position: fixed; width: min(1080px, 95vw); height: min(680px, 92vh); padding: 0; border: 0; border-radius: var(--round-xl); background: linear-gradient(90deg, var(--shell) 50%, var(--raised) 50%); color: var(--ink); box-shadow: var(--lift-3); overflow: hidden; }
 .poster::backdrop { background: rgb(43 30 50 / .55); }
 .poster { grid-template-columns: minmax(0, 1fr) 306px; }
 .poster[open] { display: grid; animation: card-in .32s cubic-bezier(.2, .8, .3, 1); }
 .poster-stage { display: grid; place-items: center; min-width: 0; padding: 30px; background: linear-gradient(160deg, var(--shell), var(--shell-top)); }
-.poster-stage canvas { border-radius: 8px; box-shadow: 0 16px 44px rgb(0 0 0 / .4); cursor: grab; touch-action: none; }
+.poster-stage canvas { border-radius: var(--round-s); box-shadow: 0 16px 44px rgb(0 0 0 / .4); cursor: grab; touch-action: none; }
 .poster-stage canvas:active { cursor: grabbing; }
-.poster-stage[data-size="phone"] canvas { border-radius: 22px; outline: 5px solid rgb(0 0 0 / .55); }
+.poster-stage[data-size="phone"] canvas { border-radius: var(--round-xl); outline: 5px solid rgb(0 0 0 / .55); }
 .poster-side { background: var(--raised); display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 16px; min-height: 0; padding: 22px 22px 20px; }
 .poster-side h2 { font-size: 18px; font-weight: 700; }
 .poster-side h2 small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; font-weight: 400; }
