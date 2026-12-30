@@ -48,6 +48,7 @@ MOST_IN_GROUP, MOST_ALONE = 5, 4  # replies to one message that QQ lets through
 MOST_MESSAGES = 60
 MOST_ARTICLES = 60
 LINES = 15  # of a list in one message
+MORNING_LINES = 20  # of the dates of a day, which nobody has asked for
 ONLY_ON_COMPUTER = "（{} 张照片可在电脑上的程序里查看）"
 KEEP_SECONDS = 60 * 60
 KEEP_CHATS = 50
@@ -367,6 +368,22 @@ class QqAnswers:
         """Whose blogs are meant; not only of members, the staff also writes some."""
         return member_of(name, self.called()) or meant(name, self.articles().names(), self.called())
 
+    def whom(self, typed: str) -> tuple[list[str], list[str]]:
+        """The members several names lead to, and the names that lead to nobody."""
+        everybody = member_of("乃木坂46") + member_of("日向坂46")
+        own = [member["name"] for member in self._members()]
+        known = {plain_name(name) for name in own}
+        near = own + [name for name in current(everybody) if plain_name(name) not in known]
+
+        def people(words: str) -> list[str]:
+            """Those who have graduated only if it is nobody else."""
+            return meant(words, near, self.called()) or meant(words, everybody, self.called())
+
+        if found := people(typed):
+            return found, []
+        by_word = {word: people(word) for word in typed.split()}
+        return list(dict.fromkeys(name for found in by_word.values() for name in found)), [word for word, found in by_word.items() if not found]
+
     def _names(self) -> str:
         lines = []
         for service, group in SERVICES.items():
@@ -395,6 +412,7 @@ class QqAnswers:
             "名字可以写姓、名、爱称、读音或拼音首字母，也可以写“5期”“日向坂”",
             "时间可以写：今天、昨天、24号、12-24、2025-12-24、周三、3天、本周、上个月、12-20到12-24（日本时间）",
             "看过一篇博客后：译文、原图、拼图",
+            f"只想收几位成员的：{COMMAND} 只看 {name}（“只看 全部”改回来）",
             "其他：更多、那年今天、成员、状态、订阅",
         ))
 
@@ -716,17 +734,41 @@ class QqAnswers:
         """What the next two weeks bring, or some days: for one member, or whatever is worth knowing."""
         today = self._today()
         first, last = wish.first or f"{today}", wish.last or f"{today + timedelta(days=14)}"
-        now = f"{datetime.now(JAPAN):%Y-%m-%d %H:%M}"
         # A name, however it was written, or a word from the title.
-        wanted = [plain_name(name) for name in (wish.name, *member_of(wish.name, self.called())) if name]
+        lines = self._lines_of_dates(first, last, [wish.name, *member_of(wish.name, self.called())], whole=bool(wish.first))
+        when = in_words(wish.first, wish.last, today) or "接下来两周"
+        if not lines:
+            return _text(f"{when}没有找到{f'“{wish.name}”的' if wish.name else ''}日程。")
+        head = " · ".join(filter(None, (wish.name, f"{when}（日本时间）" if not wish.first else when)))
+        return self._give(umo, self._list(head, lines), most=1)
+
+    def morning(self, names: list[str]) -> list[Part]:
+        """What this day brings, for a chat that wants to know in the morning; nothing if there is nothing."""
+        try:
+            today = self._today()
+            lines = self._lines_of_dates(f"{today}", f"{today}", names, whole=True)
+            if not lines:
+                return []
+            head = f"早上好！今天 {today.month}月{today.day}日 周{'一二三四五六日'[today.weekday()]}（日本时间）"
+            left = len(lines) - MORNING_LINES
+            tail = f"还有 {left} 项，发送“{COMMAND} 日程 今天”看全部" if left > 0 else ""
+            return _text("\n".join([head, "", *lines[:MORNING_LINES], *(["", tail] if tail else [])]))
+        finally:
+            self.library().release()
+
+    def _lines_of_dates(self, first: str, last: str, names: list[str], *, whole: bool) -> list[str]:
+        """With "whole" everything of these days, also what is over; otherwise what is worth knowing of the time to come."""
+        today = self._today()
+        now = f"{datetime.now(JAPAN):%Y-%m-%d %H:%M}"
+        wanted = [plain_name(name) for name in names if name]
         lines: dict[tuple[str, str], str] = {}
         for service in SERVICES:
-            if wanted or wish.first:
+            if wanted or whole:
                 found = [
                     {"day": item["day"], "time": item["time"], "official": item}
                     for item in self.schedule().items(service, first, last)
                     if not wanted or any(name in plain_name("".join(item["members"]) + item["title"]) for name in wanted)
-                    and (wish.first or not item["time"] or f"{item['day']} {item['time']}" >= now)
+                    and (whole or not item["time"] or f"{item['day']} {item['time']}" >= now)
                 ]
             else:
                 found = []
@@ -745,8 +787,4 @@ class QqAnswers:
                     f"{when}{' 截止' if item.get('deadline') else ''}".strip(), title if len(title) <= 40 else title[:39] + "…",
                 )))
                 lines.setdefault((item["day"] + (item["time"] or "99"), entry), what + (f"（{people}）" if people else ""))
-        when = in_words(wish.first, wish.last, today) or "接下来两周"
-        if not lines:
-            return _text(f"{when}没有找到{f'“{wish.name}”的' if wish.name else ''}日程。")
-        head = " · ".join(filter(None, (wish.name, f"{when}（日本时间）" if not wish.first else when)))
-        return self._give(umo, self._list(head, [lines[key] for key in sorted(lines)]), most=1)
+        return [lines[key] for key in sorted(lines)]

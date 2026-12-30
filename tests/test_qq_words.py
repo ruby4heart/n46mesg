@@ -4,7 +4,7 @@ import unittest
 from datetime import date
 
 from nogizaka_downloader import DownloadError
-from answering.words import in_words, understand
+from answering.words import in_words, members_wanted, understand
 
 FRIDAY = date(2026, 12, 25)
 
@@ -19,6 +19,13 @@ class WordTests(unittest.TestCase):
         for text, expected in table.items():
             with self.subTest(text):
                 self.assertEqual(self.read(text, today), expected)
+
+    def test_the_members_a_chat_wants(self):
+        for text, names in {
+            "只看 山下 井上": "山下 井上", "只看山下、井上 和": "山下 井上 和", "只看": "", "只收　全部": "全部", "看看 山下": None, "最新 山下": None,
+        }.items():
+            with self.subTest(text):
+                self.assertEqual(members_wanted(text), names)
 
     def test_what_is_wanted_in_any_order(self):
         self.check({

@@ -71,7 +71,7 @@ from nogizaka_downloader import (
 )
 from organizer import Organizer
 from answering.answers import QqAnswers
-from answering.basics import COMMAND, fill_nickname, message_parts, plain_name
+from answering.basics import COMMAND, MORNINGS, fill_nickname, message_parts, morning_of, plain_name
 from answering.names import look, titles_in
 from old_data import OldData, in_use
 from official_schedule import OfficialSchedule, calendar_file, is_told
@@ -80,7 +80,7 @@ from moving import Mover, left_behind, note
 from photo_folder import PhotoFolder
 from portraits import Portraits
 import qq_menu
-from qq_bot import PLUGIN_NAME, QqBotQueue, plugin_archive
+from qq_bot import PLUGIN_NAME, QqBotQueue, plugin_archive, version_of_plugin
 from qq_copy import ADDRESS as COPY_ADDRESS, MODES as COPY_MODES, QqCopy
 from qq_link import QqLink, chosen_address, in_words, split_address
 from reminders import Reminders, due_text
@@ -124,6 +124,7 @@ from answering.template import (
 )
 from articles import ArticleManager, news_line
 from answering.feeds import BlogRssError, fetch_feed as fetch_blog_feed
+from answering.words import members_wanted
 from blog_rss import (
     BlogDeliveryUncertainError,
     BlogSettings,
@@ -4308,8 +4309,10 @@ def queue_article_for_qq(article: dict[str, Any]) -> None:
     if article["kind"] == "news":
         published += 24 * 60 * 60  # there is only a date, so it may be the end of that day
     message = f"article:{article['entry_id']}"
-    if QQ_BOT.is_wanted(message, published):  # before any photo is fetched
-        QQ_BOT.enqueue(message, article["member_name"], published, with_known_command(QQ_ANSWERS.new_article(article["entry_id"])))
+    text = f"{article['title']}\n{article['body']}" if article["kind"] == "news" else ""
+    if takers := QQ_BOT.takers(message, article["member_name"], published, text):  # before any photo is fetched
+        parts = with_known_command(QQ_ANSWERS.new_article(article["entry_id"]))
+        QQ_BOT.enqueue(message, article["member_name"], published, parts, takers)
 
 
 def qq_status_text() -> str:
@@ -4382,7 +4385,75 @@ def answer_qq_command(body: dict[str, Any]) -> list[dict[str, Any]]:
         return message_parts("还在等待允许，请到电脑程序的“设置 → 转发 → QQ”里确认。", None, "text")
     if chat["state"] == "off":
         return message_parts("这里的推送已在电脑上的程序里暂停。", None, "text")
+    if (wanted := members_wanted(str(body.get("text") or ""))) is not None:
+        return message_parts(choose_members(umo, wanted), None, "text")
     return QQ_ANSWERS.answer(umo, str(body.get("text") or ""), follows=body.get("follows") is True)
+
+
+def choose_members(umo: str, typed: str) -> str:
+    """What a chat hears after "/46 只看 ..."; without a name only how things are."""
+    everybody = "这里会收到所有成员的新消息和博客。"
+    if typed in {"全部", "所有", "所有人", "全员", "都看"}:
+        QQ_BOT.choose_members(umo, [])
+        return f"好的，{everybody}"
+    if not typed:
+        names = QQ_BOT.chosen().get(umo)
+        now = f"这里只收 {'、'.join(names)} 的消息和博客。" if names else everybody
+        return f"{now}\n要改的话，发送“{COMMAND} 只看”加上名字，可以写几位；“{COMMAND} 只看 全部”改回来。"
+    names, unknown = QQ_ANSWERS.whom(typed)
+    if unknown or not names:
+        return f"没有找到“{'、'.join(unknown) or typed}”，这次没有改。名字之间请用空格隔开。"
+    QQ_BOT.choose_members(umo, names)
+    said = "、".join(names[:12]) + (f" 等 {len(names)} 位" if len(names) > 12 else "")
+    return (
+        f"以后这里只发 {said} 的消息和博客，还有提到名字的新闻。\n"
+        f"查询不受影响，别的成员照样可以查。发送“{COMMAND} 只看 全部”改回来。"
+    )
+
+
+class MorningDates:
+    """Sends what the day brings to the chats in QQ, once every morning."""
+
+    FIRST_LOOK, NEXT_LOOK = 75.0, 60.0
+    AGAIN = 30 * 60.0  # if there was nothing yet
+
+    def __init__(self) -> None:
+        self.stopping = threading.Event()
+        self.nothing: dict[str, float] = {}
+
+    def start(self) -> None:
+        self.stopping.clear()
+        threading.Thread(target=self._run, name="sakamichimsg-morning", daemon=True).start()
+
+    def stop(self) -> None:
+        self.stopping.set()
+
+    def _run(self) -> None:
+        wait = self.FIRST_LOOK
+        while not self.stopping.wait(wait):
+            wait = self.NEXT_LOOK
+            try:
+                self.look(time.time())
+            except (DownloadError, OSError, ValueError) as exc:
+                print(f"没能发今天的日程：{exc}")
+
+    def look(self, now: float) -> None:
+        name = morning_of(QQ_BOT.setting("morning"), now)
+        waiting = QQ_BOT.takers(f"article:{name}", "", now, everybody=True) if name else []
+        waiting = [umo for umo in waiting if self.nothing.get(umo, 0.0) <= now]
+        if not waiting:
+            return
+        if any([SCHEDULE.refresh_soon(service) for service in SERVICE_PROFILES]):
+            return  # it is being read just now
+        chosen = QQ_BOT.chosen()
+        for umo in waiting:
+            if parts := QQ_ANSWERS.morning(chosen.get(umo, [])):
+                QQ_BOT.enqueue(f"article:{name}", "日程", now, with_known_command(parts), [umo])
+            else:
+                self.nothing[umo] = now + self.AGAIN
+
+
+MORNING_DATES = MorningDates()
 
 
 OFFERED: dict[str, Path] = {}  # the files the plugin on another machine may ask for, and no others
@@ -4451,7 +4522,10 @@ def qq_feeds() -> dict[str, Any]:
     the copy on this computer.
     """
     # Also for a plugin that has a key of its own, and to know who is meant by a nickname.
-    words = {"names": wording.NAMES.all(), "glossary": wording.BOOK.saved()}
+    words = {
+        "names": wording.NAMES.all(), "glossary": wording.BOOK.saved(),
+        "chats": QQ_BOT.scenes(), "only": QQ_BOT.chosen(), "morning": QQ_BOT.setting("morning"),
+    }
     try:
         manager = get_blog_manager()
         settings = manager.settings()
@@ -4460,7 +4534,7 @@ def qq_feeds() -> dict[str, Any]:
     words["translate"] = [name for name in SOURCES if settings.sources[name]["translate"]]
     feeds = [[source, url] for source, url in settings.feeds() if not is_this_computer(url)] if settings.enabled else []
     return words | qq_translation(settings) | ({
-        "feeds": feeds, "every": settings.poll_interval_seconds, "chats": QQ_BOT.scenes(),
+        "feeds": feeds, "every": settings.poll_interval_seconds,
         # All of a source that was never read here would seem to be new.
         "forward": [name for name in SOURCES if settings.sources[name]["qq"] and manager.store.last_checked(name)],
     } if feeds else {})
@@ -4557,7 +4631,8 @@ def qq_status() -> dict[str, Any]:
         "remote": remote, "address": QQ_BOT.setting("address"), "reached": QQ_LINK.connected, "link_problem": QQ_LINK.problem,
         "menu": qq_menu_status(status), "command": QQ_BOT.command,
         "translate": QQ_BOT.setting("translate") == "1", "translates": QQ_BOT.translates, "model": QQ_BOT.has_model,
-        "photos": QQ_BOT.setting("photos", "each"),
+        "old_plugin": bool(status["connected"]) and QQ_BOT.is_older_than(version_of_plugin(RESOURCE_ROOT / "astrbot-plugin")),
+        "photos": QQ_BOT.setting("photos", "each"), "morning": QQ_BOT.setting("morning"),
         "copy": {"mode": QQ_BOT.setting("copy", "text"), "outdated_plugin": bool(status["connected"]) and not QQ_BOT.keeps_copies}
         | {"feeds_stay_here": remote and feeds_stay_here()} | (status["plugin"].get("copy") or {}),
     }
@@ -4637,11 +4712,17 @@ def change_qq_settings(body: dict[str, Any]) -> dict[str, Any]:
         if body["photos"] not in {"each", "sheet"}:
             raise DownloadError("不支持的操作")
         QQ_BOT.keep_setting("photos", body["photos"])
+    if "morning" in body:
+        if body["morning"] not in MORNINGS:
+            raise DownloadError("不支持的操作")
+        QQ_BOT.keep_setting("morning", body["morning"])
     if "translate" in body:
         QQ_BOT.keep_setting("translate", "1" if body["translate"] is True else "0")
     if "menu" in body:
         return change_qq_menu(body["menu"] is True)
-    if "umo" in body:
+    if "only" in body:
+        QQ_BOT.choose_members(str(body.get("umo") or ""), [str(name) for name in body["only"] or []])
+    elif "umo" in body:
         QQ_BOT.change_chat(str(body["umo"]), str(body.get("action") or ""))
     if "retry" in body:
         QQ_BOT.retry(int(body["retry"]))
@@ -5978,6 +6059,7 @@ class LocalService:
         REMINDERS.show = show_reminder
         REMINDERS.start()
         BIRTHDAYS.start()
+        MORNING_DATES.start()
         PHOTO_FOLDER.start()
         ORGANIZER.release()  # what a crash may have left behind
         KEEPER.start()
@@ -6004,6 +6086,7 @@ class LocalService:
         get_blog_manager().stop()
         REMINDERS.stop()
         BIRTHDAYS.stop()
+        MORNING_DATES.stop()
         PHOTO_FOLDER.stop()
         QQ_LINK.stop()
         get_background_watcher().stop()

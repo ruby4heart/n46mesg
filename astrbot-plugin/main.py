@@ -12,6 +12,7 @@ import re
 import tempfile
 import time
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 
 import aiohttp
@@ -220,17 +221,23 @@ class SakamichiMessage(Star):
         reader.translate()
         robots = {robot["id"]: robot["name"] for robot in self._robots()}
         resting = {robot for robot, name in robots.items() if name in OFFICIAL} if night_end(time.time()) else set()
-        found = reader.next(lambda umo: umo.partition(":")[0] in robots.keys() - resting) if self.copy.kept else None
+
+        def ready(umo: str) -> bool:
+            return umo.partition(":")[0] in robots.keys() - resting
+
+        morning = reader.next_morning(ready) if self.copy.kept else None
+        found = morning or (reader.next(ready) if self.copy.kept else None)
         if not found:
             return
         umo, scene, article = found
         try:
-            parts = await asyncio.to_thread(self.copy.new_article, article)
+            make = partial(self.copy.morning, umo) if morning else partial(self.copy.new_article, article)
+            parts = await asyncio.to_thread(make)
         except Exception as exc:
             logger.warning(f"有一篇文章没能转发，过一会儿再试：{type(exc).__name__}: {exc}")
             reader.failed(umo, article)
             return
-        reader.mark(umo, article, told=False)
+        reader.mark(umo, article, told=not parts)
         chat, missing = {"id": 0, "umo": umo, "scene": scene}, False
         for number, part in enumerate(parts):
             result = await self._run(part | chat)
@@ -243,7 +250,7 @@ class SakamichiMessage(Star):
                     reader.failed(umo, article)
                     return
                 missing = True
-        if missing:
+        if missing and not morning:
             await self._run({"kind": "text", "text": self.copy.what_is_missing(article)} | chat)
 
     # -- sending -------------------------------------------------------------

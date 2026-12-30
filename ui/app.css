@@ -385,7 +385,7 @@ select {
   select { align-items: center; }
   ::picker(select) {
     margin-top: 4px; padding: 6px; border: 1px solid var(--line); border-radius: var(--round-m);
-    background: color-mix(in srgb, var(--raised) 80%, transparent); -webkit-backdrop-filter: blur(22px) saturate(1.5); backdrop-filter: blur(22px) saturate(1.5); box-shadow: var(--lift-2);
+    background: color-mix(in srgb, var(--raised) 88%, transparent); -webkit-backdrop-filter: blur(22px) saturate(1.5); backdrop-filter: blur(22px) saturate(1.5); box-shadow: var(--lift-2);
   }
   option { padding: 7px 10px; border-radius: var(--round-s); }
   option:hover, option:focus-visible { background: var(--tint); outline: 0; }
@@ -446,6 +446,7 @@ input[type="checkbox"]:checked::after {
 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips:empty { display: none; }
+.choose-members { max-height: 40vh; overflow-y: auto; }
 .chips button { padding: 3px 12px; border-radius: 14px; background: var(--tint); color: var(--accent-dark); font-size: 13px; }
 .chips button:hover { background: var(--tint-line); }
 .chips button[aria-pressed="true"] { background: var(--fill); color: #fff; }
@@ -1596,6 +1597,7 @@ progress.thin::-webkit-progress-value { border-radius: 2px; background: var(--fi
 .from-to svg { width: 18px; height: 18px; color: var(--accent); }
 .caution { padding: 9px 13px; border-radius: var(--round); background: var(--warn-soft); color: var(--warn); font-size: 13px; }
 .setting > input, .setting > select { width: 270px; flex: none; }
+.setting > select.qq-morning { width: 150px; }
 .setting > .btn { flex: none; }
 .with-unit { display: flex; align-items: center; gap: 8px; flex: none; white-space: nowrap; }
 .with-unit input:not([type="checkbox"]) { width: 270px; }

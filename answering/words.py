@@ -235,6 +235,12 @@ def understand(text: str, today: date) -> Wish:
     return Wish(what, " ".join(text.split()), *days, count=count, needle=needle, order=order, photos=photos)
 
 
+def members_wanted(text: str) -> str | None:
+    """The names behind "只看", with which a chat says what it wants to get; nothing if that is not what it says."""
+    text = " ".join(re.sub(r"[，,、]", " ", text).split())
+    return text[2:].strip() if text.startswith(("只看", "只收", "只发", "只推")) else None
+
+
 def in_words(first: str, last: str, today: date) -> str:
     """The days the way one would say them."""
 

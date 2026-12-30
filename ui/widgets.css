@@ -19,7 +19,7 @@ img, a { -webkit-user-drag: none; }
 
 .menu {
   position: fixed; z-index: 95; min-width: 176px; max-width: 320px; margin: 0; padding: 5px;
-  border: 1px solid var(--line, #e4dee8); border-radius: var(--round-m); background: color-mix(in srgb, var(--raised, #fff) 80%, transparent); -webkit-backdrop-filter: blur(22px) saturate(1.5); backdrop-filter: blur(22px) saturate(1.5); color: var(--ink, #2b2430);
+  border: 1px solid var(--line, #e4dee8); border-radius: var(--round-m); background: color-mix(in srgb, var(--raised, #fff) 88%, transparent); -webkit-backdrop-filter: blur(22px) saturate(1.5); backdrop-filter: blur(22px) saturate(1.5); color: var(--ink, #2b2430);
   font-size: 13px; line-height: 1.4; box-shadow: var(--lift-2, 0 10px 30px rgb(43 36 48 / .2)); user-select: none;
 }
 .menu button {

@@ -22,8 +22,9 @@ from typing import Iterable
 
 from astrbot.api import logger
 
-from .answering.basics import SERVICES, UTC, format_timestamp, japan_day, parse_timestamp
+from .answering.basics import SERVICES, UTC, format_timestamp, japan_day, morning_of, parse_timestamp
 from .answering.feeds import BlogRssError, entry_text, fetch_feed, picture_address, text_version
+from .answering.people import concerns
 from .answering.sites import CATEGORY_NAMES, SOURCES, kind_of, news_category, service_of
 from .answering.translating import ArticleTranslator, BlogTranslationSettings, Wording, glossary_of
 
@@ -302,18 +303,36 @@ class Reader:
     def next(self, ready) -> tuple[str, str, str] | None:
         """A chat, its scene and a new article it has not got yet, the earliest first."""
         waiting = [
-            row for source in self.plan.get("forward") or [] for row in self._new(source) if not self._waits(source, row)
+            (row, f"{row['title']}\n{row['body']}" if kind_of(source) == "news" else "")
+            for source in self.plan.get("forward") or [] for row in self._new(source) if not self._waits(source, row)
         ]
-        for row in sorted(waiting, key=lambda row: (row["at"], row["number"])):
-            for umo, scene in (self.plan.get("chats") or {}).items():
-                name = f"{umo} {row['id']}"
-                if name not in self.sent and self.tries.get(name, (0, 0.0))[1] <= time.monotonic() and ready(umo):
+        for row, text in sorted(waiting, key=lambda one: (one[0]["at"], one[0]["number"])):
+            for umo, scene in self._chats(row["id"], ready):
+                if concerns(self.only(umo), row["member_name"], text):
                     return umo, scene, row["id"]
         return None
+
+    def _chats(self, article: str, ready):
+        """Those that can be spoken to and have not got it yet."""
+        for umo, scene in (self.plan.get("chats") or {}).items():
+            name = f"{umo} {article}"
+            if name not in self.sent and self.tries.get(name, (0, 0.0))[1] <= time.monotonic() and ready(umo):
+                yield umo, scene
+
+    def only(self, umo: str) -> list[str]:
+        """The members a chat has chosen, if it has."""
+        return (self.plan.get("only") or {}).get(umo) or []
+
+    def next_morning(self, ready) -> tuple[str, str, str] | None:
+        """A chat that is to know what the day brings, and what this is called."""
+        name = morning_of(self.plan.get("morning") or "", time.time())
+        return next(((umo, scene, name) for umo, scene in self._chats(name, ready)), None) if name else None
 
     def mark(self, umo: str, article: str, *, told: bool) -> None:
         """It was sent, or is about to be."""
         row = next((rows[article] for rows in self.found.values() if article in rows), {})
+        if article.startswith("morning:"):
+            row = {"title": "今天的日程", "member_name": "日程"}
         self.sent[f"{umo} {article}"] = [time.time(), told, row.get("title", ""), row.get("member_name", "")]
         self._save()
 

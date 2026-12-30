@@ -25,7 +25,7 @@ from unittest.mock import patch
 import qq_bot
 import qq_copy
 import server
-from answering import kept
+from answering import basics, kept
 from answering.answers import QqAnswers
 from answering.official import read_nogizaka
 from answering.feeds import stable_entry_id
@@ -663,6 +663,44 @@ class FeedTests(PluginCase):
         self.sync()
         self.assertIsNone(self.next())
 
+    def test_a_chat_that_only_wants_some_members(self):
+        self.publish(article(23, title="三", member="井上和"), article(22, title="二", member="山下美月"))
+        self.publish(article(31, title="山下美月 写真集"), article(32, title="新曲"), source="nogizaka:news")
+        self.plan |= {"chats": {GROUP: "group", ALONE: "friend"}, "only": {ALONE: ["山下 美月"]}}
+        self.sync()
+        self.read()
+        gone = set()
+        while found := self.next():
+            gone.add((found[0], found[2]))
+            self.there.reader.mark(found[0], found[2], told=False)
+        self.assertEqual({article for umo, article in gone if umo == GROUP}, {"blog-22", "blog-23", "blog-31", "blog-32"})
+        self.assertEqual({article for umo, article in gone if umo == ALONE}, {"blog-22", "blog-31"})
+        self.assertIn("电脑没连上，现在改不了", self.ask("只看 山下")[0]["text"])
+
+    def test_the_dates_of_the_day_in_the_morning(self):
+        eight = datetime.now(basics.BEIJING).replace(hour=8, minute=5)
+        reader, name = self.there.reader, f"morning:{eight:%Y-%m-%d}"
+        self.plan["morning"] = "8"
+        self.sync()
+
+        def at(moment):
+            with patch.object(self.reading.time, "time", moment.timestamp):
+                return reader.next_morning(lambda umo: True)
+
+        self.assertIsNone(at(eight.replace(hour=7)))
+        self.assertIsNone(at(eight.replace(hour=12)))
+        self.assertEqual(at(eight), (GROUP, "group", name))
+        reader.mark(GROUP, name, told=False)
+        self.assertIsNone(at(eight))
+        self.assertEqual(
+            [(item["article"], item["member"], item["title"]) for item in reader.untold()], [(name, "日程", "今天的日程")]
+        )
+        self.assertEqual(self.there.morning(GROUP), [])  # there is nothing on this day
+        self.announce_officially(time="00:01")
+        with patch.object(qq_copy, "DATES_SECONDS", 0):
+            self.sync()
+        self.assertIn("CDTV", self.there.morning(GROUP)[0]["text"])
+
     def test_what_did_not_arrive_is_tried_again_later(self):
         self.publish(article(23, title="三"))
         self.read()
@@ -1060,7 +1098,7 @@ class FeedTests(PluginCase):
                     ["hinatazaka:blog", "https://rss.example.test/hinatazaka46/blog?key=geheim"],
                     ["nogizaka:news", "https://rss.example.test/nogizaka46/news?key=geheim"],
                 ],
-                "every": 600, "chats": {GROUP: "group"}, "forward": ["nogizaka:blog"],  # the other was never read
+                "every": 600, "chats": {GROUP: "group"}, "only": {}, "morning": "", "forward": ["nogizaka:blog"],  # the other was never read
             })
             for path in self.copy.folder.glob("*.bz2"):
                 self.assertNotIn(b"geheim", bz2.decompress(path.read_bytes()))

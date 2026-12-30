@@ -1,5 +1,6 @@
 import http.client
 import json
+import sqlite3
 import tempfile
 import threading
 import time
@@ -127,12 +128,43 @@ class QueueTests(unittest.TestCase):
         self.assertFalse(self.queue.may_speak(GROUP))
 
     def test_an_article_is_only_prepared_for_somebody(self):
-        self.assertFalse(self.queue.is_wanted("article:blog-1", self.now))
+        self.assertEqual(self.queue.takers("article:blog-1", "井上 和", self.now), [])
         self.subscribe()
-        self.assertTrue(self.queue.is_wanted("article:blog-1", self.now))
-        self.assertFalse(self.queue.is_wanted("article:blog-1", self.now - qq_bot.STALE_SECONDS - 1))
+        self.assertEqual(self.queue.takers("article:blog-1", "井上 和", self.now), [GROUP])
+        self.assertEqual(self.queue.takers("article:blog-1", "井上 和", self.now - qq_bot.STALE_SECONDS - 1), [])
         self.queue.enqueue("article:blog-1", "", self.now, text("ブログ"))
-        self.assertFalse(self.queue.is_wanted("article:blog-1", self.now))
+        self.assertEqual(self.queue.takers("article:blog-1", "井上 和", self.now), [])
+
+    def test_a_chat_may_only_want_some_members(self):
+        self.subscribe()
+        self.subscribe(OTHER)
+        self.queue.choose_members(OTHER, ["井上 和", "井上  和", ""])
+        self.assertEqual(self.queue.chosen(), {OTHER: ["井上 和"]})
+        self.assertEqual({chat["umo"]: chat["only"] for chat in self.queue.status()["chats"]}, {GROUP: [], OTHER: ["井上 和"]})
+        self.send()  # of 山下 美月
+        self.queue.enqueue("nogizaka:8:1", "井上和", self.now, text("こんにちは"))
+        found = []
+        while job := self.next():
+            found.append((job["umo"], job["text"]))
+            self.queue.finish(job["id"], ok=True)
+        self.assertEqual(sorted(found), [(GROUP, "おはよう"), (GROUP, "こんにちは"), (OTHER, "こんにちは")])
+        # Official news are of nobody, but may name somebody.
+        self.assertEqual(self.queue.takers("article:news-1", "", self.now, "「CDTV」に井上和が出演"), [GROUP, OTHER])
+        self.assertEqual(self.queue.takers("article:news-1", "", self.now, "新曲発売"), [GROUP])
+        self.assertEqual(self.queue.takers("article:morning", "", self.now, everybody=True), [GROUP, OTHER])
+        self.queue.choose_members(OTHER, [])
+        self.assertEqual(self.queue.chosen(), {})
+        with self.assertRaises(DownloadError):
+            self.queue.choose_members("qqbot:GroupMessage:nobody", ["井上 和"])
+
+    def test_the_queue_of_an_older_version_is_kept(self):
+        with sqlite3.connect(self.queue.path.parent.mkdir(parents=True, exist_ok=True) or self.queue.path) as db:
+            db.executescript(qq_bot.SCHEMA.replace(",\n    only_of TEXT NOT NULL DEFAULT ''", ""))
+            db.execute("INSERT INTO chats (umo, label, platform, scene, state, created) VALUES (?, '群', 'qq_official', 'group', 'on', 1)", (GROUP,))
+        db.close()
+        self.assertEqual(self.queue.takers("nogizaka:7:1", "山下 美月", self.now), [GROUP])
+        self.queue.choose_members(GROUP, ["井上 和"])
+        self.assertEqual(self.queue.takers("nogizaka:7:1", "山下 美月", self.now), [])
 
     def test_failure_is_retried_later_without_holding_up_the_rest(self):
         self.subscribe()
@@ -369,11 +401,66 @@ class ServiceTests(ServiceCase):
         self.request("POST", "/api/qq/plugin/next", {"wait": 0, "plugin": PLUGIN | {"version": "1.5.0"}})
         self.assertIn("/46 最新", self.command("帮助")[0]["text"])
         self.assertEqual(self.request("GET", "/api/qq")["command"], "/46")
+        self.assertTrue(self.request("GET", "/api/qq")["old_plugin"])
+        ours = qq_bot.version_of_plugin(server.RESOURCE_ROOT / "astrbot-plugin")
+        self.request("POST", "/api/qq/plugin/next", {"wait": 0, "plugin": PLUGIN | {"version": ours}})
+        self.assertFalse(self.request("GET", "/api/qq")["old_plugin"])
 
         self.request("POST", "/api/qq", {"send_media": False})
         newest = self.command("最新")
         self.assertEqual([part["kind"] for part in newest], ["text"])
         self.assertIn("照片可在电脑上的程序里查看", newest[0]["text"])
+
+    def test_a_chat_says_whom_it_wants(self):
+        self.command("订阅")
+        self.assertIn("等待允许", self.command("只看 山下")[0]["text"])
+        self.request("POST", "/api/qq", {"umo": GROUP, "action": "on"})
+        self.assertIn("所有成员", self.command("只看")[0]["text"])
+        self.assertIn("没有找到“ナナシ”，这次没有改", self.command("只看 井上 ナナシ")[0]["text"])
+        self.assertEqual(server.QQ_BOT.chosen(), {})
+        self.assertIn("只发 井上 和 的消息和博客", self.command("只看 井上")[0]["text"])
+        self.assertIn("这里只收 井上 和 的消息", self.command("只看")[0]["text"])
+        server.queue_for_qq("nogizaka", self.group, self.message)  # of somebody else
+        self.assertEqual(server.QQ_BOT.status()["counts"], {})
+        self.assertIn("山下 美月", self.command("最新")[0]["text"])  # who can still be asked for
+        self.assertIn("所有成员", self.command("只看 全部")[0]["text"])
+        self.assertEqual(server.QQ_BOT.chosen(), {})
+        status = self.request("POST", "/api/qq", {"umo": GROUP, "only": ["山下 美月"]})
+        self.assertEqual(status["chats"][0]["only"], ["山下 美月"])
+        server.queue_for_qq("nogizaka", self.group, self.message)
+        self.assertEqual(server.QQ_BOT.status()["counts"], {"waiting": 1})
+
+    def test_the_dates_of_the_day_go_out_once_every_morning(self):
+        self.command("订阅")
+        self.request("POST", "/api/qq", {"umo": GROUP, "action": "on"})
+        self.request("POST", "/api/qq", {"morning": "25"}, status=400)
+        self.assertEqual(self.request("POST", "/api/qq", {"morning": "8"})["morning"], "8")
+        asked, brings = [], [[]]
+        eight = datetime.now(BEIJING).replace(hour=8, minute=0).timestamp()
+        server.QQ_BOT.clock = lambda: eight
+        dates = server.MorningDates()
+
+        def morning(names):
+            asked.append(names)
+            return brings[0]
+
+        with (
+            patch.object(server.SCHEDULE, "refresh_soon", lambda service: False),
+            patch.object(server.QQ_ANSWERS, "morning", morning),
+        ):
+            dates.look(eight - HOUR)
+            self.assertEqual(asked, [])
+            dates.look(eight)
+            brings[0] = text("早上好！")
+            dates.look(eight + 60)  # there was nothing a minute ago, which is not looked up all the time
+            self.assertEqual(asked, [[]])
+            server.QQ_BOT.choose_members(GROUP, ["井上 和"])
+            dates.look(eight + 1900)
+            dates.look(eight + 1960)
+        self.assertEqual(asked, [[], ["井上 和"]])
+        job = self.request("POST", "/api/qq/plugin/next", {"wait": 0, "plugin": PLUGIN})["job"]
+        self.assertEqual(job["text"], "早上好！")
+        self.assertRegex(job["article"], r"^morning:\d{4}-\d\d-\d\d$")
 
     def test_a_photo_that_is_not_kept_here_can_be_fetched_by_the_plugin(self):
         self.command("订阅")

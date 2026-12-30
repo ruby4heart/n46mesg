@@ -23,11 +23,13 @@ from typing import Any, Callable
 
 from answering.answers import ask_again
 from answering.basics import COMMAND, DownloadError, is_private, night_end
+from answering.people import concerns
 from qq_menu import OLD_COMMAND
 
 
 PLUGIN_NAME = "astrbot_plugin_sakamichimsg"
 MAX_PENDING_CHATS = 30
+MOST_CHOSEN = 100
 # A message this old is no news any more, for example after a week's holiday.
 STALE_SECONDS = 24 * 60 * 60
 KEEP_SECONDS = 30 * 24 * 60 * 60
@@ -70,7 +72,8 @@ CREATE TABLE IF NOT EXISTS chats (
     state TEXT NOT NULL,
     problem TEXT NOT NULL DEFAULT '',
     hold_until REAL NOT NULL DEFAULT 0,
-    created REAL NOT NULL
+    created REAL NOT NULL,
+    only_of TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS jobs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -101,6 +104,12 @@ def refusal(umo: str, error: str) -> str:
             return FRIEND_HINT
         return PRIVATE_HINT if NO_PERMISSION.search(error) or REFUSED_BY_USER.search(error) else ""
     return GROUP_HINT if NO_PERMISSION.search(error) else ""
+
+
+def version_of_plugin(directory: Path) -> str:
+    """Of the plugin that comes with this program."""
+    found = re.search(r"^version:\s*[\"']?v?([\d.]+)", (directory / "metadata.yaml").read_text(encoding="utf-8"), re.MULTILINE)
+    return found[1] if found else ""
 
 
 def plugin_archive(directory: Path, link: dict[str, Any] | None = None) -> bytes:
@@ -143,6 +152,8 @@ class QqBotQueue:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with closing(sqlite3.connect(self.path)) as connection, connection:
                 connection.executescript(SCHEMA)
+                if "only_of" not in {row[1] for row in connection.execute("PRAGMA table_info(chats)")}:  # up to 1.22.0
+                    connection.execute("ALTER TABLE chats ADD COLUMN only_of TEXT NOT NULL DEFAULT ''")
             self.ready = True
         connection = sqlite3.connect(self.path, timeout=10)
         connection.row_factory = sqlite3.Row
@@ -177,6 +188,25 @@ class QqBotQueue:
             return self.setting("secret")
 
     # -- chats -------------------------------------------------------------
+
+    @staticmethod
+    def _names(only_of: str) -> list[str]:
+        return only_of.split("\n") if only_of else []
+
+    def choose_members(self, umo: str, names: list[str]) -> None:
+        """Only what is of these members goes to a chat from now on; everything if there are none."""
+        names = list(dict.fromkeys(" ".join(name.split()) for name in names if name.strip()))[:MOST_CHOSEN]
+        with self.changed, self._connect() as db, db:
+            if not db.execute("UPDATE chats SET only_of = ? WHERE umo = ?", ("\n".join(names), umo)).rowcount:
+                raise DownloadError("找不到这个 QQ 会话")
+
+    def chosen(self) -> dict[str, list[str]]:
+        """The members of every chat that has a choice."""
+        if not self.path.exists():
+            return {}
+        with self.changed, self._connect() as db:
+            rows = db.execute("SELECT umo, only_of FROM chats WHERE state = 'on' AND only_of != '' ORDER BY umo").fetchall()
+        return {row["umo"]: self._names(row["only_of"]) for row in rows}
 
     def chat(self, umo: str) -> dict[str, Any] | None:
         with self.changed, self._connect() as db:
@@ -279,25 +309,27 @@ class QqBotQueue:
             ],
         )
 
-    def is_wanted(self, message: str, published: float) -> bool:
-        """Whether there is a chat that would get it and does not have it yet."""
+    def takers(
+        self, message: str, member: str, published: float, text: str = "", *, everybody: bool = False
+    ) -> list[str]:
+        """The chats that would get it and do not have it yet.  In the text of news a chosen member may be named."""
         if published < self.clock() - STALE_SECONDS:
-            return False
-        with self.changed, self._connect() as db, db:
-            return db.execute(
-                "SELECT 1 FROM chats WHERE state = 'on'"
+            return []
+        with self.changed, self._connect() as db:
+            rows = db.execute(
+                "SELECT umo, only_of FROM chats WHERE state = 'on'"
                 " AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.umo = chats.umo AND message = ?)", (message,)
-            ).fetchone() is not None
+            ).fetchall()
+        return [row["umo"] for row in rows if everybody or concerns(self._names(row["only_of"]), member, text)]
 
-    def enqueue(
-        self, message: str, member: str, published: float, parts: list[dict[str, str]]
-    ) -> None:
-        """Send a message to every chat that is switched on, once."""
-        if not parts or published < self.clock() - STALE_SECONDS:
+    def enqueue(self, message: str, member: str, published: float, parts: list[dict[str, str]], umos: list[str] | None = None) -> None:
+        """Send a message to these chats, or to every one that wants it, once."""
+        chats = self.takers(message, member, published) if umos is None else umos
+        if not parts or not chats:
             return
         with self.changed, self._connect() as db, db:
-            for row in db.execute("SELECT umo FROM chats WHERE state = 'on'").fetchall():
-                self._insert(db, row["umo"], message, member, parts)
+            for umo in chats:
+                self._insert(db, umo, message, member, parts)
             self.changed.notify_all()
 
     def passed_on(self, items: Any) -> None:
@@ -403,9 +435,13 @@ class QqBotQueue:
 
     # -- the robot itself --------------------------------------------------
 
-    def _is_at_least(self, version: tuple[int, int]) -> bool:
+    def _is_at_least(self, version: tuple[int, ...]) -> bool:
         numbers = re.findall(r"\d+", str(self.plugin.get("version") or ""))
         return tuple(map(int, numbers)) >= version
+
+    def is_older_than(self, version: str) -> bool:
+        """Whether the plugin that is connected has to be installed again to know everything."""
+        return bool(self.plugin.get("version")) and not self._is_at_least(tuple(map(int, version.split("."))))
 
     @property
     def knows_menus(self) -> bool:
@@ -575,6 +611,8 @@ class QqBotQueue:
     def status(self, limit: int = 60) -> dict[str, Any]:
         with self.changed, self._connect() as db:
             chats = [dict(row) for row in db.execute("SELECT * FROM chats ORDER BY created")]
+            for chat in chats:
+                chat["only"] = self._names(chat.pop("only_of"))
             records = [
                 dict(row)
                 for row in db.execute(

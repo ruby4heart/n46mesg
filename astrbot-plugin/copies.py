@@ -25,7 +25,7 @@ from .answering.basics import BEIJING, JAPAN, UTC, DownloadError, night_end, par
 from .answering.sites import KINDS
 from .answering.template import TelegramTemplateSettings, message_text
 from .answering.translating import glossary_of
-from .answering.words import understand
+from .answering.words import members_wanted, understand
 from .others import Others
 from .reading import Reader
 
@@ -306,6 +306,8 @@ class Copy:
         """Nothing if the program itself is needed, or if the user has not allowed this chat."""
         if not self.kept or umo not in self.kept.contents["chats"] or text.split()[:1] == ["订阅"]:
             return None
+        if members_wanted(text) is not None:
+            return [{"kind": "text", "text": "电脑没连上，现在改不了。等电脑上的程序打开以后再发一次。", "path": ""}]
         parts = self.answers.answer(umo, text, follows=True)
         if HERE not in parts[0]["text"] and text != "译文":
             note = f"（电脑没连上{self._how_new(text)}）"
@@ -314,6 +316,10 @@ class Copy:
                     part["text"] = f"{part['text']}\n\n{note}".strip()
                     break
         return parts
+
+    def morning(self, umo: str) -> list[dict]:
+        """What the day brings; nothing if there is nothing."""
+        return self.answers.morning(self.reader.only(umo))
 
     def new_article(self, entry_id: str) -> list[dict]:
         try:

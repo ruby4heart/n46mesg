@@ -479,6 +479,23 @@ class ArticleTests(AnswerCase):
         self.assertIn("23:59 截止", self.text(f"日程 {self.day}"))
         self.assertIn("没有找到“山田”的日程", self.text("日程 今天 山田"))
 
+    def test_what_the_day_brings_in_the_morning(self):
+        self.assertEqual(self.robot.morning([]), [])
+        self.announce_officially(time="00:01")
+        whole = self.robot.morning([])
+        self.assertEqual(self.kinds(whole), ["text"])
+        self.assertRegex(whole[0]["text"], r"^早上好！今天 \d+月\d+日 周.（日本时间）\n\n(?s:.*)00:01 · TBS CDTV")
+        self.assertEqual(self.robot.morning(["一ノ瀬 美空"]), [])  # who has nothing on that day
+        with patch.object(qq_answers, "MORNING_LINES", 0):
+            self.assertIn("还有 1 项，发送“/46 日程 今天”看全部", self.robot.morning([])[0]["text"])
+
+    def test_who_is_meant_by_several_names(self):
+        self.assertEqual(self.robot.whom("井上"), (["井上 和"], []))
+        self.assertEqual(set(self.robot.whom("なぎぽん 川崎樱")[0]), {"井上 和", "川﨑 桜"})
+        self.assertEqual(self.robot.whom("白石麻衣"), (["白石 麻衣"], []))  # nobody else is called that
+        self.assertEqual(self.robot.whom("井上 ナナシ"), (["井上 和"], ["ナナシ"]))
+        self.assertIn("井上 和", self.robot.whom("5期")[0])
+
 
 class FileTests(unittest.TestCase):
     """Files that are not in the folder of the messages."""

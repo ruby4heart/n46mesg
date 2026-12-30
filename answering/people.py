@@ -117,6 +117,12 @@ def called(typed: str, names: Iterable[str], own: Mapping[str, Iterable[str]] | 
     return [name for name in names if word and (plain_name(name) in members or _fits(name, word, frozenset()) == EXACT)]
 
 
+def concerns(chosen: Iterable[str], member: str, text: str = "") -> bool:
+    """Whether something is of one of the chosen members, or says a name of theirs; everything is if there is no choice."""
+    names = [plain_name(name) for name in chosen]
+    return not names or plain_name(member) in names or any(name in plain_name(text) for name in names if text)
+
+
 def current(names: Iterable[str]) -> list[str]:
     """Without those who have graduated, whose blogs are not on the official site any more."""
     return [name for name in names if (row := _of(name)) and not row.get("graduated")]

@@ -66,6 +66,15 @@ def night_end(now: float) -> float:
     return local.replace(hour=NIGHT_HOURS, minute=1, second=0, microsecond=0).timestamp()
 
 
+MORNINGS = ("", "7", "8", "9", "10")  # when the dates of the day may go to QQ
+
+
+def morning_of(hour: str, now: float) -> str:
+    """What the dates of today are called in the queue, from that hour in Beijing until noon."""
+    local = datetime.fromtimestamp(now, BEIJING)
+    return f"morning:{local:%Y-%m-%d}" if hour and int(hour) <= local.hour < 12 else ""
+
+
 def message_sort_key(message: dict[str, Any]) -> tuple[str, int]:
     return str(message.get("published_at") or message.get("updated_at") or ""), int(
         message.get("id", 0)

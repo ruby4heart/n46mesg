@@ -42,17 +42,43 @@ function qqChatState(chat, data) {
   return ["新消息会自动发过去", "ok"];
 }
 
+/* A chat may only want to hear of some members.  With nobody chosen it gets everything. */
+async function chooseQqMembers({ umo, label, only }) {
+  const chosen = new Map(only.map((name) => [plainName(name), name]));
+  const mine = app.members.filter((member) => member.count).map((member) => member.name);
+  const known = new Set(mine.map(plainName));
+  const all = [...mine, ...only.filter((name) => !known.has(plainName(name)))];
+  const said = h("p", { class: "hint", "aria-live": "polite" });
+  const count = () => { said.textContent = chosen.size ? `只发这 ${chosen.size} 位的消息和博客，还有提到名字的新闻` : "没有选人，所有成员的都会发"; };
+  const chips = h("div", { class: "chips choose-members" }, all.map((name) => h("button", {
+    type: "button", "data-name": name, "aria-pressed": String(chosen.has(plainName(name))),
+    onclick: ({ currentTarget }) => {
+      if (!chosen.delete(plainName(name))) chosen.set(plainName(name), name);
+      currentTarget.setAttribute("aria-pressed", String(chosen.has(plainName(name))));
+      count();
+    }
+  }, name)));
+  count();
+  const also = h("p", { class: "hint" }, `也可以在 QQ 里发送“${set.qq.command} 只看”加上名字，没有订阅的成员也能写。`);
+  if (await askDialog({ title: `“${label}”只收这些成员`, body: [chips, said, also], ok: "保存" })) {
+    await changeQq({ umo, only: [...chosen.values()] }, chosen.size ? `以后只发 ${chosen.size} 位成员的` : "以后所有成员的都会发");
+  }
+}
+
+const qqOnly = ({ only }) => only.length ? `只收 ${only.slice(0, 3).join("、")}${only.length > 3 ? ` 等 ${only.length} 位` : ""} · ` : "";
+
 function qqChat(chat, data) {
   const { umo, label } = chat;
   const [text, tone] = qqChatState(chat, data);
   const name = h("span", { class: "setting-name" }, label,
-    h("small", { "data-tone": tone }, `${umo.includes(":FriendMessage:") ? "私聊" : "群聊"} · ${text}`));
+    h("small", { "data-tone": tone }, `${umo.includes(":FriendMessage:") ? "私聊" : "群聊"} · ${qqOnly(chat)}${text}`));
   if (chat.state === "pending") {
     return h("div", { class: "setting" }, name, h("span", { class: "with-unit" },
       qqButton("拒绝", { umo, action: "remove" }),
       qqButton("允许", { umo, action: "on" }, { tone: "", done: `以后的新消息会发到“${label}”` })));
   }
   const menu = () => [
+    { label: "只收这些成员…", run: () => void chooseQqMembers(chat) },
     { label: "发送测试", run: () => changeQq({ umo, action: "test" }, data.connected ? "已交给 AstrBot 发送" : "AstrBot 连上后会发送") },
     "-",
     { label: "移除", run: async () => {
@@ -92,6 +118,7 @@ function qqConnection(data) {
   }
   if (!data.connected) return [known ? "AstrBot 没有连接。请先打开 AstrBot，并确认“坂道消息”插件已启用。" : "还没有连接。", known ? "error" : ""];
   const robots = (data.plugin.robots || []).map((robot) => robot.id);
+  if (robots.length && data.old_plugin) return [`已连接，但是 AstrBot 里的插件是旧版 ${data.plugin.version}。重新保存、安装一次插件文件，新功能才会有`, "warn"];
   return robots.length ? [`已连接${data.remote ? `服务器 ${data.address} 上的` : ""} AstrBot，在线的机器人：${robots.join("、")}`, "ok"]
     : ["已连接 AstrBot，但是还没有机器人登录。请在 AstrBot 的“机器人”页面里创建或启用。", "error"];
 }
@@ -171,6 +198,12 @@ function drawQqTranslate(data) {
 function drawQqPhotos({ photos }) {
   $("qqPhotosState").textContent = photos === "sheet" ? "几张照片拼在一起，占的条数少" : "每张都是原来的大小，一条消息一张";
   $("qqPhotos").querySelectorAll("button").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.photos === photos)));
+}
+
+function drawQqMorning({ morning, remote, copy }) {
+  if (document.activeElement !== $("qqMorning")) $("qqMorning").value = morning;
+  const alone = remote && copy.mode !== "off" ? "电脑没开也会发" : "电脑要开着";
+  $("qqMorningState").textContent = morning ? `按北京时间，每个聊天一条，${alone}。没有安排的日子不发` : "当天的节目、活动和生日，早上发一条";
 }
 
 /* While something is on its way, or a newer plugin is still missing, the open page follows it. */
@@ -278,6 +311,7 @@ function renderQq(data) {
   drawQqCopy(data);
   drawQqTranslate(data);
   drawQqPhotos(data);
+  drawQqMorning(data);
   document.querySelectorAll("[data-qq-command]").forEach((node) => { node.textContent = data.command; });
   $("qqState").textContent = text;
   $("qqState").dataset.tone = tone;
@@ -313,5 +347,6 @@ function connectQq() {
     const { photos } = event.target.dataset;
     if (photos && photos !== set.qq?.photos) void changeQq({ photos });
   });
+  $("qqMorning").addEventListener("change", () => void changeQq({ morning: $("qqMorning").value }));
   $("qqMediaSwitch").addEventListener("change", (event) => void changeQq({ send_media: event.target.checked }));
 }
