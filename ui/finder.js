@@ -137,6 +137,16 @@ function finderMember(member) {
   };
 }
 
+/* Somebody whose messages are not here still has a blog. */
+function finderOthers(text) {
+  const here = new Set(app.members.map(({ name }) => flatName(name)));
+  return wording.members.filter((member) => !here.has(flatName(member.name)) && nameMatches(member, text))
+    .sort((a, b) => calledSo(b.name, text) - calledSo(a.name, text) || Number(a.left) - Number(b.left))
+    .map(({ name, zh, service, left }) => ({
+      face: { name }, label: name, japanese: true, note: `${zh}${left ? " · 已毕业" : ""} · 看博客`, run: () => openBlogOf(name, service)
+    }));
+}
+
 function finderDay({ day, month }) {
   return {
     icon: "calendar", label: day ? niceDay(day) : `${month.slice(0, 4)}年${Number(month.slice(5))}月`,
@@ -207,7 +217,8 @@ function finderGroups(text) {
   const taken = new Set([...places, ...settings].map(({ label }) => plainName(label)));
   return [
     ["日期", day ? [finderDay(day)] : []],
-    ["成员", members.filter((member) => nameMatches(member, text)).sort((a, b) => calledSo(b.name, text) - calledSo(a.name, text)).slice(0, FINDER_MEMBERS).map(finderMember)],
+    ["成员", [...members.filter((member) => nameMatches(member, text)).sort((a, b) => calledSo(b.name, text) - calledSo(a.name, text)).map(finderMember),
+      ...(needle.length > 1 ? finderOthers(text) : [])].slice(0, FINDER_MEMBERS)],
     ["去哪里", places],
     ["功能", atlasFound(needle, taken).slice(0, 4)],
     ["设置", settings]

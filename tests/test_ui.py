@@ -278,6 +278,8 @@ class SettingsPageTests(unittest.TestCase):
             self.assertIn(f'id="{name}"', PAGE)
             self.assertIn(f'"{name}"', SETTINGS)
         self.assertRegex(ui_file("finder.js"), "加成一位成员的叫法")
+        # xxy leads somewhere without a subscription as well.
+        self.assertIn("openBlogOf(name, service)", function_body(ui_file("finder.js"), "finderOthers"))
 
     def test_the_program_starts_light_and_pictures_stay_light(self):
         self.assertIn('|| "light"', function_body((ROOT / "ui" / "splash.js").read_text(encoding="utf-8"), "chosenLook"))
