@@ -6,9 +6,9 @@ article that was sent to a chat is written down before it is sent, and what was
 sent from here the program hears first of all when it is back.  So nothing comes
 twice, whichever of the two was first.
 
-If the user wants that, new articles are translated here with the service that
-is set in the program.  The program gets the translations as well, so that
-nothing is paid for twice.
+New articles are translated here with the key or the model that is set in AstrBot,
+or, if the user wants that, with the service that is set in the program.  The
+program gets the translations as well, so that nothing is paid for twice.
 """
 
 import asyncio
@@ -25,7 +25,7 @@ from astrbot.api import logger
 from .answering.basics import SERVICES, UTC, format_timestamp, japan_day, parse_timestamp
 from .answering.feeds import BlogRssError, entry_text, fetch_feed, picture_address, text_version
 from .answering.sites import CATEGORY_NAMES, SOURCES, kind_of, news_category, service_of
-from .answering.translating import ArticleTranslator, BlogTranslationSettings, Wording
+from .answering.translating import ArticleTranslator, BlogTranslationSettings, Wording, glossary_of
 
 CHECK_SECONDS = 60 * 60  # while the program is there and reads the feeds itself
 AGAIN_SECONDS = 10 * 60  # when a feed could not be read, or a chat got nothing
@@ -40,8 +40,9 @@ LATER = 1 << 40  # behind everything the program has numbered
 
 
 class Reader:
-    def __init__(self, path: Path, known, looked):
+    def __init__(self, path: Path, known, looked, own=dict):
         self.path = path
+        self.own = own  # the service that is set in AstrBot, if any
         self.looked = looked  # called when the feeds were read
         self.known = known  # under which names the copy has the articles of some days
         self.plan: dict = {}
@@ -113,11 +114,24 @@ class Reader:
     def report(self) -> dict:
         return {
             "reads": bool(self.plan.get("feeds")), "problem": self.problem,
-            "plan": self.plan_mark, "translates": bool(self.plan.get("translation")), "untranslated": self.untranslated,
+            "plan": self.plan_mark, "translates": bool(self.service()), "untranslated": self.untranslated,
+            "own": bool(self.own()),
         }
 
     def sources(self) -> set[str]:
         return {source for source, _ in self.plan.get("feeds") or []}
+
+    def service(self) -> dict:
+        """Who translates here, with the names and the dictionary; nothing if nobody does."""
+        if own := self.own():
+            return {name: self.plan[name] for name in ("names", "glossary") if name in self.plan} | own
+        return self.plan.get("translation") or {}
+
+    def _translated_sources(self) -> set[str]:
+        if not self.service():
+            return set()
+        chosen = set(self.plan.get("translate") or [])
+        return chosen | {source for source in SOURCES if kind_of(source) == "blog"} if self.own() else chosen
 
     def until(self, kind: str) -> float:
         """Up to when the articles are complete, 0 if some were never read here."""
@@ -164,7 +178,7 @@ class Reader:
                     continue
                 read[source] = time.time()
                 if result:
-                    found[source] = self._merged(source, found.get(source) or {}, result["entries"])
+                    found[source] = self.merged(source, found.get(source) or {}, result["entries"])
             try:
                 await self._keep(found, read)
             except Exception as exc:
@@ -185,7 +199,7 @@ class Reader:
             raise BlogRssError(f"RSS 内容无法读取：{type(exc).__name__}") from exc
 
     @staticmethod
-    def _merged(source: str, rows: dict[str, dict], entries: list[dict]) -> dict[str, dict]:
+    def merged(source: str, rows: dict[str, dict], entries: list[dict]) -> dict[str, dict]:
         rows = dict(rows)
         number = max((row["number"] for row in rows.values()), default=LATER)
         for entry in reversed(entries):  # so that a later one has a higher number
@@ -240,8 +254,7 @@ class Reader:
 
     def _untranslated(self) -> tuple[str, dict] | None:
         rows = [
-            (source, row) for source in self.plan.get("translate") or [] if self.plan.get("translation")
-            for row in self._new(source) if self._waits(source, row)
+            (source, row) for source in self._translated_sources() for row in self._new(source) if self._waits(source, row)
         ]
         rows = [(source, row) for source, row in rows if self.failures.get(row["id"], (0, 0.0))[1] <= time.monotonic()]
         # In the order they are to be passed on.
@@ -250,15 +263,15 @@ class Reader:
     def _waits(self, source: str, row: dict) -> bool:
         """Whether there will be a translation; without one an article goes out as it is in the end."""
         return (
-            bool(self.plan.get("translation")) and source in (self.plan.get("translate") or [])
-            and "of" not in row and self.failures.get(row["id"], (0, 0.0))[0] < ATTEMPTS
+            source in self._translated_sources() and "of" not in row
+            and self.failures.get(row["id"], (0, 0.0))[0] < ATTEMPTS
         )
 
     async def _translate_all(self) -> None:
         while found := self._untranslated():
             source, row = found
             try:
-                answer = await asyncio.to_thread(self._translated, row, self.plan["translation"])
+                answer = await asyncio.to_thread(translated, row, self.service())
             except Exception as exc:
                 count = self.failures.get(row["id"], (0, 0.0))[0] + 1
                 self.failures[row["id"]] = count, time.monotonic() + TRANSLATE_AGAIN_SECONDS
@@ -275,16 +288,6 @@ class Reader:
             if self.untranslated:
                 self.untranslated = ""
                 self.looked()
-
-    @staticmethod
-    def _translated(row: dict, service: dict) -> dict:
-        settings = BlogTranslationSettings(True, service["provider"], service["api_key"], service["model"])
-        wording = Wording(lambda: service["words"], lambda: service["names"])
-        answer = ArticleTranslator(settings, wording).translate_article({
-            "id": row["id"], "member": row["member_name"], "title": row["title"], "contentTextMarked": row["body"],
-            "published": format_timestamp(datetime.datetime.fromtimestamp(row["at"], UTC)),
-        })
-        return {"title_zh": answer.get("titleZh", ""), "translation": answer["bodyZh"], "of": text_version(row["body"])}
 
     def translations(self) -> list[dict]:
         """What was translated here and the program does not know yet, a few at a time."""
@@ -340,6 +343,25 @@ class Reader:
                     rows[item["article"]]["known"] = True
         if items or translations:
             self._save()
+
+
+def translator(service: dict) -> ArticleTranslator:
+    glossary = glossary_of(service)
+    wording = Wording(lambda: glossary, lambda: service.get("names", ()))
+    settings = BlogTranslationSettings(
+        True, service["provider"], service["api_key"], service["model"], service.get("base_url", "")
+    )
+    # A model that is set up in AstrBot is asked by way of AstrBot.
+    return ArticleTranslator(settings, wording, service.get("ask"))
+
+
+def translated(row: dict, service: dict) -> dict:
+    """One article in Chinese; takes a while, so it is for a thread."""
+    answer = translator(service).translate_article({
+        "id": row["id"], "member": row["member_name"], "title": row["title"], "contentTextMarked": row["body"],
+        "published": format_timestamp(datetime.datetime.fromtimestamp(row["at"], UTC)),
+    })
+    return {"title_zh": answer.get("titleZh", ""), "translation": answer["bodyZh"], "of": text_version(row["body"])}
 
 
 def newest_first(rows: dict[str, dict]) -> list[dict]:

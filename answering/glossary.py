@@ -1,0 +1,113 @@
+"""The dictionary for translations: nicknames, songs, programmes, and what fans say.
+
+What is built in is in glossary.json, the nicknames come from people.json.  An entry
+without a translation stays the way it is in Japanese.  The user can change every
+entry, take it out, and add others; only that is saved, so the built-in ones can get
+better with the next version.
+"""
+
+from __future__ import annotations
+
+import json
+import unicodedata
+from dataclasses import dataclass, replace
+from functools import cached_property, lru_cache
+from pathlib import Path
+from typing import Any, Iterable
+
+from .people import people
+
+
+KINDS = {"nickname": "爱称", "song": "歌曲", "show": "节目和活动", "term": "用语"}
+
+
+@dataclass(frozen=True)
+class Entry:
+    ja: str
+    zh: str = ""  # empty if it is not translated
+    kind: str = "term"
+    who: tuple[str, ...] = ()  # the members with this nickname
+    note: str = ""
+    own: bool = False  # of the user, whether new or changed
+
+
+@lru_cache(maxsize=1)
+def built_in() -> dict[str, Entry]:
+    saved = json.loads((Path(__file__).resolve().parent / "glossary.json").read_text(encoding="utf-8"))
+    called: dict[str, list[str]] = {}
+    for row in people().values():
+        for nickname in row.get("nicknames", ()):
+            called.setdefault(nickname, []).append(row["name"])
+    entries = {ja: Entry(ja, kind="nickname", who=tuple(names)) for ja, names in called.items()}
+    for kind in ("term", "show", "song"):
+        entries |= {ja: Entry(ja, zh, kind, note=note) for ja, zh, note in saved[kind]}
+    return entries
+
+
+def _plain(text: str) -> str:
+    return "".join(unicodedata.normalize("NFKC", text).split())
+
+
+class Glossary:
+    """What is built in, with what the user has made of it."""
+
+    def __init__(self, own: Iterable[dict[str, Any]] = (), hidden: Iterable[str] = ()) -> None:
+        mine: dict[str, Entry] = {}
+        for item in own:
+            ja, kind = str(item.get("ja") or "").strip(), str(item.get("kind") or "term")
+            if not ja:
+                continue
+            who = item.get("who") if isinstance(item.get("who"), (list, tuple)) else ()
+            entry = Entry(ja, str(item.get("zh") or "").strip(), kind if kind in KINDS else "term", tuple(map(str, who)), own=True)
+            known = built_in().get(ja)
+            mine[ja] = replace(entry, note=known.note, who=entry.who or known.who) if known else entry
+        away = {str(ja) for ja in hidden}
+        self.hidden = tuple(ja for ja in built_in() if ja in away and ja not in mine)
+        self.entries = mine | {ja: entry for ja, entry in built_in().items() if ja not in mine and ja not in away}
+
+    @property
+    def own(self) -> list[dict[str, Any]]:
+        """As it is saved, the newest first."""
+        return [
+            {"ja": entry.ja, "zh": entry.zh, "kind": entry.kind} | ({"who": list(entry.who)} if entry.who else {})
+            for entry in self.entries.values() if entry.own
+        ]
+
+    @cached_property
+    def words(self) -> dict[str, str]:
+        """What the user wants to have translated in a certain way."""
+        return {entry.ja: entry.zh for entry in self.entries.values() if entry.own and entry.zh}
+
+    @cached_property
+    def nicknames(self) -> dict[str, tuple[str, ...]]:
+        """The nicknames of the user, by which a member can be looked up."""
+        mine = [entry for entry in self.entries.values() if entry.own and entry.kind == "nickname" and entry.who]
+        return {word: entry.who for entry in mine for word in (entry.ja, entry.zh) if word}
+
+    @cached_property
+    def _written(self) -> dict[str, Entry]:
+        return {_plain(ja): entry for ja, entry in self.entries.items()}
+
+    def written(self, name: str) -> Entry | None:
+        """The entry for a name, however wide its letters are."""
+        return self._written.get(_plain(name))
+
+    @cached_property
+    def in_japanese(self) -> dict[str, str]:
+        """The other way round, for letters: 咪咕力 is ミーグリ, the shortest way to say it."""
+        words = {
+            entry.zh: entry.ja for entry in sorted(self.entries.values(), key=lambda entry: -len(entry.ja))
+            if entry.zh and not entry.own and len(entry.zh) > 1 and "（" not in entry.zh
+        }
+        return words | {zh: ja for ja, zh in self.words.items()}
+
+
+def from_words(words: Any) -> list[dict[str, Any]]:
+    """The plain list {Japanese: Chinese} that versions before 2.0 had."""
+    if not isinstance(words, dict):
+        return []
+    known = built_in()
+    return [
+        {"ja": str(ja).strip(), "zh": str(zh).strip(), "kind": known[ja].kind if ja in known else "term"}
+        for ja, zh in words.items() if str(ja).strip() and str(zh).strip()
+    ]

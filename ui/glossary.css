@@ -1,0 +1,36 @@
+/* The dictionary for translations. */
+
+.glossary { position: fixed; width: min(760px, 94vw); height: min(720px, 90vh); padding: 0; border: 0; border-radius: 20px; background: var(--raised); color: var(--ink); box-shadow: 0 30px 90px rgb(43 36 48 / .42); overflow: hidden; }
+.glossary::backdrop { background: rgb(43 30 50 / .45); }
+.glossary:focus { outline: none; }
+.glossary[open] { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr) auto; animation: card-in .32s cubic-bezier(.2, .8, .3, 1); }
+.glossary header { padding: 26px 70px 0 28px; }
+.glossary h2 { font-size: 20px; font-weight: 700; }
+.glossary header p { margin-top: 4px; color: var(--muted); font-size: 13px; }
+.glossary-bar { display: flex; gap: 10px; padding: 18px 28px 12px; }
+.glossary-bar .search { flex: 1; }
+.glossary > .segmented { justify-self: start; margin: 0 28px 12px; }
+
+.glossary-list { padding: 0 16px 12px; border-top: 1px solid var(--line); overflow-y: auto; outline: 0; }
+.entry { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1.1fr) 72px; gap: 14px; align-items: center; min-height: 44px; padding: 5px 4px 5px 12px; border-bottom: 1px solid var(--line); font-size: 14px; content-visibility: auto; contain-intrinsic-height: auto 44px; }
+.entry:hover, .entry:focus-within { background: var(--tint); border-radius: 10px; border-bottom-color: transparent; }
+.entry b { font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+.entry-zh { line-height: 1.45; overflow-wrap: anywhere; }
+.entry-zh.same { color: var(--faint); font-size: 13px; }
+.entry small { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.entry-tools { display: flex; justify-content: flex-end; opacity: 0; transition: opacity .12s; }
+.entry:hover .entry-tools, .entry-tools:focus-within { opacity: 1; }
+.entry-tools .icon-button { width: 34px; height: 34px; }
+.entry-tools svg { width: 17px; height: 17px; }
+@media (hover: none) { .entry-tools { opacity: 1; } }
+
+.entry-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; margin: 10px 4px; padding: 16px 18px; border-radius: 14px; background: var(--side); }
+.entry-form label { display: grid; gap: 5px; min-width: 0; }
+.entry-form label[hidden] { display: none; }
+.entry-form small { color: var(--muted); font-size: 12px; }
+.entry-form input:not([type="checkbox"]), .entry-form select { width: 100%; }
+.entry-form .actions { grid-column: 1 / -1; justify-content: flex-end; align-items: center; margin: 2px 0 0; }
+.entry-form .link { margin-right: auto; }
+.glossary-none { padding: 60px 20px; color: var(--muted); text-align: center; }
+
+.glossary footer { display: flex; justify-content: space-between; align-items: center; min-height: 44px; padding: 6px 28px; border-top: 1px solid var(--line); background: var(--side); color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }

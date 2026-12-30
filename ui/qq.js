@@ -140,9 +140,14 @@ function drawQqCopy(data) {
   $("qqCopy").querySelectorAll("button").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.copy === data.copy.mode)));
 }
 
-/* The key of the translation service leaves this computer only when somebody switches this on. */
-function qqTranslateState({ copy, connected, translate, translates }) {
-  if (!app.watch?.settings?.translation?.api_key_configured) return ["先在“设置 → 翻译”里填好 API Key", ""];
+/* The key of the translation service leaves this computer only when somebody switches this on.
+   A key that was filled in on the plugin's own page comes first; there is nothing to switch then. */
+function qqTranslateState({ copy, connected, model, translate, translates }) {
+  if (model) {
+    const { untranslated } = copy.feeds || {};
+    return untranslated ? [`没能翻译：${untranslated}。请检查 AstrBot 里这个插件的设置`, "warn"] : ["用你在 AstrBot 插件设置里选的模型，电脑开着或关着都会翻译", "ok"];
+  }
+  if (!app.watch?.settings?.translation?.api_key_configured) return ["在 AstrBot 的插件设置里填 API Key，或者先在“设置 → 翻译”里填好再打开这里", ""];
   if (!translate) return ["服务器读到的新博客和新闻，先译成中文再发。打开后，翻译用的 API Key 会加密发到你的服务器，存在那里", ""];
   if (connected && !translates) return ["AstrBot 里的插件是旧版。重新保存、安装一次插件文件就能用", "warn"];
   if (!connected) return ["连上服务器以后生效", ""];
@@ -154,11 +159,18 @@ function qqTranslateState({ copy, connected, translate, translates }) {
 
 function drawQqTranslate(data) {
   const [text, tone] = qqTranslateState(data);
-  $("qqTranslateRow").hidden = !data.remote || data.copy.mode === "off";
+  $("qqTranslateRow").hidden = !data.model && (!data.remote || data.copy.mode === "off");
+  $("qqTranslateName").textContent = data.model ? "翻译博客" : "关机时也翻译";
+  $("qqTranslate").parentElement.hidden = data.model;
   $("qqTranslateState").textContent = text;
   $("qqTranslateState").dataset.tone = tone;
   $("qqTranslate").checked = data.translate;
   $("qqTranslate").disabled = !data.translate && !app.watch?.settings?.translation?.api_key_configured;
+}
+
+function drawQqPhotos({ photos }) {
+  $("qqPhotosState").textContent = photos === "sheet" ? "几张照片拼在一起，占的条数少" : "每张都是原来的大小，一条消息一张";
+  $("qqPhotos").querySelectorAll("button").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.photos === photos)));
 }
 
 /* While something is on its way, or a newer plugin is still missing, the open page follows it. */
@@ -265,6 +277,7 @@ function renderQq(data) {
   drawQqPlace(data);
   drawQqCopy(data);
   drawQqTranslate(data);
+  drawQqPhotos(data);
   document.querySelectorAll("[data-qq-command]").forEach((node) => { node.textContent = data.command; });
   $("qqState").textContent = text;
   $("qqState").dataset.tone = tone;
@@ -296,5 +309,9 @@ function connectQq() {
     if (mode && mode !== set.qq?.copy.mode) void changeQq({ copy: mode });
   });
   $("qqTranslate").addEventListener("change", (event) => void changeQq({ translate: event.target.checked }));
+  $("qqPhotos").addEventListener("click", (event) => {
+    const { photos } = event.target.dataset;
+    if (photos && photos !== set.qq?.photos) void changeQq({ photos });
+  });
   $("qqMediaSwitch").addEventListener("change", (event) => void changeQq({ send_media: event.target.checked }));
 }

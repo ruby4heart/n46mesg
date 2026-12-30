@@ -22,14 +22,17 @@ from astrbot.api.event import AstrMessageEvent, MessageChain, filter
 from astrbot.api.star import Context, Star, StarTools
 
 from .answering.basics import night_end
+from .answering.translating import DEEPSEEK
 from .copies import Copy
 from .link import Link, NotHere
+from .reading import translator
 
-VERSION = "1.5.0"
+VERSION = "2.0.0"
 NAME = "astrbot_plugin_sakamichimsg"
 OFFICIAL = {"qq_official", "qq_official_webhook"}
 MENU_ROUTES = re.compile(r"/v2/(menu|panels(/[\w-]+)?(\?[\w=&%.-]+)?)", re.ASCII)
 WAIT_SECONDS = 25
+COMMAND_SECONDS = 80  # an old blog is looked up first, and its photos are fetched
 FILE_SECONDS = 15 * 60
 RETRY_SECONDS = 15
 PAUSE_SECONDS = 1.5  # between two messages, so that QQ does not see a flood
@@ -37,6 +40,7 @@ MOST_IN_A_MINUTE = 18  # to one chat; QQ takes 20
 PATIENCE = 4  # with a program that may have been switched off just now
 FEED_PATIENCE = 8  # with the RSS server, when somebody asks for articles
 TRANSLATION_PATIENCE = 20  # and with a new one that is being translated
+MODEL_SECONDS = 3 * 60  # for a model of AstrBot to translate a part of an article
 GONE_SECONDS = 2 * 60  # without the program, before the feeds are read and passed on from here
 # The program only answers requests addressed to this computer.
 HEADERS = {"Host": "127.0.0.1"}
@@ -69,24 +73,26 @@ class SakamichiMessage(Star):
         self.link: Link | None = None
         self.copy: Copy | None = None  # only on another machine; here the program sleeps when this does
         self.got: int | None = None  # the last thing to send that arrived here
+        self.asked: set[asyncio.Task] = set()  # translations for the program
         self.sent: dict[str, list[float]] = {}  # when something went to a chat in the last minute
 
     async def initialize(self):
+        self.loop = asyncio.get_running_loop()
         # Only in a plugin file that was saved for another machine.
         place = Path(__file__).with_name("link.json")
         if place.is_file():
             values = json.loads(place.read_text("utf-8"))
             folder = Path(StarTools.get_data_dir(NAME))
             self.link = Link(int(values["port"]), str(values["secret"]), folder)
-            self.copy = Copy(folder / "copy", self._fetch, lambda report: self._call("copied", report))
+            self.copy = Copy(folder / "copy", self._fetch, lambda report: self._call("copied", report), self._translator)
             await asyncio.to_thread(self.copy.load)
         self.session = aiohttp.ClientSession(headers=HEADERS)
         self.task = asyncio.create_task(self._work())
 
     async def terminate(self):
-        if self.task:
-            self.task.cancel()
-            await asyncio.gather(self.task, return_exceptions=True)
+        for task in (tasks := [task for task in (self.task, *self.asked) if task]):
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         if self.copy:
             await self.copy.stop()
         if self.link:
@@ -94,19 +100,58 @@ class SakamichiMessage(Star):
         if self.session:
             await self.session.close()
 
+    # -- translating here ------------------------------------------------------
+
+    def _translator(self) -> dict:
+        """The service that was set for this plugin in AstrBot, if any."""
+        chosen = self.config.get("translation") or {}
+        if key := str(chosen.get("api_key") or "").strip():
+            model = str(chosen.get("other_model") or "").strip() or str(chosen.get("model") or "deepseek-flash")
+            address = str(chosen.get("base_url") or "").strip() or DEEPSEEK
+            return {"provider": "deepseek", "api_key": key, "model": model, "base_url": address}
+        if provider := str(chosen.get("astrbot_model") or ""):
+            return {"provider": "astrbot", "api_key": "-", "model": provider, "ask": lambda *said: self._ask(provider, *said)}
+        return {}
+
+    def _ask(self, name: str, system: str, user: str) -> str:
+        """A question to a model that is set up in AstrBot, from another thread."""
+        provider = self.context.get_provider_by_id(name)
+        if provider is None:
+            raise RuntimeError("AstrBot 里没有这个模型了，请到插件设置里重新选一个")
+        answer = asyncio.run_coroutine_threadsafe(provider.text_chat(prompt=user, system_prompt=system), self.loop)
+        return (answer.result(MODEL_SECONDS).completion_text or "").strip()
+
+    async def _answer_program(self, job: dict) -> None:
+        """The program has no service of its own and asks the one that is set here."""
+        result = {"id": job["id"], "ok": False}
+        try:
+            result["answer"] = {"text": await asyncio.to_thread(self._translate, job["system"], job["user"])}
+            result["ok"] = True
+        except Exception as exc:
+            result["error"] = str(exc) or type(exc).__name__
+            logger.warning(f"没能翻译：{result['error']}")
+        await self._report(result)
+
+    def _translate(self, system: str, user: str) -> str:
+        if not (service := self._translator()):
+            raise RuntimeError("插件设置里没有填 API Key")
+        ask = service.get("ask") or translator(service).answer
+        return ask(system, user)
+
     # -- talking to the program ----------------------------------------------
 
     def _url(self, path: str) -> str:
         return str(self.config.get("address") or "http://127.0.0.1:5173").rstrip("/") + path
 
     async def _call(self, action: str, body: dict) -> dict:
+        seconds = COMMAND_SECONDS if action == "command" else WAIT_SECONDS + 20
         if self.link:
             patience = PATIENCE if action == "command" and self.copy.kept else 0
-            answer = await self.link.call(action, body, WAIT_SECONDS + 20, patience=patience)
+            answer = await self.link.call(action, body, seconds, patience=patience)
             if answer.get("error"):
                 raise RuntimeError(answer["error"])
             return answer
-        timeout = aiohttp.ClientTimeout(total=WAIT_SECONDS + 20)
+        timeout = aiohttp.ClientTimeout(total=seconds)
         async with self.session.post(
             self._url(f"/api/qq/plugin/{action}"), json=body, timeout=timeout
         ) as response:
@@ -217,7 +262,7 @@ class SakamichiMessage(Star):
                     {
                         # Soon after the start some may still be signing in.
                         "wait": WAIT_SECONDS if robots else 3,
-                        "plugin": {"version": VERSION, "robots": robots} | copy,
+                        "plugin": {"version": VERSION, "robots": robots, "model": bool(self._translator())} | copy,
                         "got": self.got,
                         "passed_on": passed_on, "translations": translations,
                     },
@@ -228,6 +273,10 @@ class SakamichiMessage(Star):
                     await self.copy.heard(answer.get("copy"))
                     self.copy.reader.look(alone=False)
                 if job := answer.get("job"):
+                    if job["kind"] == "model":  # takes longer, and the messages need not wait for it
+                        self.asked.add(asked := asyncio.create_task(self._answer_program(job)))
+                        asked.add_done_callback(self.asked.discard)
+                        continue
                     self.got = job["id"]
                     result = await self._run(job)
                     if self.copy and job.get("article") and (result["ok"] or result.get("uncertain")):
@@ -367,6 +416,26 @@ class SakamichiMessage(Star):
 
     async def _answer(self, event: AstrMessageEvent, text: str):
         platform = self.context.get_platform_inst(event.get_platform_id())
+        try:
+            parts = await self._parts(event, platform, text)
+        except Exception as exc:
+            yield plain_text_only(event.plain_result(f"没有成功：{exc}"))
+            return
+        event.should_call_llm(True)  # which means that it should not
+        async for result in self._say(event, platform, parts):
+            yield result
+        # A blog that was not translated yet goes out at once, and what comes "then" is its translation.
+        if then := next((part["text"] for part in parts if part["kind"] == "then"), ""):
+            try:
+                parts = await self._parts(event, platform, then)
+            except Exception as exc:
+                logger.warning(f"译文没有接着发出去：{exc or type(exc).__name__}")
+                return
+            async for result in self._say(event, platform, parts):
+                yield result
+
+    async def _parts(self, event: AstrMessageEvent, platform, text: str) -> list[dict]:
+        """What to send, from the program or from what is kept here."""
         scenes = getattr(platform, "_session_scene", {})
         group = await event.get_group() if event.get_group_id() else None
         try:
@@ -378,19 +447,19 @@ class SakamichiMessage(Star):
                     "platform": event.get_platform_name(),
                     "scene": scenes.get(event.session_id, ""),
                     "name": getattr(group, "group_name", "") or "",
+                    "follows": True,
                 },
             )
         except (aiohttp.ClientConnectionError, asyncio.TimeoutError, NotHere):
             answer = await self._from_copy(event.unified_msg_origin, text)
-        except Exception as exc:
-            yield plain_text_only(event.plain_result(f"没有成功：{exc}"))
-            return
-        event.should_call_llm(True)  # which means that it should not
+        return answer["parts"]
+
+    async def _say(self, event: AstrMessageEvent, platform, parts: list[dict]):
         # What does not fit into the replies to one message, and is sent like something new.
-        after = [part for part in answer["parts"] if part.get("after")]
+        after = [part for part in parts if part.get("after")]
         unsent, words = 0, []  # QQ counts the answers, so what is to be said about them is one
-        for part in answer["parts"]:
-            if part.get("after"):
+        for part in parts:
+            if part.get("after") or part["kind"] == "then":
                 continue
             if part["kind"] != "text":
                 try:
@@ -407,6 +476,7 @@ class SakamichiMessage(Star):
         if unsent:
             words.append(f"有 {unsent} 张图或语音、视频没能发出来，把刚才的指令再发一次可以重试。")
             yield plain_text_only(event.plain_result("\n\n".join(words)))
+        scenes = getattr(platform, "_session_scene", {})
         chat = {"id": 0, "umo": event.unified_msg_origin, "scene": scenes.get(event.session_id, "")}
         for part in after:
             await asyncio.sleep(PAUSE_SECONDS)

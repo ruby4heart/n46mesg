@@ -110,7 +110,7 @@ def fetch_feed(
     address = normalize_remote_url(url, own_server=own_server)
     seen = {} if seen is None else seen
     headers = {
-        "User-Agent": "sakamichimsg-blog/1.0 (+http://127.0.0.1)",
+        "User-Agent": "Mozilla/5.0",
         "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml, */*",
         "Accept-Encoding": "gzip",
     }

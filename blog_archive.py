@@ -7,9 +7,6 @@ them, and then the pictures, as the user wants them.
 
 from __future__ import annotations
 
-import html
-import json
-import re
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -19,9 +16,9 @@ from email.message import Message
 from http.client import HTTPException
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urljoin
 
-from answering.feeds import BlogRssError, entry_from_html
+from answering.feeds import BlogRssError
+from answering.official import LISTS, PAUSE_SECONDS, READERS
 from history import japan_day
 from answering.basics import plain_name
 from nogizaka_downloader import atomic_write_json, format_timestamp, load_json
@@ -30,12 +27,7 @@ from answering.sites import SERVICES, member_number
 if TYPE_CHECKING:
     from articles import ArticleManager
 
-LISTS = {
-    "nogizaka": "https://www.nogizaka46.com/s/n46/api/list/blog?rw={size}&st={start}&ct={number}",
-    "hinatazaka": "https://www.hinatazaka46.com/s/official/diary/member/list?ima=0000&cd=member&ct={number}&page={page}",
-}
 AT_ONCE = {"nogizaka": 50, "hinatazaka": 20}
-PAUSE_SECONDS = 0.6  # so that the site is never asked without a rest
 PATIENCE = (4, 15)
 PICTURES_AT_ONCE = 3
 MOST_PAGES = 400
@@ -44,66 +36,6 @@ PICTURES = {"", "small", "original"}
 
 class Stopped(Exception):
     pass
-
-
-def _japanese_time(text: str) -> str:
-    numbers = [int(number) for number in re.findall(r"\d+", text)][:6]
-    try:
-        return f"{datetime(*numbers):%Y-%m-%dT%H:%M:%S}+09:00" if len(numbers) >= 5 else ""
-    except ValueError:
-        return ""
-
-
-def read_nogizaka(page: str, address: str) -> tuple[list[dict[str, Any]], int]:
-    """The blogs of one page, and how many there are of this member altogether."""
-    try:
-        data = json.loads(page[page.index("{"):page.rindex("}") + 1])
-        rows = [row for row in data["data"] if isinstance(row, dict)]
-    except (ValueError, KeyError, TypeError) as exc:
-        raise BlogRssError("官网的博客列表读不懂") from exc
-    return [
-        entry_from_html(
-            str(row.get("text") or ""), title=html.unescape(str(row.get("title") or "")),
-            link=str(row.get("link") or ""), published=_japanese_time(str(row.get("date") or "")),
-            author=str(row.get("name") or ""), source=address,
-        )
-        for row in rows if row.get("link")
-    ], int(data.get("count") or 0)
-
-
-def _part(article: str, name: str) -> str:
-    """What is inside of the element, with all the elements in there."""
-    begin = re.search(rf'<(\w+)[^>]*class="[^"]*\b{re.escape(name)}(?![\w-])[^>]*>', article)
-    if not begin:
-        return ""
-    depth = 1
-    for tag in re.finditer(rf"<(/?){begin[1]}\b[^>]*>", article[begin.end():]):
-        depth += -1 if tag[1] else 1
-        if not depth:
-            return article[begin.end():begin.end() + tag.start()]
-    return article[begin.end():]
-
-
-def read_hinatazaka(page: str, address: str) -> tuple[list[dict[str, Any]], int]:
-    """The same of the other site, which does not say how many there are."""
-    entries = []
-    for article in re.split(r'<div class="p-blog-article">', page)[1:]:
-        link = re.search(r'href="([^"]*/diary/detail/\d+[^"]*)"', article[article.find("p-button__blog_detail"):])
-        if not link:
-            continue
-
-        def words(name: str) -> str:
-            return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", _part(article, name)))).strip()
-
-        entries.append(entry_from_html(
-            _part(article, "c-blog-article__text"), title=words("c-blog-article__title"),
-            link=urljoin(address, html.unescape(link[1])), published=_japanese_time(words("c-blog-article__date")),
-            author=words("c-blog-article__name"), source=address,
-        ))
-    return entries, 0
-
-
-READERS = {"nogizaka": read_nogizaka, "hinatazaka": read_hinatazaka}
 
 
 class BlogArchive:

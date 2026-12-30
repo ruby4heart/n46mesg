@@ -20,6 +20,7 @@ from typing import Any, Callable, Iterable
 from urllib.parse import quote, urlparse
 
 from answering.basics import highlights, japan_day, same_days
+from answering.kept import some
 from backdrops import Backdrops
 from history import History
 from memories import Favorites, favorite_key, footprint, latest_at_night, spread, today
@@ -726,9 +727,12 @@ class MessageLibrary:
 
     def chosen(
         self, members: Iterable[dict[str, Any]], first: str = "", last: str = "", *,
-        kinds: Iterable[str] = (), text: str = "", limit: int = 1,
+        kinds: Iterable[str] = (), text: str = "", limit: int = 1, order: str = "",
     ) -> tuple[list[dict[str, Any]], int]:
-        """The newest messages of some members that fit, the earliest first, and how many there are."""
+        """The newest messages of some members that fit, the earliest first, and how many there are.
+
+        The first ones ever, or any, if the order is "oldest" or "any".
+        """
         wanted, needle = set(kinds), text.casefold()
         names = {(member["service_id"], member["group_id"]): member["name"] for member in members}
         with self.lock:
@@ -743,7 +747,7 @@ class MessageLibrary:
             found.sort(key=lambda item: message_sort_key(item[1]))
             return [
                 self._payload(archive, message) | {"day": day, "name": names[archive.service_id, archive.group_id]}
-                for archive, message, day in found[-limit:]
+                for archive, message, day in some(found, limit, order)
             ], len(found)
 
     def media_between(

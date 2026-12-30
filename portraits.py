@@ -69,7 +69,7 @@ Fetcher = Callable[..., tuple[bytes, Message]]
 
 def fetch(url: str, *, only_headers: bool = False, timeout: int = 30) -> tuple[bytes, Message]:
     request = Request(
-        url, method="HEAD" if only_headers else "GET", headers={"User-Agent": "Mozilla/5.0 (sakamichimsg)"},
+        url, method="HEAD" if only_headers else "GET", headers={"User-Agent": "Mozilla/5.0"},
     )
     with urlopen(request, timeout=timeout) as response:
         data = response.read(SIZE_LIMIT + 1)

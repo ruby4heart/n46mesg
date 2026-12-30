@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from answering import names
+from answering.glossary import Glossary
 from answering.translating import KEEP_NAMES, STYLE, ArticleTranslator, BlogTranslationSettings, Wording
 from nogizaka_downloader import DownloadError
 from tests.test_site_server import SiteCase
@@ -29,12 +30,23 @@ class NameTests(unittest.TestCase):
         self.assertEqual(names.names_in("賀喜を過ぎて", MORE), [])  # a family name only with さん and the like
         self.assertEqual(names.names_in("今日もお疲れさま", MORE), [])
 
+    def test_nicknames_are_pointed_out_with_the_name(self):
+        found = names.look("かっきーとなぎちゃん、つなぎの服", MORE)
+        self.assertEqual(found.nicknames, {"かっきー": ("賀喜 遥香",), "なぎちゃん": ("井上 和",)})
+        self.assertEqual(found.names, [])  # they are no names that have to be in the translation
+        self.assertIn("かっきー（賀喜遥香）", Wording().rules("かっきーと"))
+        own = Glossary([{"ja": "かっきー", "zh": "柿子", "kind": "nickname"}], ["ミーグリ"])
+        rules = Wording(lambda: own).rules("かっきーとミーグリ")
+        self.assertIn("「かっきー」→「柿子」", rules)
+        self.assertNotIn("賀喜", rules)
+        self.assertNotIn("咪咕力", rules)  # taken out by the user
+
     def test_songs_only_count_between_quotation_marks(self):
         self.assertEqual(names.names_in("歩道橋を渡って「歩道橋」と『Kissのタイミング』を聴いた", MORE), ["歩道橋", "Kissのタイミング"])
         self.assertEqual(names.names_in("Kissのタイミングって難しい", MORE), [])
 
     def test_the_words_of_the_user_come_first(self):
-        self.assertEqual(names.names_in("乃木坂工事中と賀喜遥香", MORE, {"工事中": "施工中"}), ["賀喜遥香"])
+        self.assertEqual(names.names_in("乃木坂工事中と賀喜遥香", MORE, Glossary([{"ja": "工事中", "zh": "施工中"}])), ["賀喜遥香"])
 
     def test_simplified_names_are_put_right_without_asking_again(self):
         found = ["遠藤 さくら", "賀喜", "乃木坂工事中"]
@@ -47,8 +59,8 @@ class NameTests(unittest.TestCase):
 
     def test_what_fans_say(self):
         text = "アンダーライブとミーグリ"
-        self.assertEqual(names.fan_words_in(text, names.names_in(text)), {"ミーグリ": "咪咕力"})
-        rules = Wording(lambda: {"ミーグリ": "线上见面会"}).rules(text)
+        self.assertEqual((names.look(text).names, names.look(text).usual), (["アンダーライブ"], {"ミーグリ": "咪咕力"}))
+        rules = Wording(lambda: Glossary([{"ja": "ミーグリ", "zh": "线上见面会"}])).rules(text)
         self.assertIn("「ミーグリ」→「线上见面会」", rules)
         self.assertNotIn("咪咕力", rules)
 

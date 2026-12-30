@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from http.client import HTTPException
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -25,7 +25,7 @@ from answering.sites import (
     source_of,
     split_server,
 )
-from answering.translating import ArticleTranslator, BlogTranslationSettings
+from answering.translating import MODELS, ArticleTranslator, BlogTranslationSettings, model_now
 
 
 UTC = timezone.utc
@@ -136,16 +136,11 @@ class BlogSettings:
         provider = str(translation_raw.get("provider", "deepseek")).strip().lower()
         if provider not in {"openai", "deepseek", "gemini"}:
             raise BlogRssError("Blog 翻译服务只能是 openai、deepseek 或 gemini")
-        default_model = {
-            "openai": "gpt-5.4-mini",
-            "deepseek": "deepseek-v4-pro",
-            "gemini": "gemini-2.5-flash",
-        }[provider]
         translation = BlogTranslationSettings(
             enabled=bool(translation_raw.get("enabled", True)),
             provider=provider,
             api_key=str(translation_raw.get("api_key", "")).strip(),
-            model=str(translation_raw.get("model", default_model)).strip() or default_model,
+            model=model_now(provider, translation_raw.get("model")),
         )
         return cls(
             enabled=bool(raw.get("enabled", False)),
@@ -197,8 +192,8 @@ class BlogSettings:
 class BlogTranslator(ArticleTranslator):
     """Keeps to the words the user has chosen on this computer."""
 
-    def __init__(self, settings: BlogTranslationSettings) -> None:
-        super().__init__(settings, wording.RULES)
+    def __init__(self, settings: BlogTranslationSettings, ask: Callable[[str, str], str] | None = None) -> None:
+        super().__init__(settings, wording.RULES, ask)
 
 
 def fetch_remote_image(url: str) -> tuple[bytes, str]:
@@ -218,7 +213,7 @@ def _fetch_image(url: str) -> tuple[bytes, str]:
     request = Request(
         normalized,
         headers={
-            "User-Agent": "Mozilla/5.0 (sakamichimsg Blog RSS)",
+            "User-Agent": "Mozilla/5.0",
             "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
         },
     )
@@ -693,7 +688,6 @@ def format_blog_time(value: str) -> str:
 
 def public_providers() -> dict[str, dict[str, str]]:
     return {
-        "openai": {"label": "OpenAI", "defaultModel": "gpt-5.4-mini"},
-        "gemini": {"label": "Gemini", "defaultModel": "gemini-2.5-flash"},
-        "deepseek": {"label": "DeepSeek", "defaultModel": "deepseek-v4-flash"},
+        name: {"label": label, "defaultModel": MODELS[name]}
+        for name, label in (("openai", "OpenAI"), ("gemini", "Gemini"), ("deepseek", "DeepSeek"))
     }

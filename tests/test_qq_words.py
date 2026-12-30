@@ -69,6 +69,14 @@ class WordTests(unittest.TestCase):
     def test_a_name_that_looks_like_a_time(self):
         self.check({"山下周三": ("messages", "山下", "2026-12-23"), "岩本 今天": ("messages", "岩本", "2026-12-25")})
 
+    def test_the_first_ones_or_any(self):
+        wish = lambda text: understand(text, date(2026, 12, 25))
+        for text, order in {"博客 井上 最早": "oldest", "井上 第一篇": "oldest", "博客 随机": "any", "最新 山下": "", "博客 最早 3篇": "oldest"}.items():
+            with self.subTest(text):
+                self.assertEqual(wish(text).order, order)
+        self.assertEqual((wish("博客 井上 拼图").photos, wish("博客 井上 原图").photos, wish("博客 井上").photos), ("sheet", "each", ""))
+        self.assertEqual((wish("博客 井上 拼图").name, wish("译文").what, wish("原图").what), ("井上", "translation", "each"))
+
     def test_around_new_year(self):
         january = date(2027, 1, 2)
         self.check({

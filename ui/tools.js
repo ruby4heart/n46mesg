@@ -122,6 +122,7 @@ const els = {
   apiProvider: document.querySelector("#apiProvider"),
   openaiKey: document.querySelector("#openaiKey"),
   ocrModel: document.querySelector("#ocrModel"),
+  modelChoice: document.querySelector("#modelChoice"),
   ocrImage: document.querySelector("#ocrImage"),
   ocrPrompt: document.querySelector("#ocrPrompt"),
   runOcrBtn: document.querySelector("#runOcrBtn"),
@@ -163,7 +164,7 @@ const DEFAULT_OPENAI_MODEL = "gpt-5.4-mini";
 const AI_PROVIDER_STORAGE = "n46mesg-api-provider";
 const DEEPSEEK_KEY_STORAGE = "n46mesg-deepseek-api-key";
 const DEEPSEEK_MODEL_STORAGE = "n46mesg-deepseek-model";
-const DEFAULT_DEEPSEEK_MODEL = "deepseek-v4-pro";
+const DEFAULT_DEEPSEEK_MODEL = "deepseek-flash";
 const IMPORT_TRANSLATION_PROVIDER_STORAGE = "n46mesg-import-translation-provider";
 const AUTO_TRANSLATE_IMPORTS_STORAGE = "n46mesg-auto-translate-imports";
 const IMPORT_PREVIEW_TEXT_MODE_STORAGE = "n46mesg-import-preview-text-mode";
@@ -176,7 +177,7 @@ const TELEGRAM_CHAT_ID_STORAGE = "n46mesg-telegram-chat-id";
 const MAX_TRANSLATION_MESSAGES = 200;
 const TRANSLATION_BATCH_SIZE = 8;
 const LEGACY_DEFAULT_OPENAI_MODELS = new Set(["gpt-4.1-mini", "gpt-5-mini"]);
-const LEGACY_DEFAULT_DEEPSEEK_MODELS = new Set(["deepseek-v4-flash"]);
+const LEGACY_DEFAULT_DEEPSEEK_MODELS = new Set(["deepseek-chat", "deepseek-reasoner", "deepseek-v4-flash"]);
 const MESSAGE_SERVICES = {
   nogizaka: {
     label: "乃木坂46",
@@ -193,6 +194,7 @@ const AI_PROVIDERS = {
     keyStorage: OPENAI_KEY_STORAGE,
     modelStorage: OPENAI_MODEL_STORAGE,
     defaultModel: DEFAULT_OPENAI_MODEL,
+    models: [[DEFAULT_OPENAI_MODEL, DEFAULT_OPENAI_MODEL]],
     keyPlaceholder: "sk-...",
     actionLabel: "识别并翻译",
     supportsImageOcr: true
@@ -202,6 +204,7 @@ const AI_PROVIDERS = {
     keyStorage: DEEPSEEK_KEY_STORAGE,
     modelStorage: DEEPSEEK_MODEL_STORAGE,
     defaultModel: DEFAULT_DEEPSEEK_MODEL,
+    models: [[DEFAULT_DEEPSEEK_MODEL, `${DEFAULT_DEEPSEEK_MODEL}（快，便宜）`], ["deepseek-v4-pro", "deepseek-v4-pro（更细致，贵几倍）"]],
     keyPlaceholder: "sk-...",
     actionLabel: "翻译原文",
     supportsImageOcr: false
@@ -764,6 +767,7 @@ async function requestTranslationBatch(providerId, credentials, batch) {
             { role: "user", content: retryPrompt }
           ],
           response_format: { type: "json_object" },
+          thinking: { type: "disabled" },
           max_tokens: attempt ? 10000 : 5000,
           stream: false
         })
@@ -1190,12 +1194,22 @@ function getSavedModel(providerId) {
   return savedModel || provider.defaultModel;
 }
 
+/* The models of the service to choose from; another one can be written down. */
+function drawModels(other = false) {
+  const { models } = getActiveProvider();
+  const known = !other && models.some(([model]) => model === els.ocrModel.value);
+  els.modelChoice.replaceChildren(...[...models, ["", "其他模型…"]].map(([value, name]) => h("option", { value }, name)));
+  els.modelChoice.value = known ? els.ocrModel.value : "";
+  els.ocrModel.hidden = known;
+}
+
 function updateProviderFields(showStatus = true) {
   const providerId = getActiveProviderId();
   const provider = getActiveProvider();
   localStorage.setItem(AI_PROVIDER_STORAGE, providerId);
   els.openaiKey.value = "";
   els.ocrModel.value = getSavedModel(providerId);
+  drawModels();
   els.runOcrBtn.textContent = provider.actionLabel;
   if (!showStatus) return;
   if (provider.supportsImageOcr) {
@@ -1394,6 +1408,7 @@ async function runOcrTranslation() {
             { role: "user", content: deepseekPrompt }
           ],
           response_format: { type: "json_object" },
+          thinking: { type: "disabled" },
           max_tokens: 1600,
           stream: false
         })

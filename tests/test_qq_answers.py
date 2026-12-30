@@ -14,6 +14,7 @@ from unittest.mock import patch
 import server
 from answering import answers as qq_answers
 from answering.answers import QqAnswers
+from answering.official import OldBlogs
 from answering.sheets import GAP
 from history import JAPAN
 from nogizaka_downloader import DownloadError, format_timestamp
@@ -35,6 +36,27 @@ def moment(days=0, clock="12:00"):
 
 def day(days=0):
     return f"{datetime.now(JAPAN) - timedelta(days=days):%Y-%m-%d}"
+
+
+def on_the_site(*blogs, total=None):
+    """The list of the official site: a day, a member and a title for each."""
+    rows = [
+        {
+            "code": f"9{index}", "title": title, "name": name, "date": f"{day.replace('-', '/')} 20:00",
+            "link": f"https://www.nogizaka46.com/s/n46/diary/detail/9{day.replace('-', '')}{index}?ima=0000",
+            "text": f"<p>{title}の本文</p><img src='/images/{index}.jpg'>",
+        }
+        for index, (day, name, title) in enumerate(blogs)
+    ]
+    return f"({json.dumps({'count': str(total or len(rows)), 'data': rows})});"
+
+
+def official_page(pages, address):
+    """What the official site answers: one of the pages, or that it has nothing."""
+    found = next((page for part, page in pages.items() if part in address), None)
+    if isinstance(found, Exception):
+        raise found
+    return found or ('({"count": "0", "data": []});' if "nogizaka46" in address else "<html></html>")
 
 
 class Site:
@@ -67,12 +89,20 @@ class AnswerCase(SiteCase):
         self.media = True
         self.receiving = True
         self.goes_on = False
+        self.how = "sheet"
+        self.pages, self.read = {}, []  # of the official blogs
+        self.manager.old_blogs = OldBlogs(self.manager.old_blogs.keep, self.official, self.manager.member_number, pause=0)
         self.robot = QqAnswers(
             library=lambda: self.library, organizer=lambda: self.site, articles=lambda: self.manager,
             schedule=lambda: server.SCHEDULE, upcoming=server.upcoming, write=server.telegram_message_text,
             status=lambda: "正在接收", with_media=lambda: self.media, receiving=lambda: self.receiving,
             folder=self.root / "state" / "qq-files", goes_on=lambda umo: self.goes_on,
+            photos=lambda: self.how, called=lambda: {"なぎぽん": ("井上 和",)},
         )
+
+    def official(self, address):
+        self.read.append(address)
+        return official_page(self.pages, address)
 
     def save(self, group, number, published_at, text="", kind="text", name="山下 美月", zh=""):
         archive = self.root / "downloads" / "nogizaka" / f"group-{group}"
@@ -219,12 +249,13 @@ class ArticleTests(AnswerCase):
         super().setUp()
         self.feeds["nogizaka:blog"] += [article(3, member="井上和", title="雪", days=1, images=6)]
         self.manager.check(self.manager.settings())
-        self.missing = set()
+        self.missing, self.shown = set(), []
         picture = patch.object(self.manager, "picture", self.picture)
         picture.start()
         self.addCleanup(picture.stop)
 
-    def picture(self, _, index, **__):
+    def picture(self, _, index, **size):
+        self.shown.append(size)
         if index in self.missing:
             raise DownloadError("no connection")
         return photo(COLOURS[index], (30, 40)), "image/png"
@@ -233,7 +264,12 @@ class ArticleTests(AnswerCase):
         """How many photos are on each picture."""
         from PIL import Image
 
-        return [round((Image.open(part["path"]).height + GAP) / (40 + GAP)) for part in parts if part["kind"] == "photo"]
+        found = []
+        for part in parts:
+            if part["kind"] == "photo":
+                with Image.open(part["path"]) as picture:
+                    found.append(round((picture.height + GAP) / (40 + GAP)))
+        return found
 
     def days_of(self, *numbers):
         return [self.manager.detail(f"blog-{number}")["day"] for number in numbers]
@@ -327,9 +363,104 @@ class ArticleTests(AnswerCase):
     def test_one_member(self):
         self.assertIn("井上和", self.text("博客 井上 2篇"))
         self.assertNotIn("久保", self.text("博客 井上 2篇"))
-        self.assertIn("没有“山田”的博客", self.text("博客 山田"))
-        self.assertIn("没有“久保”的博客", self.text("博客 久保 2001-01-01"))
+        self.assertIn("没有找到叫“山田”的成员", self.text("博客 山田"))
+        self.assertIn("没有“久保史緒里”的博客", self.text("博客 久保 2001-01-01"))
         self.assertIn("井上和", self.text("井上"))  # no messages of this member, but blogs
+        for name in ("井上 和", "いのうえ", "inoue", "なぎぽん", "和"):
+            self.assertIn("井上和", self.text(f"博客 {name}").partition("】")[0], name)
+
+    def test_photos_one_by_one(self):
+        self.how = "each"
+        whole = self.ask("博客 井上")
+        self.assertEqual(self.kinds(whole), ["text"] * 2 + ["photo"] * 3)
+        self.assertEqual([part["text"] for part in whole[2:4]], ["", ""])
+        self.assertEqual(whole[-1]["text"], "还有 3 张照片，发送“/46 更多”接着看")
+        self.assertEqual({call["original"] for call in self.shown}, {True})
+        self.assertEqual(self.kinds(self.ask("更多")), ["photo"] * 3)
+        self.assertIn("没有更多", self.text("更多"))
+        self.goes_on = True
+        whole = self.ask("博客 井上")
+        self.assertEqual(self.kinds(whole), ["text"] * 2 + ["photo"] * 6)
+        self.assertEqual([bool(part.get("after")) for part in whole], [False] * 5 + [True] * 3)
+        self.assertEqual(self.kinds(self.robot.new_article("blog-3")), ["text"] * 2 + ["photo"] * 6)
+
+    @unittest.skipUnless(WITH_PILLOW, "needs Pillow")
+    def test_the_other_way_for_once(self):
+        self.assertIn("先看一篇博客", self.text("原图"))
+        self.how = "each"
+        self.assertEqual(self.tall(self.ask("博客 井上 拼图")), [2, 2, 2])
+        self.assertEqual(self.kinds(self.ask("原图")), ["photo"] * 5)
+        self.assertEqual(self.kinds(self.ask("更多")), ["photo"])
+        self.assertEqual(self.tall(self.ask("拼图")), [2, 1, 1, 1, 1])
+        self.assertEqual({tuple(call) for call in self.shown}, {("reading",), ("original",)})
+
+    def test_many_photos_offer_to_put_them_together(self):
+        self.how = "each"
+        article = self.manager.detail
+        with patch.object(self.manager, "detail", lambda number: article(number) | {"pictures": 12}):
+            self.missing = set(range(6, 12))
+            self.assertIn("，或发送“/46 拼图”拼在一起看", self.ask("博客 井上")[-1]["text"])
+
+    # -- blogs that are not here -------------------------------------------------
+
+    def test_a_blog_of_years_ago(self):
+        self.pages["ct="] = on_the_site(("2024-05-20", "井上 和", "五月の空"), ("2023-02-01", "井上 和", "はじめまして"))
+        self.how = "each"
+        found = self.ask("博客 井上 2024年5月")
+        self.assertIn("五月の空の本文", found[0]["text"])
+        self.assertEqual(self.kinds(found), ["text", "text", "photo"])
+        self.assertEqual(found[1]["text"], "【译文】中文标题\n\n中文正文")
+        self.assertEqual(self.manager.detail(self.robot._talk(GROUP)["last"])["day"], "2024-05-20")
+        self.assertIn("はじめまして", self.text("博客 井上 最早"))
+        self.assertIn("はじめまして", self.text("博客 和 搜索 はじめまして 2023年"))
+        self.assertEqual(len(self.read), 1)  # everything of this member is here now
+        self.assertEqual(self.announced, [["blog-3"]])  # nobody is told of old ones
+        self.assertIn("本文", self.text("博客 井上 随机"))
+
+    def test_a_day_nobody_was_named_for(self):
+        self.pages["st=0"] = on_the_site(("2024-05-22", "井上 和", "後"), ("2024-05-20", "川﨑 桜", "前"), total=2)
+        listed = self.text("博客 2024-05")
+        self.assertIn("2 篇", listed)
+        self.assertIn("5/22 井上 和 · 後".replace("5/22", "2024/5/22"), listed)
+        self.assertTrue([address for address in self.read if "dy=202405" in address], self.read)
+
+    def test_what_the_site_does_not_have(self):
+        self.assertIn("白石麻衣的博客已经从官网撤下，只有已经存下的".replace("白石麻衣", "白石 麻衣"), self.text("博客 白石麻衣"))
+        self.pages["ct="] = OSError("no connection")
+        self.assertIn("官网现在读不到", self.text("博客 川崎樱 2024年"))
+        self.assertIn("井上和", self.text("博客 井上"))  # and what is here is still sent
+
+    def test_the_translation_comes_behind(self):
+        self.pages["ct="] = on_the_site(("2024-05-20", "井上 和", "五月の空"))
+        begun, go_on, translate = threading.Event(), threading.Event(), self.manager.translate
+
+        def slowly(entry_id):
+            begun.set()
+            go_on.wait(10)
+            translate(entry_id)
+
+        with patch.object(self.manager, "translate", slowly):
+            found = self.robot.answer(GROUP, "博客 井上 2024年5月", follows=True)
+            self.assertEqual(self.kinds(found), ["text", "photo", "then"])
+            self.assertTrue(begun.wait(5))
+            self.assertNotIn("译文", found[0]["text"])
+            go_on.set()
+            self.assertEqual([part["text"] for part in self.robot.answer(GROUP, found[-1]["text"])], ["【译文】中文标题\n\n中文正文"])
+        # Somebody who does not ask by himself is told how to.
+        self.pages["ct="] = on_the_site(("2024-06-20", "川﨑 桜", "六月の空"))
+        with patch.object(self.manager, "translate", lambda entry_id: time.sleep(0.3)), patch.object(qq_answers, "WAIT_SECONDS", 0.05):
+            self.assertIn("过一会儿发送“/46 译文”", self.text("博客 川崎樱 2024年6月"))
+            for thread in list(self.robot.translating.values()):
+                thread.join(5)
+        with patch.object(self.manager, "translate", side_effect=DownloadError("余额不足")):
+            self.assertIn("没能翻译：余额不足", self.text("译文"))
+        self.assertEqual(self.ask("译文")[0]["text"], "【译文】中文标题\n\n中文正文")
+
+    def test_without_a_translation(self):
+        self.pages["ct="] = on_the_site(("2024-05-20", "井上 和", "五月の空"))
+        with patch.object(self.manager, "translates", lambda entry_id: False):
+            self.assertNotIn("译文", self.text("博客 井上 2024年5月"))
+            self.assertIn("没有译文", self.text("译文"))
 
     def test_without_pictures(self):
         self.media = False

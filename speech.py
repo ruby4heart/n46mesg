@@ -218,7 +218,7 @@ class SpeechKit:
         raise problem
 
     def _read_on(self, part: Part, target: Path, have: int, before: int) -> bool:
-        headers = {"User-Agent": "sakamichimsg"} | ({"Range": f"bytes={have}-"} if have else {})
+        headers = {"User-Agent": "Mozilla/5.0"} | ({"Range": f"bytes={have}-"} if have else {})
         with self.open(Request(part.url, headers=headers), timeout=60) as response:
             start = have if response.status == 206 else 0
             self.done = before + start

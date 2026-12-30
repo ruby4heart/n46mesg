@@ -9,8 +9,34 @@ let kanji = {};
 
 /* The same for every way to write a name, see names.py. */
 const plainName = (text) => [...String(text).replace(/\s/g, "").toLowerCase()].map((letter) => kanji[letter] || letter).join("");
-const nameMatches = (member, needle) =>
-  plainName(member.name).includes(needle) || plainName(member.roman || "").includes(needle);
+const nameMatches = (member, typed) => {
+  const needle = plainName(typed);
+  return plainName(member.name).includes(needle) || plainName(member.roman || "").includes(needle) || calledSo(member.name, typed) > 0;
+};
+
+/* What each member is called as well: かっきー, kakki, jsh.  See people.py, which makes this list
+   and writes the words the same way. */
+let nicknames = {};
+
+const plainWord = (text) => {
+  const plain = plainName(String(text).normalize("NFKC")).replace(/[ー〜～~・.·'’"\-_]/g, "")
+    .replace(/[ァ-ヶ]/g, (letter) => String.fromCharCode(letter.charCodeAt(0) - 0x60));
+  return /^[\x20-\x7e]*$/.test(plain) ? plain.replace(/ou|oo|uu/g, (pair) => pair[0]) : plain;
+};
+
+/* 2 if a member is called exactly this, 1 if it is how one of the words begins. */
+function calledSo(name, typed) {
+  const wanted = plainWord(typed);
+  if (!wanted) return 0;
+  const words = nicknames[String(name).replace(/\s/g, "")] || [];
+  if (words.includes(wanted)) return 2;
+  const enough = /^[\x20-\x7e]*$/.test(wanted) ? 3 : 2;
+  return Number(wanted.length >= enough && words.some((word) => word.startsWith(wanted)));
+}
+
+async function learnNicknames() {
+  nicknames = (await localApi("/api/known-as")).members;
+}
 
 /* "2025-9-12", "9月12日", "9/12", "2025年9月", "昨天" */
 function parseDay(text) {
@@ -66,7 +92,7 @@ function finderPlaces() {
 const SETTING_WORDS = {
   外观: "深色 夜间 主题 waiguan shense dark", 开屏画面: "启动 kaiping", 你的昵称: "名字 称呼 nicheng mingzi",
   保存位置: "数据 文件夹 硬盘 c盘 baocun weizhi", 存出的照片: "图片 文件夹 tupian", 备份到一个文件: "恢复 搬家 beifen huifu",
-  "昵称、应援词、口头禅": "固定译法 用词 术语 yifa", 有新内容时提醒: "通知 tongzhi tixing", 勿扰时段: "免打扰 wurao", 翻译服务: "fanyi deepseek openai", "API Key": "密钥 miyao",
+  翻译词典: "固定译法 昵称 爱称 歌曲 节目 用词 术语 yifa cidian", 有新内容时提醒: "通知 tongzhi tixing", 勿扰时段: "免打扰 wurao", 翻译服务: "fanyi deepseek openai", "API Key": "密钥 miyao",
   成员消息: "接收 jieshou", 开机后在后台接收: "自启动 kaiji qidong", 自动保持登录: "登录 denglu", 把语音和视频写成日文: "字幕 听写 zimu"
 };
 
@@ -170,7 +196,7 @@ function finderGroups(text) {
   const day = parseDay(text);
   return [
     ["日期", day ? [finderDay(day)] : []],
-    ["成员", members.filter((member) => nameMatches(member, needle)).slice(0, FINDER_MEMBERS).map(finderMember)],
+    ["成员", members.filter((member) => nameMatches(member, text)).sort((a, b) => calledSo(b.name, text) - calledSo(a.name, text)).slice(0, FINDER_MEMBERS).map(finderMember)],
     ["去哪里", finderPlaces().filter(({ label, words }) =>
       plainName(label).includes(needle) || (needle.length > 1 && words.split(" ").some((word) => word.startsWith(needle)))).slice(0, 4)],
     ["设置", finderSettings(needle).slice(0, 4)]
@@ -253,6 +279,7 @@ function openFinder() {
 
 function connectFinder() {
   void localApi("/ui/kanji.json").then((table) => { kanji = table; }).catch(() => {});
+  void learnNicknames().catch(() => {});
   $("openFinder").addEventListener("click", openFinder);
   $("finderInput").addEventListener("input", () => void runFinder());
   $("finder").addEventListener("mousedown", (event) => { if (event.target === $("finder")) $("finder").close(); });

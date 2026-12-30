@@ -427,7 +427,7 @@ class ServiceTests(ServiceCase):
             metadata = archive.read(f"{qq_bot.PLUGIN_NAME}/metadata.yaml").decode()
             code = archive.read(f"{qq_bot.PLUGIN_NAME}/main.py").decode()
         own = {name for name in names if "/answering/" not in name}  # the rest is in tests/test_qq_copy.py
-        files = ("main.py", "link.py", "copies.py", "reading.py", "metadata.yaml", "_conf_schema.json")
+        files = ("main.py", "link.py", "copies.py", "reading.py", "others.py", "metadata.yaml", "_conf_schema.json")
         self.assertEqual(own, {f"{qq_bot.PLUGIN_NAME}/{name}" for name in files})
         self.assertIn(f"name: {qq_bot.PLUGIN_NAME}", metadata.splitlines())
         version = code.split('VERSION = "')[1].split('"')[0]

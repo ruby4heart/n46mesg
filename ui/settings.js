@@ -311,9 +311,13 @@ function drawTranslation() {
   const ready = Boolean(saved.api_key_configured);
   $("translateMessages").checked = ready && saved.enabled;
   $("translateMessages").disabled = !ready;
-  $("translateChoices").hidden = $("wordGroup").hidden = !ready;
+  $("translateChoices").hidden = !ready;
   $("forgetKeyBtn").disabled = !ready && !localStorage.getItem(getActiveProvider().keyStorage);
   const same = saved.provider === getActiveProviderId();
+  if (ready && same && saved.model && document.activeElement !== els.ocrModel && els.modelChoice.value) {
+    els.ocrModel.value = saved.model;
+    drawModels();
+  }
   els.openaiKey.placeholder = ready && same ? "已保存，留空就不改" : "sk-...";
 }
 
@@ -678,12 +682,23 @@ function connectSettings() {
   els.openaiKey.addEventListener("keydown", (event) => { if (event.key === "Enter") $("saveKeyBtn").click(); });
   on("translateMessages", (event) => void saveTranslation({ enabled: event.target.checked })
     .catch((error) => { toast(error.message, "error"); drawTranslation(); }), "change");
+  on("modelChoice", (event) => {
+    if (!event.target.value) {
+      drawModels(true);
+      els.ocrModel.select();
+      return;
+    }
+    els.ocrModel.value = event.target.value;
+    els.ocrModel.hidden = true;
+    els.ocrModel.dispatchEvent(new Event("change"));
+  }, "change");
   els.ocrModel.addEventListener("change", () => {
+    localStorage.setItem(getActiveProvider().modelStorage, els.ocrModel.value.trim() || getActiveProvider().defaultModel);
     if (!app.watch?.settings?.translation?.api_key_configured) return;
     void saveTranslation({ enabled: $("translateMessages").checked }).then(() => toast("已保存")).catch((error) => toast(error.message, "error"));
   });
   on("forgetKeyBtn", () => void forgetTranslation());
-  $("wordForm").replaceChildren(wordFields("添加").row);
+  on("wordOpen", () => void openGlossary().catch((error) => toast(error.message, "error")));
 
   on("forwardTo", (event) => { if (event.target.dataset.to) showForward(event.target.dataset.to); });
   $("telegramBotToken").value = localStorage.getItem(TELEGRAM_BOT_TOKEN_STORAGE) || "";

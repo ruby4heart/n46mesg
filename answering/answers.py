@@ -3,9 +3,12 @@
 An official robot may reply to one message only a few times, so several
 messages become one text with the pictures behind it, and what does not fit
 waits until somebody asks for "更多".  A blog always goes out as a whole, with
-its translation and all photos: if there are too many photos, several of them
-share one picture, and where the robot may speak without being asked, it goes on
-after the last reply.
+its translation and all photos: each photo in its original size, or, if the user
+wants that, several of them on one picture.  Where the robot may speak without
+being asked, it goes on after the last reply.
+
+A blog that is not here is looked up on the official site, whatever year it is
+from.  Its translation is only made then, and comes behind it.
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable, Mapping
 
 from .basics import (
     COMMAND,
@@ -36,6 +39,7 @@ from .basics import (
     message_parts,
     plain_name,
 )
+from .people import current, meant, member_of
 from .sheets import readable, shared_out, sheet
 from .words import KINDS, Wish, in_words, understand
 
@@ -51,7 +55,12 @@ MEDIA_SECONDS = 20  # the plugin waits 45 s for an answer
 SITE_SECONDS = 15
 ASK_AGAIN_SECONDS = 60 * 60
 ARTICLE_LENGTH = 700  # of official news that nobody has asked for
-NEW_PHOTOS = 4  # messages with photos behind such an article
+NEW_PHOTOS = 4  # pictures with several photos behind such an article
+MOST_LOOKED_UP = 4  # members at once on the official site
+FEED_DAYS = 2  # for so long a feed certainly has everything
+TRANSLATION_SECONDS = 38  # for one that comes behind the blog
+WAIT_SECONDS = 14  # for one that comes together with it
+LOOK_UP_SECONDS = 22  # on the official site
 NEW_SECONDS = 60  # to fetch them, as nobody is waiting
 NEW_KEEP_SECONDS = 3 * 24 * 60 * 60  # a chat may get them later, for example after the night
 Part = dict[str, Any]
@@ -97,6 +106,11 @@ def _text(text: str) -> list[Part]:
     return message_parts(text, None, "text")
 
 
+def translated_parts(article: dict[str, Any]) -> list[Part]:
+    """Only the translation, for a blog that has been sent already."""
+    return blog_parts(article)[len(blog_parts(article | {"translation": ""})):]
+
+
 def ask_again(member: str) -> str:
     """How to get a new article as a whole."""
     return f"发送“{COMMAND} {f'博客 {member}' if member else '新闻'}”"
@@ -111,6 +125,11 @@ def _packed(photos: list[Fetch], places: int) -> list[Part]:
     if len(parts) < len(photos):
         parts[0]["text"] = f"{len(photos)} 张照片，按顺序拼成 {len(parts)} 张图"
     return parts
+
+
+def _arranged(photos: list[Fetch], places: int, how: str) -> list[Part]:
+    """The photos of an article, one by one or several on one picture."""
+    return _packed(photos, places) if how == "sheet" else _packed(photos, len(photos))
 
 
 def _with_media(text: str, kind: str, fetch: Fetch) -> list[Part]:
@@ -140,6 +159,8 @@ class QqAnswers:
         folder: Path,
         available: Callable[[dict[str, Any]], bool] = lambda item: True,
         goes_on: Callable[[str], bool] = lambda umo: False,
+        photos: Callable[[], str] = lambda: "each",
+        called: Callable[[], Mapping[str, Iterable[str]]] = dict,
     ) -> None:
         self.library = library
         self.organizer = organizer
@@ -153,9 +174,13 @@ class QqAnswers:
         self.folder = folder  # for pictures that are not kept on this computer
         self.available = available  # whether the file of a message can be had at all
         self.goes_on = goes_on  # whether the robot may speak to a chat without being asked
+        self.photos = photos  # whether photos of blogs come one by one ("each") or as a "sheet"
+        self.called = called  # the nicknames the user has added
         self.lock = threading.Lock()
         self.talks: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self.asked: dict[tuple[str, int, str], float] = {}
+        self.translating: dict[str, threading.Thread] = {}
+        self.untranslated: dict[str, str] = {}  # why it did not work
 
     # -- what was said before ----------------------------------------------
 
@@ -163,7 +188,7 @@ class QqAnswers:
         with self.lock:
             talk = self.talks.pop(umo, None)
             if talk is None or time.monotonic() - talk["at"] > KEEP_SECONDS:
-                talk = {"rest": [], "most": 0, "articles": []}
+                talk = {"rest": [], "most": 0, "articles": [], "last": ""}
             self.talks[umo] = talk | {"at": time.monotonic()}
             while len(self.talks) > KEEP_CHATS:
                 self.talks.popitem(last=False)
@@ -190,11 +215,14 @@ class QqAnswers:
         now, after = [part for part in now if "after" not in part], [part for part in now if "after" in part]
         if talk["rest"] or missed:
             hint = f"还有{self._how_much(talk['rest'])}，发送“{COMMAND} 更多”接着看" if talk["rest"] else ""
+            if len(talk["rest"]) > fits and all(len(part.get("photos", ())) == 1 for part in talk["rest"]):
+                hint += f"，或发送“{COMMAND} 拼图”拼在一起看"
             if after:
                 hint = f"还有{self._how_much(talk['rest'])}，会接着发。没有收全时，发送“{COMMAND} 更多”"
             if missed:
                 hint = f"有 {len(missed)} 张照片没有取到，{hint or f'发送“{COMMAND} 更多”再试一次'}"
-                talk["rest"] = [*_packed(missed, fits), *talk["rest"]]
+                several = any(len(part.get("photos", ())) > 1 for part in parts)
+                talk["rest"] = [*_arranged(missed, fits, "sheet" if several else "each"), *talk["rest"]]
             if len(now) < fits:
                 now.append(_text(hint)[0])
             else:
@@ -280,10 +308,11 @@ class QqAnswers:
 
     # -- commands ----------------------------------------------------------
 
-    def answer(self, umo: str, text: str) -> list[Part]:
+    def answer(self, umo: str, text: str, follows: bool = False) -> list[Part]:
+        """What to send.  Whoever "follows" may get a part "then": the next command, to be asked by itself."""
         try:
             wish = understand(text, self._today())
-            return self._answer(umo, wish)
+            return self._answer(umo, wish, follows)
         except DownloadError as exc:
             return _text(str(exc))
         finally:
@@ -293,11 +322,11 @@ class QqAnswers:
     def _today() -> date:
         return date.fromisoformat(japan_day(format_timestamp(datetime.now(timezone.utc))))
 
-    def _answer(self, umo: str, wish: Wish) -> list[Part]:
+    def _answer(self, umo: str, wish: Wish, follows: bool) -> list[Part]:
         if wish.what in KINDS or wish.what == "messages":
             return self._messages(umo, wish)
         if wish.what in {"blog", "news"}:
-            return self._articles(umo, wish)
+            return self._articles(umo, wish, follows)
         if wish.what == "schedule":
             return self._dates(umo, wish)
         if wish.what == "more":
@@ -307,7 +336,11 @@ class QqAnswers:
             known = self._talk(umo)["articles"]
             if not 0 < wish.number <= len(known):
                 return _text(f"先发送“{COMMAND} 博客 今天”或“{COMMAND} 新闻”，再用“第 2 篇”选一篇看。")
-            return self._whole_article(umo, known[wish.number - 1])
+            return self._whole_article(umo, known[wish.number - 1], wish.photos, follows)
+        if wish.what in {"each", "sheet"}:
+            return self._photos_again(umo, wish.what)
+        if wish.what == "translation":
+            return self._translation(umo)
         if wish.what == "years":
             return self._years(umo)
         if wish.what == "members":
@@ -317,8 +350,8 @@ class QqAnswers:
         if wish.name:  # only a name
             if self._matching(wish.name):
                 return self._messages(umo, wish)
-            if self.articles().chosen("blog", author=wish.name):
-                return self._articles(umo, Wish("blog", wish.name))
+            if self._authors(wish.name):
+                return self._articles(umo, Wish("blog", wish.name), follows)
             return _text(f"没有看懂“{wish.name}”。\n\n{self._help()}")
         return _text(self._help())
 
@@ -326,8 +359,13 @@ class QqAnswers:
         return [member for member in self.library().overview({})["members"] if member["latest"]]
 
     def _matching(self, name: str) -> list[dict[str, Any]]:
-        wanted = plain_name(name)
-        return [member for member in self._members() if wanted in plain_name(member["name"])]
+        members = self._members()
+        found = set(meant(name, (member["name"] for member in members), self.called()))
+        return [member for member in members if member["name"] in found]
+
+    def _authors(self, name: str) -> list[str]:
+        """Whose blogs are meant; not only of members, the staff also writes some."""
+        return member_of(name, self.called()) or meant(name, self.articles().names(), self.called())
 
     def _names(self) -> str:
         lines = []
@@ -348,11 +386,15 @@ class QqAnswers:
             f"{COMMAND} 照片 昨天（也可以是视频、语音）",
             f"{COMMAND} 博客 今天",
             f"{COMMAND} 博客 {name} 3篇",
+            f"{COMMAND} 博客 {name} 2024年5月（官网上有的都能查）",
+            f"{COMMAND} 博客 {name} 最早（也可以是随机）",
             f"{COMMAND} 新闻 本周",
             f"{COMMAND} 日程 明天",
             f"{COMMAND} 搜索 圣诞",
             "",
+            "名字可以写姓、名、爱称、读音或拼音首字母，也可以写“5期”“日向坂”",
             "时间可以写：今天、昨天、24号、12-24、2025-12-24、周三、3天、本周、上个月、12-20到12-24（日本时间）",
+            "看过一篇博客后：译文、原图、拼图",
             "其他：更多、那年今天、成员、状态、订阅",
         ))
 
@@ -370,8 +412,8 @@ class QqAnswers:
         note = self._ask_site(wish, members) if wish.first and wish.first == wish.last else ""
         several = wish.first or wish.needle
         found, total = self.library().chosen(
-            members, wish.first, wish.last, kinds=wish.kinds, text=wish.needle,
-            limit=min(wish.count, MOST_MESSAGES) or (MOST_MESSAGES if several else 1),
+            members, wish.first, wish.last, kinds=wish.kinds, text=wish.needle, order=wish.order,
+            limit=min(wish.count, MOST_MESSAGES) or (MOST_MESSAGES if several and not wish.order else 1),
         )
         who = members[0]["name"] if wish.name and len({member["name"] for member in members}) == 1 else ""
         what = KINDS.get(wish.what, "消息")
@@ -381,9 +423,10 @@ class QqAnswers:
         if len(found) == 1 or wish.kinds:
             parts = [part for item in found for part in self._one(item)]
         else:
-            head = [who, when, f"“{wish.needle}”" if wish.needle else "", f"{total} 条" if several else f"最新 {len(found)} 条"]
+            which = {"oldest": "最早", "any": "随机"}.get(wish.order, "最新")
+            head = [who, when, f"“{wish.needle}”" if wish.needle else "", f"{total} 条" if several else f"{which} {len(found)} 条"]
             if several and total > len(found):
-                head.append(f"这里是最新的 {len(found)} 条")
+                head.append(f"这里是{which}的 {len(found)} 条")
             parts = self._several(" · ".join(filter(None, head)), found, today, names=not who)
         if note:
             parts[0] = parts[0] | {"text": f"{parts[0]['text']}\n\n{note}".strip()}  # never a video or voice
@@ -491,35 +534,64 @@ class QqAnswers:
 
     # -- blogs and news ----------------------------------------------------
 
-    def _articles(self, umo: str, wish: Wish) -> list[Part]:
+    def _articles(self, umo: str, wish: Wish, follows: bool) -> list[Part]:
         today, blog = self._today(), wish.what == "blog"
         when = in_words(wish.first, wish.last, today)
         if wish.first > f"{today}":
             return _text(f"{when}还没有到。")
-        found = self.articles().chosen(
-            wish.what, author=wish.name if blog else "", query=wish.needle or ("" if blog else wish.name),
-            first=wish.first, last=wish.last,
-            limit=min(wish.count, MOST_ARTICLES) or (MOST_ARTICLES if wish.first or wish.needle else 1 if blog else 8),
-        )
+        authors = self._authors(wish.name) if blog and wish.name else None
+        if authors == []:
+            return _text(f"没有找到叫“{wish.name}”的成员。")
+
+        def chosen() -> list[dict[str, Any]]:
+            return self.articles().chosen(
+                wish.what, authors=authors, query=wish.needle or ("" if blog else wish.name),
+                first=wish.first, last=wish.last, order=wish.order,
+                limit=min(wish.count, MOST_ARTICLES)
+                or (1 if wish.order else MOST_ARTICLES if wish.first or wish.needle else 1 if blog else 8),
+            )
+
+        # A plugin before 2.0 does not wait for longer than 45 s for everything together.
+        note = self._look_up(wish, authors, chosen, LOOK_UP_SECONDS if follows else LOOK_UP_SECONDS / 2) if blog else ""
+        found = chosen()
+        who = "".join(authors[0].split()) if authors and len(authors) == 1 else wish.name
         if not found:
             what = "博客" if blog else "新闻"
             if not (wish.name or wish.first or wish.needle):
                 return _text(f"电脑上还没有接收到{what}。")
-            about = f"“{wish.needle or wish.name}”的" if wish.needle or wish.name else ""
-            return _text(f"{when or '最近'}没有{'关于' if about and not blog else ''}{about}{what}。")
+            about = f"“{wish.needle or who}”的" if wish.needle or who else ""
+            return _text("\n".join(filter(None, (
+                f"{when or '最近'}没有{'关于' if about and not blog else ''}{about}{what}。", f"（{note}）" if note else "",
+            ))))
+        if "撤下" in note or not (wish.first or wish.order or wish.needle):
+            note = ""  # some of it is here, and a feed has the newest ones
         if len(found) == 1 and (blog or wish.count or wish.first):
-            return self._whole_article(umo, found[0]["entry_id"])
-        head = " · ".join(filter(None, ("博客" if blog else "官方新闻", wish.needle or wish.name, when, f"{len(found)} 篇" if blog else "")))
+            return self._whole_article(umo, found[0]["entry_id"], wish.photos, follows)
+        head = " · ".join(filter(None, ("博客" if blog else "官方新闻", wish.needle or who, when, f"{len(found)} 篇" if blog else "")))
         lines = []
         for number, item in enumerate(found, 1):
             title = item["title_zh"] or item["title"]
             one_day = blog and wish.first and wish.first == wish.last
             day = japan_clock(item["published_at"]) if one_day else _short_day(item["day"], today)
-            who = item["member_name"] if blog else SERVICES[item["service"]][:-2]
-            lines.append(f"{number}. {day} {who} · {title if len(title) <= 50 else title[:49] + '…'}")
-        answer = self._give(umo, self._list(head, lines, f"看全文：发送“{COMMAND} 第1篇”"), most=1)
+            author = item["member_name"] if blog else SERVICES[item["service"]][:-2]
+            lines.append(f"{number}. {day} {author} · {title if len(title) <= 50 else title[:49] + '…'}")
+        tail = "\n".join(filter(None, (f"（{note}）" if note else "", f"看全文：发送“{COMMAND} 第1篇”")))
+        answer = self._give(umo, self._list(head, lines, tail), most=1)
         self._talk(umo)["articles"] = [item["entry_id"] for item in found]
         return answer
+
+    def _look_up(
+        self, wish: Wish, authors: list[str] | None, chosen: Callable[[], list[dict[str, Any]]], seconds: float
+    ) -> str:
+        """Have the official site asked for what a feed does not have; says what went wrong."""
+        members = current(authors) or authors[:MOST_LOOKED_UP] if authors else []
+        enough = 0 if wish.needle else wish.count or 1
+        if 0 < len(members) <= MOST_LOOKED_UP:
+            return self.articles().look_up(members, wish.first, wish.last, order=wish.order, count=enough, seconds=seconds)
+        lately = f"{self._today() - timedelta(days=FEED_DAYS)}"
+        if (not wish.first or wish.first >= lately) and chosen():
+            return ""
+        return self.articles().look_up([], wish.first or lately, wish.last or f"{self._today()}", seconds=seconds)
 
     @staticmethod
     def _list(head: str, lines: list[str], tail: str = "") -> list[Part]:
@@ -529,26 +601,92 @@ class QqAnswers:
             for part in _text("\n".join([head, *page, *(["", tail] if tail else [])]))
         ]
 
-    def _whole_article(self, umo: str, entry_id: str) -> list[Part]:
-        manager = self.articles()
+    def _whole_article(self, umo: str, entry_id: str, how: str = "", follows: bool = False) -> list[Part]:
+        manager, how = self.articles(), how or self.photos()
+        self._talk(umo)["last"] = entry_id
         article = manager.detail(entry_id)
+        blog = article["kind"] == "blog"
+        waits = blog and not article["translation"] and self._translate(article)
+        if waits and not follows:
+            self.translating[entry_id].join(WAIT_SECONDS)
+            article = manager.detail(entry_id)
         when = f"🕒 {_short_day(article['day'], self._today())} {japan_clock(article['published_at'])}"
-        parts = blog_parts(article, when) if article["kind"] == "blog" else _text(article_text(article, when=when))
-        whole = self.goes_on(umo)
+        parts = blog_parts(article, when) if blog else _text(article_text(article, when=when))
+        waits = waits and not article["translation"]
+        if waits and not follows:
+            parts += _text(f"译文还在翻译，过一会儿发送“{COMMAND} 译文”")
+        whole, fits = self.goes_on(umo), self._fits(umo) - (1 if waits and follows else 0)
         if self.with_media():
-            fits = self._fits(umo)
             left = fits - len(parts) if whole else fits - len(parts) % fits
             # Rather behind the last reply than all on one picture.
-            parts += _packed(self._photos(article), NEW_PHOTOS if whole and left < 2 else left)
+            parts += _arranged(self._photos(article, how), NEW_PHOTOS if whole and left < 2 else left, how)
         elif article["pictures"]:
             parts += _text(ONLY_ON_COMPUTER.format(article["pictures"]))
-        return self._give(umo, parts, whole=whole)
+        answer = self._give(umo, parts, most=fits if waits and follows else 0, whole=whole)
+        if waits and follows:
+            self._talk(umo)["most"] = 0  # what is left comes as an answer to something else
+            answer.append({"kind": "then", "text": "译文", "path": ""})
+        return answer
 
-    def _photos(self, article: dict[str, Any]) -> list[Fetch]:
+    def _photos(self, article: dict[str, Any], how: str) -> list[Fetch]:
         picture = self.articles().picture
-        return [
-            lambda index=index: picture(article["entry_id"], index, reading=True) for index in range(article["pictures"])
-        ]
+        size = {"reading": True} if how == "sheet" else {"original": True}
+        return [lambda index=index: picture(article["entry_id"], index, **size) for index in range(article["pictures"])]
+
+    def _last_article(self, umo: str) -> dict[str, Any]:
+        if not (entry_id := self._talk(umo)["last"]):
+            raise DownloadError(f"先看一篇博客，例如“{COMMAND} 博客”，再发这个指令。")
+        return self.articles().detail(entry_id)
+
+    def _photos_again(self, umo: str, how: str) -> list[Part]:
+        """Those of the last article, put another way."""
+        article = self._last_article(umo)
+        if not article["pictures"]:
+            return _text("这篇没有照片。")
+        if not self.with_media():
+            return _text(ONLY_ON_COMPUTER.format(article["pictures"]))
+        return self._give(umo, _arranged(self._photos(article, how), self._fits(umo), how), whole=self.goes_on(umo))
+
+    # -- translations of blogs that were not here before ----------------------------
+
+    def _translate(self, article: dict[str, Any]) -> bool:
+        """Begin with it in the background; False if there will not be any."""
+        manager, entry_id = self.articles(), article["entry_id"]
+        if not article["body"].strip() or not manager.translates(entry_id):
+            return False
+
+        def work() -> None:
+            try:
+                manager.translate(entry_id)
+                self.untranslated.pop(entry_id, None)
+            except Exception as exc:  # it is asked for once more with the next command
+                print(f"没能翻译这篇博客：{exc}")
+                self.untranslated[entry_id] = str(exc) or type(exc).__name__
+
+        with self.lock:
+            self.translating = {name: thread for name, thread in self.translating.items() if thread.is_alive()}
+            if entry_id not in self.translating:
+                self.translating[entry_id] = threading.Thread(target=work, name="qq-translation", daemon=True)
+                self.translating[entry_id].start()
+        return True
+
+    def _translation(self, umo: str) -> list[Part]:
+        article = self._last_article(umo)
+        if not article["translation"]:
+            if not self._translate(article):
+                return _text("没有译文：还没有填翻译服务的 API Key，或者没有打开博客的翻译。")
+            self.translating[article["entry_id"]].join(TRANSLATION_SECONDS)
+            article = self._last_article(umo)
+        if not article["translation"]:
+            if trouble := self.untranslated.pop(article["entry_id"], ""):
+                return _text(f"没能翻译：{trouble[:200]}\n发送“{COMMAND} 译文”再试一次。")
+            return _text(f"译文还没有好，过一会儿发送“{COMMAND} 译文”再看。")
+        parts = translated_parts(article) if article["kind"] == "blog" else _text(article_text(article))
+        before = self._talk(umo)["rest"]
+        answer = self._give(umo, parts, most=1, whole=self.goes_on(umo))
+        talk = self._talk(umo)
+        talk["rest"], talk["most"] = [*talk["rest"], *before], 0
+        return answer
 
     def new_article(self, entry_id: str) -> list[Part]:
         """An article as it goes to a chat that wants to have everything new.
@@ -561,7 +699,8 @@ class QqAnswers:
         if article["kind"] == "blog":
             parts = blog_parts(article)
         if self.with_media():
-            photos, missed = self._fetched(_packed(self._photos(article), NEW_PHOTOS), new=True)
+            how = self.photos()
+            photos, missed = self._fetched(_arranged(self._photos(article, how), NEW_PHOTOS, how), new=True)
             parts += photos
             if missed:
                 note = f"（这篇有 {article['pictures']} 张照片，{len(missed)} 张没有取到。{again}再看）"
@@ -577,14 +716,16 @@ class QqAnswers:
         """What the next two weeks bring, or some days: for one member, or whatever is worth knowing."""
         today = self._today()
         first, last = wish.first or f"{today}", wish.last or f"{today + timedelta(days=14)}"
-        now, wanted = f"{datetime.now(JAPAN):%Y-%m-%d %H:%M}", plain_name(wish.name)
+        now = f"{datetime.now(JAPAN):%Y-%m-%d %H:%M}"
+        # A name, however it was written, or a word from the title.
+        wanted = [plain_name(name) for name in (wish.name, *member_of(wish.name, self.called())) if name]
         lines: dict[tuple[str, str], str] = {}
         for service in SERVICES:
             if wanted or wish.first:
                 found = [
                     {"day": item["day"], "time": item["time"], "official": item}
                     for item in self.schedule().items(service, first, last)
-                    if wanted in plain_name("".join(item["members"]) + item["title"])
+                    if not wanted or any(name in plain_name("".join(item["members"]) + item["title"]) for name in wanted)
                     and (wish.first or not item["time"] or f"{item['day']} {item['time']}" >= now)
                 ]
             else:

@@ -1,4 +1,43 @@
 {
+  "translation": {
+    "type": "object",
+    "description": "自己翻译博客和新闻",
+    "hint": "AstrBot 装在别的电脑或 VPS 上时，电脑关着也能翻译新博客和查到的旧博客。填了 API Key 就用它；不想填的话，可以在最后一项直接选 AstrBot 里已经配好的模型。两样都空着，就用电脑程序里的翻译服务（要在程序的“设置 → 转发 → QQ”里打开“关机时也翻译”）。AstrBot 和程序装在同一台电脑时，由程序翻译，这里不用填。",
+    "items": {
+      "api_key": {
+        "type": "string",
+        "description": "API Key",
+        "hint": "在 platform.deepseek.com 的 API Keys 里新建，以 sk- 开头。只存在这台 AstrBot 上",
+        "default": ""
+      },
+      "base_url": {
+        "type": "string",
+        "description": "接口地址（base URL）",
+        "hint": "默认是 DeepSeek 官方。换成别家时，要支持 OpenAI 的 /chat/completions 格式，例如 https://example.com/v1",
+        "default": "https://api.deepseek.com"
+      },
+      "model": {
+        "type": "string",
+        "description": "模型",
+        "hint": "deepseek-flash 又快又便宜，平时够用；deepseek-v4-pro 更细致，价格是它的几倍",
+        "options": ["deepseek-flash", "deepseek-v4-pro"],
+        "default": "deepseek-flash"
+      },
+      "other_model": {
+        "type": "string",
+        "description": "别的模型名称",
+        "hint": "上面没有时填在这里，填了就用这个",
+        "default": ""
+      },
+      "astrbot_model": {
+        "type": "string",
+        "description": "或者：用 AstrBot 里的模型",
+        "hint": "没有填 API Key 时才用",
+        "_special": "select_provider",
+        "default": ""
+      }
+    }
+  },
   "address": {
     "type": "string",
     "description": "sakamichimsg 的地址",

@@ -72,7 +72,7 @@ from nogizaka_downloader import (
 from organizer import Organizer
 from answering.answers import QqAnswers
 from answering.basics import COMMAND, fill_nickname, message_parts, plain_name
-from answering.names import fan_words_in, names_in, titles_in
+from answering.names import look, titles_in
 from old_data import OldData, in_use
 from official_schedule import OfficialSchedule, calendar_file, is_told
 from meets import Meets, is_meeting, short_event, split_talk, worth_telling
@@ -112,6 +112,7 @@ from token_maintenance import (
     TokenMaintenanceManager,
     TokenMaintenanceSettings,
 )
+from answering.translating import model_now
 from answering.template import (
     DEFAULT_TEMPLATE_SETTINGS,
     TelegramTemplateSettings,
@@ -837,14 +838,11 @@ def normalize_watch_translation_config(
     normalized_key = api_key.strip()
     if not normalized_key:
         raise DownloadError("请先填写 API Key")
-    default_model = (
-        "deepseek-v4-pro" if normalized_provider == "deepseek" else "gpt-5.4-mini"
-    )
     return {
         "enabled": True,
         "provider": normalized_provider,
         "api_key": normalized_key,
-        "model": model.strip() or default_model,
+        "model": model_now(normalized_provider, model),
         "require_translation": True,
     }
 
@@ -1641,7 +1639,7 @@ def _telegram_api_request_unlocked(
 ) -> Any:
     token = normalize_telegram_token(bot_token)
     payload = fields or {}
-    headers = {"User-Agent": "n46msg/1.0"}
+    headers = {"User-Agent": "Mozilla/5.0"}
     if file_fields:
         data, boundary = telegram_multipart_many(payload, file_fields)
         headers["Content-Type"] = f"multipart/form-data; boundary={boundary}"
@@ -2828,6 +2826,7 @@ def get_blog_manager() -> ArticleManager:
                 portraits=PORTRAITS, schedule=SCHEDULE,
             )
             BLOG_MANAGER.article_ready = queue_article_for_qq
+            BLOG_MANAGER.helper = lambda: QQ_BOT.ask_model if QQ_BOT.has_model else None
         return BLOG_MANAGER
 
 
@@ -3523,7 +3522,7 @@ def announced_names() -> list[str]:
             found += [item["title"]] if is_name else titles_in(item["title"])
     for title in get_blog_manager().store.headlines():
         found += titles_in(title)
-    return [name for name in found if not fan_words_in(name, names_in(name))]
+    return [name for name in dict.fromkeys(found) if not look(name.strip("「」")).usual]
 
 
 wording.NAMES.sources += [names_of_members, announced_names]
@@ -4340,6 +4339,8 @@ QQ_ANSWERS = QqAnswers(
     receiving=lambda: WATCHER is not None and bool(WATCHER.status().get("running")),
     folder=ROOT / "state" / "qq-files",
     goes_on=lambda umo: QQ_BOT.may_speak(umo),
+    photos=lambda: QQ_BOT.setting("photos", "each"),
+    called=lambda: wording.BOOK.glossary().nicknames,
 )
 
 
@@ -4354,7 +4355,7 @@ def with_known_command(parts: list[dict[str, str]]) -> list[dict[str, str]]:
     return [part | {"text": part["text"].replace(f"{COMMAND} ", f"{name} ")} if part.get("text") else part for part in parts]
 
 
-def answer_qq_command(body: dict[str, Any]) -> list[dict[str, str]]:
+def answer_qq_command(body: dict[str, Any]) -> list[dict[str, Any]]:
     umo = str(body.get("umo") or "")
     command, _, argument = str(body.get("text") or "").strip().partition(" ")
     argument = argument.strip()
@@ -4381,7 +4382,7 @@ def answer_qq_command(body: dict[str, Any]) -> list[dict[str, str]]:
         return message_parts("还在等待允许，请到电脑程序的“设置 → 转发 → QQ”里确认。", None, "text")
     if chat["state"] == "off":
         return message_parts("这里的推送已在电脑上的程序里暂停。", None, "text")
-    return QQ_ANSWERS.answer(umo, str(body.get("text") or ""))
+    return QQ_ANSWERS.answer(umo, str(body.get("text") or ""), follows=body.get("follows") is True)
 
 
 OFFERED: dict[str, Path] = {}  # the files the plugin on another machine may ask for, and no others
@@ -4437,6 +4438,7 @@ def qq_copy_settings() -> dict[str, Any]:
     """What a plugin has to know to answer alone; only for chats the user has allowed."""
     return {
         "mode": QQ_BOT.setting("copy", "text"), "chats": QQ_BOT.allowed(), "send_media": QQ_BOT.send_media,
+        "photos": QQ_BOT.setting("photos", "each"),
         "template": configured_telegram_template().public(),
     }
 
@@ -4448,19 +4450,20 @@ def qq_feeds() -> dict[str, Any]:
     the user's own AstrBot, over the encrypted connection, and are not kept with
     the copy on this computer.
     """
+    # Also for a plugin that has a key of its own, and to know who is meant by a nickname.
+    words = {"names": wording.NAMES.all(), "glossary": wording.BOOK.saved()}
     try:
         manager = get_blog_manager()
         settings = manager.settings()
     except (BlogRssError, DownloadError):
-        return {}
-    if not settings.enabled:
-        return {}
-    feeds = [[source, url] for source, url in settings.feeds() if not is_this_computer(url)]
-    return {
+        return words
+    words["translate"] = [name for name in SOURCES if settings.sources[name]["translate"]]
+    feeds = [[source, url] for source, url in settings.feeds() if not is_this_computer(url)] if settings.enabled else []
+    return words | qq_translation(settings) | ({
         "feeds": feeds, "every": settings.poll_interval_seconds, "chats": QQ_BOT.scenes(),
         # All of a source that was never read here would seem to be new.
         "forward": [name for name in SOURCES if settings.sources[name]["qq"] and manager.store.last_checked(name)],
-    } | qq_translation(settings) if feeds else {}
+    } if feeds else {})
 
 
 def news_of_feeds(known: str) -> dict[str, Any]:
@@ -4478,9 +4481,9 @@ def qq_translation(settings: BlogSettings) -> dict[str, Any]:
     return {
         "translation": {
             "provider": service.provider, "api_key": service.api_key, "model": service.model,
-            "words": wording.BOOK.words(), "names": wording.NAMES.all(),
+            # The words alone are for plugins before 2.0.
+            "words": wording.BOOK.words(), "names": wording.NAMES.all(), "glossary": wording.BOOK.saved(),
         },
-        "translate": [name for name in SOURCES if settings.sources[name]["translate"]],
     }
 
 
@@ -4490,7 +4493,7 @@ def feeds_stay_here() -> bool:
         settings = get_blog_manager().settings()
     except (BlogRssError, DownloadError):
         return False
-    return settings.enabled and bool(settings.feeds()) and not qq_feeds()
+    return settings.enabled and bool(settings.feeds()) and not qq_feeds().get("feeds")
 
 
 def is_this_computer(url: str) -> bool:
@@ -4553,7 +4556,8 @@ def qq_status() -> dict[str, Any]:
     return status | {
         "remote": remote, "address": QQ_BOT.setting("address"), "reached": QQ_LINK.connected, "link_problem": QQ_LINK.problem,
         "menu": qq_menu_status(status), "command": QQ_BOT.command,
-        "translate": QQ_BOT.setting("translate") == "1", "translates": QQ_BOT.translates,
+        "translate": QQ_BOT.setting("translate") == "1", "translates": QQ_BOT.translates, "model": QQ_BOT.has_model,
+        "photos": QQ_BOT.setting("photos", "each"),
         "copy": {"mode": QQ_BOT.setting("copy", "text"), "outdated_plugin": bool(status["connected"]) and not QQ_BOT.keeps_copies}
         | {"feeds_stay_here": remote and feeds_stay_here()} | (status["plugin"].get("copy") or {}),
     }
@@ -4629,6 +4633,10 @@ def change_qq_settings(body: dict[str, Any]) -> dict[str, Any]:
         if body["copy"] not in COPY_MODES:
             raise DownloadError("不支持的操作")
         QQ_BOT.keep_setting("copy", body["copy"])
+    if "photos" in body:
+        if body["photos"] not in {"each", "sheet"}:
+            raise DownloadError("不支持的操作")
+        QQ_BOT.keep_setting("photos", body["photos"])
     if "translate" in body:
         QQ_BOT.keep_setting("translate", "1" if body["translate"] is True else "0")
     if "menu" in body:
@@ -4947,7 +4955,9 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == "/api/old-data":
                 self._json(HTTPStatus.OK, OLD_DATA.status())
             elif parsed.path == "/api/wording":
-                self._json(HTTPStatus.OK, {"words": wording.BOOK.words()})
+                self._json(HTTPStatus.OK, wording.BOOK.listing())
+            elif parsed.path == "/api/known-as":
+                self._json(HTTPStatus.OK, {"members": wording.BOOK.known_as()})
             elif parsed.path == "/api/photo-folder":
                 measure = bool(parse_qs(parsed.query).get("measure"))
                 self._json(HTTPStatus.OK, PHOTO_FOLDER.status(measure=measure))
@@ -5189,7 +5199,7 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == "/api/library/translation":
                 self._json(HTTPStatus.OK, {"translation_zh": correct_translation(body)})
             elif parsed.path == "/api/wording":
-                self._json(HTTPStatus.OK, {"words": wording.BOOK.change(body)})
+                self._json(HTTPStatus.OK, wording.BOOK.change(body))
             elif parsed.path == "/api/library/subtitles":
                 lines = change_subtitles(
                     str(body.get("service_id", "")), int(body.get("group_id", 0)),

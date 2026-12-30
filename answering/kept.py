@@ -13,6 +13,7 @@ import bz2
 import hashlib
 import heapq
 import json
+import random
 import re
 import threading
 from datetime import datetime, timedelta
@@ -179,6 +180,13 @@ def _bounds(first: str, last: str) -> tuple[float, float]:
     return start.timestamp(), (end + timedelta(days=1)).timestamp()
 
 
+def some(found: list[Any], limit: int, order: str = "") -> list[Any]:
+    """The last ones of what is in order, or the first ones, or any."""
+    if order == "any":
+        return [found[place] for place in sorted(random.sample(range(len(found)), min(limit, len(found))))]
+    return found[:limit] if order == "oldest" else found[-limit:]
+
+
 class Kept:
     """One state of the copy.  A newer one is another object, and the files of this one stay for a while."""
 
@@ -247,7 +255,7 @@ class Kept:
 
     def chosen(
         self, members: Rows, first: str = "", last: str = "", *,
-        kinds: Iterable[str] = (), text: str = "", limit: int = 1,
+        kinds: Iterable[str] = (), text: str = "", limit: int = 1, order: str = "",
     ) -> tuple[list[dict[str, Any]], int]:
         """Like the one of the library; without days or words the number is only that of what was found."""
         wanted, needle = set(kinds), text.casefold()
@@ -264,10 +272,10 @@ class Kept:
                     continue
                 found.append((row["at"], row["id"], member, row))
                 count += 1
-                if count == limit and not first and not needle:
+                if count == limit and not first and not needle and not order:
                     break
         found.sort(key=lambda item: item[:2])
-        return [self._message(member, row) for _, _, member, row in found[-limit:]], len(found)
+        return [self._message(member, row) for _, _, member, row in some(found, limit, order)], len(found)
 
     def on_this_day(self, service: str, day: str, limit: int) -> dict[str, Any]:
         members = [member for member in self.overview({})["members"] if member["service_id"] == service]
@@ -308,18 +316,22 @@ class Kept:
 class KeptArticles:
     """In place of the program's articles."""
 
-    def __init__(self, kept: Kept, newer: Callable[[str], Rows] = lambda source: ()) -> None:
+    def __init__(self, kept: Kept, newer: Callable[[str], Rows] = lambda source: (), others: Any = None) -> None:
         self.kept = kept
         self.newer = newer  # what the plugin has read itself since, the newest first
+        self.others = others  # looks up and translates what is not here; see others.py of the plugin
 
     def _all(self, source: str, first: str = "", last: str = "") -> Iterator[dict[str, Any]]:
         blocks = self.kept.contents["articles"].get(source, {})
         start, end = _bounds(first, last)
-        return heapq.merge(
-            (row for row in self.newer(source) if start <= row["at"] < end),
-            self.kept._newest_first(blocks, first, last, unpack_articles),
-            key=lambda row: (row["at"], row["number"]), reverse=True,
-        )
+        found: list[Iterable[dict[str, Any]]] = [self.kept._newest_first(blocks, first, last, unpack_articles)]
+        for rows in (self.newer(source), self.others.rows(source) if self.others else ()):
+            found.append([row for row in rows if start <= row["at"] < end])
+        seen: set[str] = set()
+        for row in heapq.merge(*found, key=lambda row: (row["at"], row["number"]), reverse=True):
+            if row["id"] not in seen:
+                seen.add(row["id"])
+                yield row | self.others.of(row) if self.others else row
 
     def ids(self, source: str, first: str, last: str) -> set[str]:
         """Under which names the articles of some days are known, whatever read them first."""
@@ -340,25 +352,37 @@ class KeptArticles:
             "published_at": moment, "day": japan_day(moment), "pictures": len(row["pictures"]),
         }
 
+    def names(self) -> list[str]:
+        return list(dict.fromkeys(row["member_name"] for service in SERVICES for row in self._all(f"{service}:blog")))
+
+    def look_up(self, *asked: Any, **values: Any) -> str:
+        return self.others.look_up(*asked, **values) if self.others else ""
+
+    def translates(self, entry_id: str) -> bool:
+        return bool(self.others and self.others.translates(*self._find(entry_id)))
+
+    def translate(self, entry_id: str) -> None:
+        self.others.translate(*self._find(entry_id))
+
     def chosen(
-        self, kind: str, *, author: str = "", first: str = "", last: str = "", query: str = "", limit: int = 1
+        self, kind: str, *, authors: Iterable[str] | None = None, first: str = "", last: str = "", query: str = "",
+        order: str = "", limit: int = 1,
     ) -> list[dict[str, Any]]:
-        author, query, found = plain_name(author), plain_name(query), []
+        """The newest first; the first ones ever, or any, if the order says so."""
+        wanted, query, found = None if authors is None else set(map(plain_name, authors)), plain_name(query), []
         for service in SERVICES:
             source, count = f"{service}:{kind}", 0
-            names: dict[str, bool] = {}
             for row in self._all(source, first, last):
-                name = row["member_name"]
-                if author and not names.setdefault(name, author in plain_name(name)):
+                if wanted is not None and plain_name(row["member_name"]) not in wanted:
                     continue
                 if query and not self._speaks_of(row, query, kind):
                     continue
                 found.append((row["at"], row["number"], source, row))
                 count += 1
-                if count == limit:
+                if count == limit and not order:
                     break
-        found.sort(key=lambda item: item[:2], reverse=True)
-        return [self._card(source, row) for _, _, source, row in found[:limit]]
+        found.sort(key=lambda item: item[:2])
+        return [self._card(source, row) for _, _, source, row in some(found, limit, order)[::-1 if order != "oldest" else 1]]
 
     @staticmethod
     def _speaks_of(row: dict[str, Any], query: str, kind: str) -> bool:
@@ -377,7 +401,7 @@ class KeptArticles:
         source, row = self._find(entry_id)
         return self._card(source, row) | {"body": row["body"], "translation": row["translation"]}
 
-    def picture(self, entry_id: str, index: int, *, reading: bool = False) -> tuple[bytes, str]:
+    def picture(self, entry_id: str, index: int, *, original: bool = False, reading: bool = False) -> tuple[bytes, str]:
         address = self._find(entry_id)[1]["pictures"][index]
         if not address:
             raise DownloadError(ONLY_THERE)

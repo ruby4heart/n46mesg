@@ -230,6 +230,29 @@ class MenuServiceTests(ServiceCase):
         with patch("qq_bot.ROBOT_SECONDS", 0.05), self.assertRaisesRegex(DownloadError, "没有回应"):
             bot.ask_robot("qq", "GET", "/v2/menu")
 
+    def test_the_model_of_the_plugin_is_asked(self):
+        """The key was filled in there, and it stays there."""
+        bot, answers = server.QQ_BOT, []
+        plugin = PLUGIN | {"version": "2.0.0", "robots": [], "model": True}
+        self.assertFalse(bot.has_model)
+        self.assertIsNone(bot.next_job(0, plugin))
+        self.assertTrue(bot.has_model and self.request("GET", "/api/qq")["model"])
+        thread = threading.Thread(target=lambda: answers.append(bot.ask_model("rules", "text")))
+        thread.start()
+        job = bot.next_job(5, plugin)
+        self.assertEqual((job["kind"], job["system"], job["user"]), ("model", "rules", "text"))
+        bot.answered(job["id"], {"ok": True, "answer": {"text": "译文"}})
+        thread.join(5)
+        self.assertEqual(answers, ["译文"])
+        with patch("qq_bot.MODEL_SECONDS", 5):
+            thread = threading.Thread(target=lambda: self.assertRaisesRegex(DownloadError, "402", bot.ask_model, "rules", "text"))
+            thread.start()
+            bot.answered(bot.next_job(5, plugin)["id"], {"ok": False, "error": "HTTP 402"})
+            thread.join(5)
+        self.assertEqual(bot.errands, {})
+        self.assertIsNone(bot.next_job(0, plugin | {"model": False}))
+        self.assertFalse(bot.has_model)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -34,6 +34,7 @@ from nogizaka_downloader import (
 )
 import wording
 from answering.basics import SERVICES
+from answering.translating import DEEPSEEK, chat, model_now
 from secure_store import DPAPI_SECRET_MARKER, TokenStoreError, TokenVault
 from reporting import (
     DailyReportStore,
@@ -110,7 +111,6 @@ class WatchSettings:
         provider = str(translation.get("provider", "deepseek")).strip().lower()
         if provider not in {"deepseek", "openai"}:
             raise DownloadError("后台翻译服务只能是 deepseek 或 openai")
-        default_model = "deepseek-v4-pro" if provider == "deepseek" else "gpt-5.4-mini"
         api_key = str(translation.get("api_key", "")).strip()
         if api_key == DPAPI_SECRET_MARKER:
             vault = TokenVault(path.parent / "state" / "translation-secrets.dpapi.json")
@@ -165,7 +165,7 @@ class WatchSettings:
                 enabled=bool(translation.get("enabled", watch_enabled)),
                 provider=provider,
                 api_key=api_key,
-                model=str(translation.get("model", default_model)).strip() or default_model,
+                model=model_now(provider, translation.get("model")),
                 require_translation=bool(translation.get("require_translation", True)),
             ),
             services=services,
@@ -910,7 +910,7 @@ class TranslationClient:
             headers={
                 "Authorization": f"Bearer {self.settings.api_key}",
                 "Content-Type": "application/json",
-                "User-Agent": "sakamichimsg/0.5",
+                "User-Agent": "Mozilla/5.0",
             },
             method="POST",
         )
@@ -943,23 +943,19 @@ class TranslationClient:
         return decoded
 
     def _deepseek(self, prompt: str) -> dict[str, Any]:
-        decoded = self._request(
-            "https://api.deepseek.com/chat/completions",
-            {
-                "model": self.settings.model,
-                "messages": [
-                    {"role": "system", "content": "你是日文到简体中文的翻译助手，只输出 JSON。"},
-                    {"role": "user", "content": prompt},
-                ],
-                "response_format": {"type": "json_object"},
-                "stream": False,
-            },
-        )
-        try:
-            content = decoded["choices"][0]["message"]["content"]
-        except (KeyError, IndexError, TypeError) as exc:
-            raise DownloadError("DeepSeek 返回格式无效") from exc
-        return self._json_object(str(content))
+        url, payload = chat(DEEPSEEK, self.settings.model, [
+            {"role": "system", "content": "你是日文到简体中文的翻译助手，只输出 JSON。"},
+            {"role": "user", "content": prompt},
+        ])
+        for _ in range(2):  # in JSON mode it sometimes answers with nothing at all
+            decoded = self._request(url, payload)
+            try:
+                content = str(decoded["choices"][0]["message"]["content"] or "").strip()
+            except (KeyError, IndexError, TypeError) as exc:
+                raise DownloadError("DeepSeek 返回格式无效") from exc
+            if content:
+                break
+        return self._json_object(content)
 
     def _openai(self, prompt: str) -> dict[str, Any]:
         decoded = self._request(

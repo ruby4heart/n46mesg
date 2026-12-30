@@ -22,6 +22,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Callable, Iterable
 
 import letters
+import wording
 from history import SUFFIX, History
 from library import SPOKEN
 from meets import merged as merged_meets
@@ -37,7 +38,7 @@ DATABASES = {
     "blog-rss.sqlite3": ("blog_entries", "blog_deliveries"),
     "telegram-deliveries.sqlite3": ("deliveries",),
 }
-LISTS = ("reader.json", "favorites.json", "wording.json", "reminders.json", "meets.json")
+LISTS = ("reader.json", "favorites.json", "wording.json", "dictionary.json", "reminders.json", "meets.json")
 # Where a config holds something that only belongs to one computer.
 SECRETS = (
     ("watch", "translation", "api_key"),
@@ -416,6 +417,9 @@ def add_lists(
         return both[::-1] if source_leads else both
 
     atomic_write_json(state / "reader.json", merged_reader(*sides("reader.json", {})))
+    words = [wording.understood(*(side or None for side in pair)) for pair in zip(sides("dictionary.json", {}), sides("wording.json", {}))]
+    if any(side["own"] or side["hidden"] for side in words):
+        atomic_write_json(state / "dictionary.json", wording.merged(*words))
     for name in ("favorites.json", "wording.json"):
         right, other = sides(name, {})
         if right or other:

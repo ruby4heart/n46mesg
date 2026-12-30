@@ -27,12 +27,13 @@ import qq_copy
 import server
 from answering import kept
 from answering.answers import QqAnswers
+from answering.official import read_nogizaka
 from answering.feeds import stable_entry_id
 from answering.basics import JAPAN, DownloadError, format_timestamp, parse_timestamp
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_articles import article
-from test_qq_answers import ALONE, GROUP, Site, day, moment
+from test_qq_answers import ALONE, GROUP, Site, day, moment, official_page, on_the_site
 from test_site_server import SiteCase
 
 WITH_PILLOW = importlib.util.find_spec("PIL") is not None
@@ -125,12 +126,15 @@ class SameAnswerTests(CopyCase):
         shown = patch.object(self.manager, "picture", lambda *_, **__: (b"picture", "image/png"))
         shown.start()
         self.addCleanup(shown.stop)
+        # What is not there yet is looked up and translated by each side in its own way.
+        self.manager.old_blogs.look_up = lambda *_, **__: ""
+        self.manager.translates = lambda entry_id: False
         here, there = self.robots()
         for text in (
             "最新", "最新 山下", "最新 山下 3", "最新 50", "井上", "今天", "昨天", "昨天 山下", "今天 井上", "明天 井上", day(3)[5:],
             f"{year - 1}-12-31", f"{year}-01-01", f"{year - 2}-01-01到{year}-01-02", "照片", "照片 山下 5", "昨天 照片", "语音",
             "视频", "搜索 早上", "搜索 おはよう", "搜索 照片", "搜索 ねこ", "那年今天", "成员", "帮助", "", "最新 山田", "2-30", "你好呀",
-            "博客", "博客 井上", "博客 井上 2篇", "第1篇", "博客 山田", "博客 昨天", "博客 搜索 雪", "第1篇", "更多", "新闻", "新闻 3篇", "第2篇", "新闻 本周",
+            "博客", "博客 井上", "博客 井上 2篇", "第1篇", "博客 山田", "博客 昨天", "博客 搜索 雪", "第1篇", "更多", "拼图", "原图", "译文", "博客 最早", "博客 なぎちゃん", "博客 5期 昨天", "最新 最早 山下", "新闻", "新闻 3篇", "第2篇", "新闻 本周",
             "日程", "日程 今天", "日程 明天", f"日程 {self.day}", "日程 今天 山田", "更多",
         ):
             for umo in (GROUP, ALONE):
@@ -343,10 +347,13 @@ class PluginCase(CopyCase):
         self.program = Program(self.copy)
         self.folder = self.root / "vps" / "copy"
         self.plan = None  # what an older program does not say
+        self.pages, self.looked = {}, []  # of the official blogs
         self.there = self.start()
 
     def start(self):
         there = self.module.Copy(self.folder, self.program.fetch, self.heard)
+        there.others.sites.read = lambda address: self.looked.append(address) or official_page(self.pages, address)
+        there.others.sites.pause = 0
         there.load()
         return there
 
@@ -814,6 +821,72 @@ class FeedTests(PluginCase):
 
             asyncio.run(run())
 
+    # -- blogs that are neither in the copy nor in the feeds -------------------
+
+    def test_a_blog_of_years_ago_while_the_program_is_away(self):
+        self.pages["ct="] = on_the_site(
+            ("2024-05-20", "井上 和", "五月の空"), ("2023-02-01", "井上 和", "はじめまして"),
+        )
+        with patch.object(self.there.kept, "see", lambda url: (b"picture", "image/png")):
+            found = self.ask("博客 井上 2024年5月")
+        self.assertIn("五月の空の本文", found[0]["text"])
+        self.assertTrue(found[0]["text"].endswith("（电脑没连上）"), found[0]["text"])
+        self.assertEqual([part["kind"] for part in found], ["text", "photo"])  # nobody translates here
+        self.assertIn("没有译文", self.ask("译文")[0]["text"])
+        self.assertIn("はじめまして", self.ask("博客 なぎちゃん 最早")[0]["text"])
+        self.assertEqual(len(self.looked), 1)
+        self.assertIsNone(self.next())  # it is no news
+        self.there = self.start()
+        self.pages["ct="] = OSError("no connection")
+        self.assertIn("五月の空の本文", self.ask("博客 井上 2024年5月")[0]["text"])  # it is kept
+        self.assertIn("官网现在读不到", self.ask("博客 井上 2022年")[0]["text"])
+
+    def test_what_the_copy_has_is_not_kept_twice(self):
+        self.pages["ct="] = on_the_site(("2024-05-20", "井上 和", "五月の空"))
+        self.ask("博客 井上 2024年5月")
+        self.assertEqual(len(self.there.others.rows("nogizaka:blog")), 1)
+        entries, _ = read_nogizaka(self.pages["ct="], "https://www.nogizaka46.com/")
+        self.manager.store.discover(entries, "nogizaka:blog", only_new=True)
+        self.sync()
+        self.ask("博客 井上 2024年5月 2篇")
+        self.there.others.sites.done = {}
+        self.assertIn("五月の空の本文", self.ask("博客 井上 2024年5月")[0]["text"])
+        self.assertEqual(self.there.others.rows("nogizaka:blog"), [])
+        self.mode = "off"
+        asyncio.run(self.there.heard({"stamp": ""}))
+        self.assertFalse(self.there.others.path.exists())
+
+    def test_the_key_of_the_plugin_itself(self):
+        self.with_translation(())
+        self.plan = {name: value for name, value in self.plan.items() if name != "translation"} | {
+            "names": ["井上 和"], "glossary": {"own": [{"ja": "夜明け", "zh": "破晓", "kind": "term"}], "hidden": []},
+        }
+        self.there.reader.own = lambda: {
+            "provider": "deepseek", "api_key": "sk-own", "model": "deepseek-flash", "base_url": "https://api.deepseek.com",
+        }
+        self.sync()
+        self.publish(article(23, title="夜明け", member="井上 和"))
+        self.read()
+        self.assertEqual(self.there.reader.report()["own"], True)
+        self.assertIsNone(self.next())  # it waits for its translation
+        self.translate()
+        self.assertEqual(self.asked[0][:2], ("blog-23", "sk-own"))
+        self.assertIn("「夜明け」→「破晓」", self.asked[0][2])
+        # An old blog is translated because somebody wants to read it, and only once.
+        self.pages["ct="] = on_the_site(("2024-05-20", "川﨑 桜", "五月の空"))
+        self.media = False
+        self.sync()
+        found = self.ask("博客 川崎樱 2024年5月")
+        self.assertEqual([part["kind"] for part in found], ["text", "text", "then"])
+        answer = self.ask(found[-1]["text"])
+        self.assertTrue(answer[0]["text"].startswith("【译文】译五月の空\n\n译文 "), answer)
+        self.assertNotIn("电脑没连上", answer[0]["text"])
+        for thread in self.there.answers.translating.values():
+            thread.join(10)  # until it is written down
+        self.there = self.start()
+        self.assertIn("译文 ", self.ask("博客 川崎樱 2024年5月")[1]["text"])
+        self.assertEqual(len(self.asked), 2)
+
     # -- translating there ---------------------------------------------------
 
     def with_translation(self, sources=("nogizaka:blog",)):
@@ -977,7 +1050,11 @@ class FeedTests(PluginCase):
         with patch.object(server, "QQ_BOT", queue), patch.object(server, "QQ_COPY", self.copy):
             self.assertIsNone(ask("1.3.0"))
             self.manager.store.set_checked("hinatazaka:blog", 0)
-            self.assertEqual(ask("1.4.0"), {
+            told = ask("1.4.0")
+            self.assertIn("井上 和", told.pop("names"))
+            self.assertEqual(told.pop("glossary"), {"own": [], "hidden": []})
+            self.assertEqual(told, {
+                "translate": ["nogizaka:blog", "hinatazaka:blog"],
                 "feeds": [
                     ["nogizaka:blog", "https://rss.example.test/nogizaka46/blog?key=geheim"],
                     ["hinatazaka:blog", "https://rss.example.test/hinatazaka46/blog?key=geheim"],
@@ -988,12 +1065,12 @@ class FeedTests(PluginCase):
             for path in self.copy.folder.glob("*.bz2"):
                 self.assertNotIn(b"geheim", bz2.decompress(path.read_bytes()))
             config["server"] = "http://127.0.0.1:1200"
-            self.assertEqual(ask("1.4.0"), {})
+            self.assertNotIn("feeds", ask("1.4.0"))
             self.assertTrue(server.feeds_stay_here())
             config["server"] = "http://192.168.1.5:1200"  # may be reached with a VPN
             self.assertEqual(len(ask("1.4.0")["feeds"]), 3)
             config["enabled"] = False
-            self.assertEqual(ask("1.4.0"), {})
+            self.assertNotIn("feeds", ask("1.4.0"))
             self.assertFalse(server.feeds_stay_here())
 
 
@@ -1001,7 +1078,7 @@ class SettingTests(unittest.TestCase):
     def test_the_plugin_file_has_everything_it_needs(self):
         with zipfile.ZipFile(io.BytesIO(qq_bot.plugin_archive(server.RESOURCE_ROOT / "astrbot-plugin"))) as archive:
             names = {name.partition("/")[2] for name in archive.namelist()}
-        self.assertLessEqual({"main.py", "copies.py", "link.py", "reading.py", "answering/feeds.py", "answering/translating.py", "answering/names.py", "answering/sites.py", "answering/__init__.py", "answering/kept.py", "answering/kanji.json"}, names)
+        self.assertLessEqual({"main.py", "copies.py", "link.py", "reading.py", "others.py", "answering/official.py", "answering/people.py", "answering/people.json", "answering/glossary.py", "answering/glossary.json", "answering/feeds.py", "answering/translating.py", "answering/names.py", "answering/sites.py", "answering/__init__.py", "answering/kept.py", "answering/kanji.json"}, names)
         for path in (server.RESOURCE_ROOT / "answering").glob("*.py"):
             for line in path.read_text(encoding="utf-8").splitlines():
                 if match := re.match(r"(?:from|import) ([\w.]+)", line):
@@ -1020,6 +1097,11 @@ class SettingTests(unittest.TestCase):
                 self.assertEqual(server.qq_copy_settings()["mode"], "all")
                 with self.assertRaises(DownloadError):
                     server.change_qq_settings({"copy": "everything"})
+                self.assertEqual(server.qq_status()["photos"], "each")
+                self.assertEqual(server.change_qq_settings({"photos": "sheet"})["photos"], "sheet")
+                self.assertEqual(server.qq_copy_settings()["photos"], "sheet")
+                with self.assertRaises(DownloadError):
+                    server.change_qq_settings({"photos": "all"})
                 robots = [{"id": "qqbot", "name": "qq_official"}]
                 self.assertIsNone(queue.next_job(20, {"version": "1.2.0", "robots": robots}))  # at once: it has to hear the news
                 self.assertTrue(server.qq_status()["copy"]["outdated_plugin"])

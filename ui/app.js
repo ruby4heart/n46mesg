@@ -522,9 +522,9 @@ function faces(members) {
 /* ---------- members ---------- */
 
 function renderMembers() {
-  const needle = plainName($("memberFilter").value);
+  const typed = $("memberFilter").value;
   const members = worldMembers();
-  const shown = members.filter((member) => nameMatches(member, needle));
+  const shown = members.filter((member) => nameMatches(member, typed));
   $("memberSearchBox").hidden = members.length < MANY_MEMBERS;
   $("memberList").replaceChildren(...shown.map((member) =>
     h("button", {
@@ -1690,6 +1690,7 @@ function connectEvents() {
   connectLooks();
   connectCollect();
   connectPoster();
+  connectGlossary();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) markChatRead(); });
 }
 

@@ -157,8 +157,9 @@ async function chooseLooks() {
 }
 
 function drawLookPeople() {
-  const needle = plainName($("looksFind").value);
-  const shown = looks.people.filter(({ name, kana }) => plainName(`${name} ${kana} ${memberCalled(name)?.roman || ""}`).includes(needle));
+  const typed = $("looksFind").value;
+  const needle = plainName(typed);
+  const shown = looks.people.filter(({ name, kana }) => plainName(`${name} ${kana} ${memberCalled(name)?.roman || ""}`).includes(needle) || calledSo(name, typed));
   const part = (title, list) => (list.length ? [h("h3", {}, title), h("div", { class: "name-chips" }, list.map(({ name }) =>
     h("button", { type: "button", lang: "ja", onclick: () => void openLooks(name) }, name)))] : []);
   $("looksNames").replaceChildren(...part("在籍", shown.filter(({ active }) => active)), ...part("毕业", shown.filter(({ active }) => !active)));

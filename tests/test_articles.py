@@ -72,6 +72,10 @@ class FakeRenderer:
         return [output / "page-01.png"]
 
 
+def no_page(address):
+    raise OSError("the official site is not asked here")
+
+
 class ArticleCase(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -97,6 +101,7 @@ class ArticleCase(unittest.TestCase):
             picture_fetcher=lambda url: self.loaded.append(url) or (PICTURE, "image/jpeg"),
             translator_factory=FakeTranslator,
             renderer_factory=FakeRenderer,
+            page_fetcher=no_page,
         )
         manager.new_articles = lambda found: self.announced.append([item["entry_id"] for item in found])
         manager.article_ready = lambda item: self.for_qq.append(item["entry_id"])

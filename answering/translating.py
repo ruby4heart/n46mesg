@@ -6,13 +6,19 @@ import json
 import re
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable
+from urllib.parse import urlsplit
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from . import names
 from .feeds import BlogRssError
+from .glossary import Glossary, from_words
 
 
+DEEPSEEK = "https://api.deepseek.com"
+MODELS = {"openai": "gpt-5.4-mini", "deepseek": "deepseek-flash", "gemini": "gemini-2.5-flash"}  # unless the user names one
+RETIRED = {"deepseek-chat", "deepseek-reasoner", "deepseek-v4-flash"}  # by July 2026; they are not answered any more
+SERVERS = {"deepseek": DEEPSEEK, "gemini": "https://generativelanguage.googleapis.com/v1beta/openai"}
 # One answer of a translation service has room for about this much.
 TRANSLATION_PART = 3500
 # The page has the same words for what it sends to the service itself, see ui/tools.js.
@@ -35,38 +41,64 @@ class BlogTranslationSettings:
     provider: str
     api_key: str
     model: str
+    base_url: str = ""  # of another service that understands the same questions
 
 
-def word_rule(words: dict[str, str], text: str) -> str:
-    """What the translator is told of the words of the user, only as far as it has to do with this text."""
-    found = {word: meaning for word, meaning in words.items() if word in text}
-    if not found:
-        return ""
-    return "下面这些词语固定这样翻译，比其他规则优先：" + _pairs(found)
+def model_now(provider: str, model: Any) -> str:
+    """The model to use, also for a name that was saved long ago."""
+    model = str(model or "").strip()
+    return MODELS[provider] if not model or model in RETIRED else model
+
+
+def chat(server: str, model: str, messages: list[dict[str, str]]) -> tuple[str, dict[str, Any]]:
+    """The address and the question for a service of the kind that has "/chat/completions"."""
+    server = server.rstrip("/")
+    payload = {"model": model, "messages": messages, "response_format": {"type": "json_object"}, "stream": False}
+    if (urlsplit(server).hostname or "").endswith("deepseek.com"):
+        payload["thinking"] = {"type": "disabled"}  # a translation only gets slower and dearer by it
+    return server if server.endswith("/chat/completions") else f"{server}/chat/completions", payload
+
+
+def word_rule(words: dict[str, str]) -> str:
+    """What the translator is told of the words of the user."""
+    return "下面这些词语固定这样翻译，比其他规则优先：" + _pairs(words) if words else ""
 
 
 def _pairs(words: dict[str, str]) -> str:
     return "；".join(f"「{word}」→「{meaning}」" for word, meaning in words.items()) + "。"
 
 
+def glossary_of(service: dict[str, Any]) -> Glossary:
+    """The dictionary as the program has sent it; one before 2.0 only sent the words of the user."""
+    if isinstance(saved := service.get("glossary"), dict):
+        return Glossary(saved.get("own") or (), saved.get("hidden") or ())
+    return Glossary(from_words(service.get("words")))
+
+
 class Wording:
     """How texts of the members are put into Chinese, the same for messages, subtitles and articles."""
 
-    def __init__(self, words: Callable[[], dict[str, str]] = dict, names: Callable[[], Iterable[str]] = tuple) -> None:
-        self.words = words  # what the user wants to have translated in a certain way
+    def __init__(
+        self, glossary: Callable[[], Glossary] = names.usual_glossary, names: Callable[[], Iterable[str]] = tuple
+    ) -> None:
+        self.glossary = glossary  # the dictionary, with what the user has changed
         self.names = names  # what is not translated, besides the names known here
 
     def names_in(self, text: str) -> list[str]:
-        return names.names_in(text, self.names(), self.words())
+        return names.names_in(text, self.names(), self.glossary())
 
     def rules(self, text: str) -> str:
-        words, found = self.words(), self.names_in(text)
-        usual = {word: meaning for word, meaning in names.fan_words_in(text, found).items() if word not in words}
+        found = names.look(text, self.names(), self.glossary())
+        called = "、".join(
+            f"{name}（{'或'.join(''.join(who.split()) for who in members)}）" if members else name
+            for name, members in found.nicknames.items()
+        )
         return (
             STYLE + KEEP_NAMES
-            + ("这次的原文里有这些专有名词，译文里必须一字不差地出现：" + "、".join(found) + "。" if found else "")
-            + ("粉丝用语通常这样说（原文确实是这个意思时）：" + _pairs(usual) if usual else "")
-            + word_rule(words, text)
+            + ("这次的原文里有这些专有名词，译文里必须一字不差地出现：" + "、".join(found.names) + "。" if found.names else "")
+            + (f"这些是成员的爱称，说的是人时照抄日文，不要音译或意译：{called}。" if called else "")
+            + ("粉丝用语通常这样说（原文确实是这个意思时）：" + _pairs(found.usual) if found.usual else "")
+            + word_rule(found.own)
         )
 
     def faithful(self, text: str, ask: Callable[[str], list[str]]) -> list[str]:
@@ -89,10 +121,22 @@ class Wording:
         return second if better else first
 
 
+class Refused(BlogRssError):
+    """The service has answered, but with an error."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
 class ArticleTranslator:
-    def __init__(self, settings: BlogTranslationSettings, wording: Wording | None = None) -> None:
+    def __init__(
+        self, settings: BlogTranslationSettings, wording: Wording | None = None,
+        ask: Callable[[str, str], str] | None = None,
+    ) -> None:
         self.settings = settings
         self.wording = wording or Wording()
+        self.asked = ask  # gets the rules and the text, and gives back what another service says
 
     @staticmethod
     def _json_object(value: str) -> dict[str, Any]:
@@ -119,7 +163,7 @@ class ArticleTranslator:
             headers={
                 "Authorization": f"Bearer {key}",
                 "Content-Type": "application/json",
-                "User-Agent": "sakamichimsg-blog/1.0",
+                "User-Agent": "Mozilla/5.0",
             },
             method="POST",
         )
@@ -131,7 +175,7 @@ class ArticleTranslator:
                 detail = json.loads(exc.read()).get("error", {}).get("message", "")
             except (json.JSONDecodeError, AttributeError):
                 detail = ""
-            raise BlogRssError(f"翻译 API 请求失败：{detail or f'HTTP {exc.code}'}") from exc
+            raise Refused(exc.code, f"翻译 API 请求失败：{detail or f'HTTP {exc.code}'}") from exc
         except URLError as exc:
             raise BlogRssError(f"无法连接翻译 API：{exc.reason}") from exc
         except (OSError, json.JSONDecodeError) as exc:
@@ -139,6 +183,43 @@ class ArticleTranslator:
         if not isinstance(decoded, dict):
             raise BlogRssError("翻译 API 返回格式无效")
         return decoded
+
+    def answer(self, system: str, user: str) -> str:
+        """What the service says, as text."""
+        service = self.settings
+        if service.provider == "openai" and not service.base_url:
+            decoded = self._request(
+                "https://api.openai.com/v1/responses",
+                {
+                    "model": service.model,
+                    "store": False,
+                    "input": [
+                        {"role": "system", "content": [{"type": "input_text", "text": system}]},
+                        {"role": "user", "content": [{"type": "input_text", "text": user}]},
+                    ],
+                    "text": {"format": {"type": "json_object"}},
+                },
+            )
+            said = str(decoded.get("output_text", "")) or "".join(
+                str(content.get("text", ""))
+                for output in decoded.get("output", []) if isinstance(output, dict)
+                for content in output.get("content", [])
+                if isinstance(content, dict) and content.get("type") == "output_text"
+            )
+            return said.strip()
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        url, payload = chat(service.base_url or SERVERS[service.provider], service.model, messages)
+        try:
+            decoded = self._request(url, payload)
+        except Refused as exc:
+            if exc.status not in {400, 422} or not service.base_url or DEEPSEEK in url:
+                raise
+            # Not every service knows how to be asked for JSON, but all are told to write it.
+            decoded = self._request(url, {name: value for name, value in payload.items() if name != "response_format"})
+        try:
+            return str(decoded["choices"][0]["message"]["content"] or "").strip()
+        except (KeyError, IndexError, TypeError) as exc:
+            raise BlogRssError("翻译 API 返回格式无效") from exc
 
     def translate_entries(
         self,
@@ -149,7 +230,7 @@ class ArticleTranslator:
     ) -> list[dict[str, str]]:
         if not entries:
             return []
-        if not self.settings.api_key:
+        if not (self.settings.api_key or self.asked):
             raise BlogRssError("还没有保存翻译服务的 API Key，请先到“设置 → 翻译”填写")
         compact = [
             {
@@ -179,50 +260,11 @@ class ArticleTranslator:
             {"targetLanguage": target_language[:40], "toneStyle": tone_style[:80], "posts": compact},
             ensure_ascii=False,
         )
-        provider = self.settings.provider
-        if provider == "openai":
-            decoded = self._request(
-                "https://api.openai.com/v1/responses",
-                {
-                    "model": self.settings.model,
-                    "store": False,
-                    "input": [
-                        {"role": "system", "content": [{"type": "input_text", "text": system}]},
-                        {"role": "user", "content": [{"type": "input_text", "text": user}]},
-                    ],
-                    "text": {"format": {"type": "json_object"}},
-                },
-            )
-            output_text = str(decoded.get("output_text", ""))
-            if not output_text:
-                for output in decoded.get("output", []):
-                    if not isinstance(output, dict):
-                        continue
-                    for content in output.get("content", []):
-                        if isinstance(content, dict) and content.get("type") == "output_text":
-                            output_text += str(content.get("text", ""))
-        else:
-            endpoint = (
-                "https://api.deepseek.com/chat/completions"
-                if provider == "deepseek"
-                else "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-            )
-            decoded = self._request(
-                endpoint,
-                {
-                    "model": self.settings.model,
-                    "messages": [
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": user},
-                    ],
-                    "response_format": {"type": "json_object"},
-                    "stream": False,
-                },
-            )
-            try:
-                output_text = str(decoded["choices"][0]["message"]["content"])
-            except (KeyError, IndexError, TypeError) as exc:
-                raise BlogRssError("翻译 API 返回格式无效") from exc
+        # A service in JSON mode sometimes answers with nothing at all.
+        ask = self.asked or self.answer
+        output_text = ask(system, user) or ask(system, user)
+        if not output_text:
+            raise BlogRssError("翻译 API 返回了空白内容，请稍后再试")
         parsed = self._json_object(output_text)
         posts = parsed.get("posts", [])
         if not isinstance(posts, list):

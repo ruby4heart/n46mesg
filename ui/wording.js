@@ -1,14 +1,14 @@
 /* What the translations say: correcting one by hand, and words that are always put
    the same way.  Uses the helpers of app.js. */
 
-const wording = { words: {} };
+const wording = { kinds: {}, entries: [], hidden: 0 };
 
 async function changeWords(values) {
-  wording.words = (await post("/api/wording", values)).words;
-  drawWordBook();
+  Object.assign(wording, await post("/api/wording", values));
+  drawWordCount();
 }
 
-/* おすみん → 小澄, with a button; the same in the dialog and in the settings. */
+/* おすみん → 小澄, with a button. */
 function wordFields(label, done) {
   const field = (placeholder, lang) => h("input", { maxLength: 60, placeholder, lang, "aria-label": placeholder, autocomplete: "off" });
   const ja = field("日文", "ja"), zh = field("译成", "zh-CN");
@@ -32,17 +32,15 @@ function wordFields(label, done) {
   return { ja, zh, row: h("div", { class: "word-add" }, ja, icon("next"), zh, add) };
 }
 
-function drawWordBook() {
-  const pairs = Object.entries(wording.words);
-  $("words").hidden = !pairs.length;
-  $("words").replaceChildren(...pairs.map(([ja, zh]) => h("span", { class: "word" },
-    h("b", { lang: "ja" }, ja), h("span", {}, zh),
-    h("button", { type: "button", "aria-label": `不再固定“${ja}”`, onclick: () => void changeWords({ ja, remove: true }).then(() => toast(`不再固定“${ja}”`, "", { label: "撤销", run: () => void changeWords({ ja, zh }) })).catch((error) => toast(error.message, "error")) }, icon("close")))));
+/* How many of each kind, in the settings. */
+function drawWordCount() {
+  const count = (kind) => wording.entries.filter((entry) => entry.kind === kind).length;
+  $("wordCount").textContent = Object.entries(wording.kinds).map(([kind, name]) => `${name} ${count(kind)}`).join(" · ");
 }
 
 async function refreshWords() {
-  wording.words = (await localApi("/api/wording")).words;
-  drawWordBook();
+  Object.assign(wording, await localApi("/api/wording"));
+  drawWordCount();
 }
 
 async function correctTranslation(message) {

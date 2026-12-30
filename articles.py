@@ -24,9 +24,12 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.parse import quote, urlparse
 
+import wording
 from app_paths import RESOURCE_ROOT
 from blog_archive import BlogArchive
 from answering.feeds import BlogRssError, entry_text, fetch_feed, text_version
+from answering.official import OldBlogs
+from answering.people import called, service_of_member
 from blog_rss import (
     BlogDeliveryUncertainError,
     BlogImageRenderer,
@@ -415,9 +418,13 @@ class ArticleStore:
         return [known[key] for key in keys if key in known]
 
     def select(
-        self, where: list[str], values: list[Any], *, limit: int = PAGE_SIZE, before: str = ""
+        self, where: list[str], values: list[Any], *, limit: int = PAGE_SIZE, before: str = "", order: str = ""
     ) -> list[dict[str, Any]]:
-        """The newest articles that fit; "before" continues a list where it ended."""
+        """The newest articles that fit; "before" continues a list where it ended.
+
+        The first ones instead if the order is "oldest", or "any".
+        """
+        way = {"oldest": "published_at, rowid", "any": "RANDOM()"}.get(order, "published_at DESC, rowid DESC")
         if before:
             moment, _, position = before.partition("|")
             where = [*where, "(published_at < ? OR (published_at = ? AND rowid < ?))"]
@@ -425,7 +432,7 @@ class ArticleStore:
         with self.lock, self._connect() as db:
             rows = db.execute(
                 f"SELECT rowid AS position, * FROM blog_entries WHERE {' AND '.join(where) or '1'}"
-                " ORDER BY published_at DESC, rowid DESC LIMIT ?", (*values, limit),
+                f" ORDER BY {way} LIMIT ?", (*values, limit),
             ).fetchall()
         return [dict(row) for row in rows]
 
@@ -530,10 +537,16 @@ class ArticleManager:
         # Called with the new articles of one check, and for each one for QQ.
         self.new_articles: Callable[[list[dict[str, Any]]], None] | None = None
         self.article_ready: Callable[[dict[str, Any]], None] | None = None
+        # Who can translate if no service is set here, for example one in AstrBot.
+        self.helper: Callable[[], Callable[[str, str], str] | None] = lambda: None
         self.store = ArticleStore(root / "state" / "blog-rss.sqlite3")
         self.archive_root = root / "downloads" / "blog"
         self.thumb_root = root / "state" / "article-thumbs"
         self.archive = BlogArchive(self, root / "state" / "blog-archive.json", page_fetcher, self.member_number)
+        self.old_blogs = OldBlogs(
+            lambda service, entries: self.store.discover(reversed(entries), f"{service}:blog", only_new=True),
+            lambda address: page_fetcher(address)[0].decode("utf-8", "replace"), self.member_number,
+        )
         self.stop_event = threading.Event()
         self.wake_event = threading.Event()
         self.run_lock = threading.Lock()
@@ -697,7 +710,7 @@ class ArticleManager:
         flags = settings.sources[source]
         problem: Exception | None = None
         try:
-            if flags["translate"] and settings.translation.api_key and not translation.get("bodyZh"):
+            if flags["translate"] and (settings.translation.api_key or self.helper()) and not translation.get("bodyZh"):
                 try:
                     translation = self._translate(entry_id, entry, settings)
                 except BlogRssError as exc:
@@ -806,7 +819,9 @@ class ArticleManager:
     def _translate(self, entry_id: str, entry: dict[str, Any], settings: BlogSettings) -> dict[str, str]:
         translation = self.given.pop(entry_id, {})
         if translation.get("of") != _version(entry):
-            translation = self.translator_factory(settings.translation).translate_article(entry)
+            ask = None if settings.translation.api_key else self.helper()
+            translator = self.translator_factory(settings.translation, *([ask] if ask else []))
+            translation = translator.translate_article(entry)
         translation["of"] = _version(entry)
         self.store.set_translation(entry_id, translation)
         return translation
@@ -973,7 +988,7 @@ class ArticleManager:
         """A picture to show: from this computer if possible, else from the site."""
         row = self.store.get(entry_id)
         kept = self._kept(Path(row["archive_directory"])).get(index) if row["archive_directory"] else None
-        if kept and not original:
+        if kept and (not original or (Path(row["archive_directory"]) / ORIGINALS).is_file()):
             return kept
         pictures = _json(row["entry_json"], dict).get("images") or []
         if not 0 <= index < len(pictures):
@@ -1109,8 +1124,10 @@ class ArticleManager:
             where.append("favorite_at IS NOT NULL")
         if unread:
             where.append("read_at IS NULL")
-        if query := plain_name(query):
-            where, values = [*where, "instr(search, ?)"], [*values, query]
+        if searched := plain_name(query):
+            authors = called(query, (name for name, _ in self.store.authors(source)), wording.BOOK.glossary().nicknames)
+            where.append(f"(instr(search, ?) OR member_name IN ({', '.join('?' * len(authors))}))")
+            values = [*values, searched, *authors]
         if only_named:
             wanted = [name for name in names.values() if name]
             # The first line for a blog is its author.
@@ -1147,15 +1164,22 @@ class ArticleManager:
             found[day] = [self._card(row) for row in reversed(rows)]
         return found
 
+    def names(self) -> list[str]:
+        """Everybody who has written a blog that is here."""
+        return [name for service in SERVICES for name, _ in self.store.authors(f"{service}:blog")]
+
     def chosen(
-        self, kind: str, *, author: str = "", first: str = "", last: str = "", query: str = "", limit: int = 1
+        self, kind: str, *, authors: Iterable[str] | None = None, first: str = "", last: str = "", query: str = "",
+        order: str = "", limit: int = 1,
     ) -> list[dict[str, Any]]:
-        """The newest blogs or news of both groups, from days in Japan if there are any."""
+        """The newest blogs or news of both groups, from days in Japan if there are any.
+
+        The first ones ever, or any, if the order is "oldest" or "any".
+        """
         where, values = ["source IN (?, ?)"], [f"{service}:{kind}" for service in SERVICES]
-        if author:
-            names = [
-                name for source in values for name, _ in self.store.authors(source) if plain_name(author) in plain_name(name)
-            ]
+        if authors is not None:
+            wanted = set(map(plain_name, authors))
+            names = [name for source in values for name, _ in self.store.authors(source) if plain_name(name) in wanted]
             where, values = [*where, f"member_name IN ({', '.join('?' * len(names))})"], [*values, *names]
         if query := plain_name(query):
             where, values = [*where, "instr(search, ?)"], [*values, query]
@@ -1163,7 +1187,28 @@ class ArticleManager:
             start, end = (datetime.fromisoformat(f"{day}T00:00:00+09:00") for day in (first, last))
             where += ["published_at >= ?", "published_at < ?"]
             values += [format_timestamp(start), format_timestamp(end + timedelta(days=1))]
-        return [self._card(row) for row in self.store.select(where, values, limit=limit)]
+        return [self._card(row) for row in self.store.select(where, values, limit=limit, order=order)]
+
+    def look_up(
+        self, names: Iterable[str], first: str = "", last: str = "", *, order: str = "", count: int = 0,
+        seconds: float = 22,
+    ) -> str:
+        """Have blogs of any year read from the official sites; says what went wrong, if anything."""
+        members = []
+        for name in names:
+            service = service_of_member(name)
+            collected = self.archive.of(service, name) if service else None
+            # Everything of a member may be here already.
+            if service and not (collected and not collected.get("trouble") and last and last < str(collected.get("checked") or "")[:10]):
+                members.append((service, name))
+        if not members and list(names):
+            return ""
+        return self.old_blogs.look_up(members, first, last, order=order, count=count, seconds=seconds)
+
+    def translates(self, entry_id: str) -> bool:
+        """Whether the user has articles like this one translated."""
+        settings = self.settings()
+        return bool(settings.translation.api_key or self.helper()) and settings.sources[self.store.get(entry_id)["source"]]["translate"]
 
     def schedule(self, service: str, first_day: str, names: dict[int, str]) -> list[dict[str, Any]]:
         """The dates of the news from this day on, each with its article."""

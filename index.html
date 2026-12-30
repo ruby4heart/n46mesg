@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/ui/splash.css">
   <link rel="stylesheet" href="/ui/card.css">
   <link rel="stylesheet" href="/ui/looks.css">
+  <link rel="stylesheet" href="/ui/glossary.css">
   <link rel="stylesheet" href="/ui/stage.css">
   <link rel="stylesheet" href="/ui/motion.css">
 </head>
@@ -60,6 +61,9 @@
     <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14m-6-6 6 6 6-6"/></symbol>
     <symbol id="i-disk" viewBox="0 0 24 24"><path d="M4 14.5 6.300 6.800A1.800 1.800 0 0 1 8 5.500h8a1.800 1.800 0 0 1 1.700 1.300L20 14.500"/><rect x="3.500" y="13.500" width="17" height="6" rx="1.800"/><path class="solid" d="M16.500 15.500a1 1 0 1 1 0 2 1 1 0 0 1 0-2z"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.3 12.3 2.6 2.6 4.9-5.3"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20l1-4.2L16.6 4.2a1.6 1.6 0 0 1 2.3 0l.9.9a1.6 1.6 0 0 1 0 2.3L8.2 19 4 20zM14.6 6.2l3.2 3.2"/></symbol>
+    <symbol id="i-bin" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4.8h4V7M7 7l.8 12.2h8.4L17 7M10.4 10.6v5M13.6 10.6v5"/></symbol>
     <symbol id="i-cake" viewBox="0 0 24 24"><path d="M5 20v-7.5A1.5 1.5 0 0 1 6.500 11h11a1.500 1.500 0 0 1 1.500 1.500V20M3.500 20h17M5 15.500c1.200 1.200 2.300 1.200 3.500 0s2.300-1.200 3.500 0 2.300 1.200 3.500 0 2.300-1.200 3.500 0M12 11V8M12 5.500V5"/></symbol>
     <symbol id="i-tv" viewBox="0 0 24 24"><rect x="3.5" y="7" width="17" height="11.5" rx="2"/><path d="m8.500 3.500 3.500 3.500 3.500-3.500M9 21h6"/></symbol>
     <symbol id="i-radio" viewBox="0 0 24 24"><rect x="3.500" y="8.500" width="17" height="11" rx="2"/><path d="M6.500 8.500 16.500 4M13.500 12h4m-4 3.500h4"/><circle cx="8.700" cy="14" r="2.200"/></symbol>
@@ -659,6 +663,10 @@
                 </select>
               </div>
               <div class="setting">
+                <label class="setting-name" for="modelChoice">模型</label>
+                <span class="with-unit"><input id="ocrModel" aria-label="模型的名字" placeholder="模型的名字" spellcheck="false" autocapitalize="off" hidden><select id="modelChoice"></select></span>
+              </div>
+              <div class="setting">
                 <label class="setting-name" for="openaiKey">API Key</label>
                 <span class="with-unit"><input id="openaiKey" type="password" autocomplete="off" placeholder="sk-..."><button class="btn" id="saveKeyBtn" type="button">保存并试一下</button></span>
               </div>
@@ -675,12 +683,13 @@
             <p class="hint">关着的也可以在读的时候单独翻译。</p>
           </section>
           <section class="group" id="wordGroup">
-            <header><h2>固定译法</h2></header>
+            <header><h2>词典</h2></header>
             <div class="rows">
-              <div class="setting"><span class="setting-name">昵称、应援词、口头禅<small>按这里写的来译，消息、博客、字幕都会用到</small></span><span id="wordForm"></span></div>
-              <div class="word-list" id="words" hidden></div>
+              <div class="setting">
+                <span class="setting-name">翻译词典<small id="wordCount">爱称、歌曲、节目和用语怎么译，都可以自己改</small></span>
+                <button class="btn secondary" id="wordOpen" type="button">打开</button>
+              </div>
             </div>
-            <p class="hint">人名平时保留日文，想看中文的也写在这里。单独一条译得不好，在消息的“···”里选“改译文…”。</p>
           </section>
           <section class="group">
             <header><h2>语音字幕</h2></header>
@@ -696,10 +705,6 @@
           <details class="group">
             <summary>更多选项</summary>
             <div class="rows">
-              <div class="setting">
-                <label class="setting-name" for="ocrModel">模型</label>
-                <input id="ocrModel">
-              </div>
               <div class="setting">
                 <span class="setting-name">不再翻译</span>
                 <button class="btn danger" id="forgetKeyBtn" type="button">删除 API Key</button>
@@ -802,7 +807,7 @@
                   <span class="setting-name">电脑关机时也能查<small id="qqCopyState" aria-live="polite"></small></span>
                   <div class="segmented" id="qqCopy" role="group" aria-label="在服务器上存什么"><button type="button" data-copy="off">不存</button><button type="button" data-copy="text">文字</button><button type="button" data-copy="all">加照片和语音</button></div>
                 </div>
-                <label class="setting" id="qqTranslateRow" hidden><span class="setting-name">关机时也翻译<small id="qqTranslateState" aria-live="polite"></small></span><span class="switch"><input id="qqTranslate" type="checkbox" role="switch"><i></i></span></label>
+                <label class="setting" id="qqTranslateRow" hidden><span class="setting-name"><span id="qqTranslateName">关机时也翻译</span><small id="qqTranslateState" aria-live="polite"></small></span><span class="switch"><input id="qqTranslate" type="checkbox" role="switch"><i></i></span></label>
               </div>
             </section>
             <details class="group" id="qqGuide">
@@ -836,6 +841,10 @@
               <div class="rows">
                 <label class="setting"><span class="setting-name">照片、视频和语音<small>关闭后成员消息只发文字和译文</small></span><span class="switch"><input id="qqMediaSwitch" type="checkbox" role="switch" checked><i></i></span></label>
                 <label class="setting"><span class="setting-name">成员博客<small data-source-note></small></span><span class="switch"><input data-source-kind="blog" data-source-flag="qq" type="checkbox" role="switch"><i></i></span></label>
+                <div class="setting">
+                  <span class="setting-name">博客照片<small id="qqPhotosState"></small></span>
+                  <div class="segmented" id="qqPhotos" role="group" aria-label="怎么发博客里的照片"><button type="button" data-photos="each">逐张原图</button><button type="button" data-photos="sheet">拼成长图</button></div>
+                </div>
                 <label class="setting"><span class="setting-name">官方新闻<small data-source-note></small></span><span class="switch"><input data-source-kind="news" data-source-flag="qq" type="checkbox" role="switch"><i></i></span></label>
               </div>
             </section>
@@ -1036,6 +1045,17 @@
     </div>
     <button type="button" class="icon-button card-close" id="looksClose" title="关闭（Esc）" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
   </dialog>
+  <dialog class="glossary" id="glossary" aria-labelledby="glossaryTitle" tabindex="-1">
+    <header><h2 id="glossaryTitle">翻译词典</h2><p>翻译时照这里写的来，没写中文的保留原文。爱称也能用来找成员。</p></header>
+    <div class="glossary-bar">
+      <label class="search"><svg><use href="#i-search"/></svg><input type="search" id="glossaryFind" placeholder="日文、中文，或者成员的名字" aria-label="在词典里找" autocomplete="off"></label>
+      <button type="button" class="btn" id="glossaryAdd"><svg><use href="#i-plus"/></svg>添加</button>
+    </div>
+    <div class="segmented" id="glossaryKind" role="group" aria-label="看哪一类"></div>
+    <div class="glossary-list" id="glossaryList" tabindex="-1"></div>
+    <footer><span id="glossaryCount" role="status"></span><button type="button" class="link" id="glossaryBack" hidden></button></footer>
+    <button type="button" class="icon-button card-close" id="glossaryClose" title="关闭（Esc）" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
+  </dialog>
   <dialog class="poster" id="poster" aria-labelledby="posterTitle" tabindex="-1">
     <div class="poster-stage" id="posterStage"><canvas id="posterCanvas" tabindex="0" aria-label="壁纸预览，拖动照片调整位置，滚轮缩放"></canvas></div>
     <div class="poster-side">
@@ -1093,6 +1113,7 @@
   <script src="/ui/site.js"></script>
   <script src="/ui/collect.js"></script>
   <script src="/ui/wording.js"></script>
+  <script src="/ui/glossary.js"></script>
   <script src="/ui/front.js"></script>
   <script src="/ui/schedule.js"></script>
   <script src="/ui/app.js"></script>

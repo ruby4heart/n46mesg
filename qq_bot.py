@@ -42,6 +42,7 @@ TRANSLATION_VERSION = (1, 5)  # and has them translated
 MISSING = 1000  # the part that says what is missing
 PASSED_ON = -1  # in place of the parts of a message, if the plugin was the one to send it
 ROBOT_SECONDS = 25
+MODEL_SECONDS = 200  # to translate a part of an article
 
 # AstrBot passes on the words of QQ, mostly without the number.
 NO_PERMISSION = re.compile(r"40034105|40034035|主动消息.*无权限|无权限.*主动消息")
@@ -113,8 +114,9 @@ def plugin_archive(directory: Path, link: dict[str, Any] | None = None) -> bytes
         for path in sorted(directory.iterdir()):
             if path.is_file():
                 archive.write(path, f"{PLUGIN_NAME}/{path.name}")
-        for path in sorted((directory.parent / "answering").glob("*.py")):
-            archive.write(path, f"{PLUGIN_NAME}/answering/{path.name}")
+        for kind in ("*.py", "*.json"):
+            for path in sorted((directory.parent / "answering").glob(kind)):
+                archive.write(path, f"{PLUGIN_NAME}/answering/{path.name}")
         archive.write(directory.parent / "ui" / "kanji.json", f"{PLUGIN_NAME}/answering/kanji.json")
         if link:
             archive.writestr(f"{PLUGIN_NAME}/link.json", json.dumps(link))
@@ -429,16 +431,29 @@ class QqBotQueue:
 
     def ask_robot(self, robot: str, method: str, route: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         """Have the plugin ask QQ something about a robot, and wait for the answer."""
+        errand = {"kind": "robot", "robot": robot, "method": method, "route": route, "body": body}
+        return self._ask(errand, ROBOT_SECONDS, "机器人没有回应，请确认它在线，稍后再试")
+
+    @property
+    def has_model(self) -> bool:
+        """Whether a service for translations is set in the plugin, which this program may ask as well."""
+        return self.connected and self.plugin.get("model") is True
+
+    def ask_model(self, system: str, user: str) -> str:
+        """Have the plugin ask the service that is set there; its key stays where it is."""
+        errand = {"kind": "model", "system": system, "user": user}
+        return str(self._ask(errand, MODEL_SECONDS, "AstrBot 没有回应，请稍后再试").get("text") or "")
+
+    def _ask(self, errand: dict[str, Any], seconds: float, silence: str) -> dict[str, Any]:
         number = next(self.numbers)
-        errand = {"id": number, "kind": "robot", "robot": robot, "method": method, "route": route, "body": body}
-        deadline = time.monotonic() + ROBOT_SECONDS
+        errand, deadline = errand | {"id": number}, time.monotonic() + seconds
         with self.changed:
             self.errands[number] = {"job": errand, "given": False}
             self.changed.notify_all()
             try:
                 while "result" not in self.errands[number]:
                     if (remaining := deadline - time.monotonic()) <= 0:
-                        raise DownloadError("机器人没有回应，请确认它在线，稍后再试")
+                        raise DownloadError(silence)
                     self.changed.wait(remaining)
                 result = self.errands[number]["result"]
             finally:
@@ -449,9 +464,11 @@ class QqBotQueue:
 
     def _errand(self, robots: list[str]) -> dict[str, Any] | None:
         for errand in self.errands.values():
-            if not errand["given"] and errand["job"]["robot"] in robots and self.knows_menus:
+            job = errand["job"]
+            able = self.plugin.get("model") if job["kind"] == "model" else job["robot"] in robots and self.knows_menus
+            if not errand["given"] and able:
                 errand["given"] = True
-                return errand["job"]
+                return job
         return None
 
     def answered(self, number: int, result: dict[str, Any]) -> None:

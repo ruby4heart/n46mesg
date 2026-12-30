@@ -351,7 +351,7 @@ class ManagementPanelTests(unittest.TestCase):
 
     def test_the_newer_scripts_only_use_what_exists(self):
         server = (ROOT / "server.py").read_text(encoding="utf-8")
-        for name in ("splash", "folder", "card", "poster", "news", "wording", "player"):
+        for name in ("splash", "folder", "card", "poster", "news", "wording", "glossary", "player"):
             source = (ROOT / "ui" / f"{name}.js").read_text(encoding="utf-8")
             for used in set(re.findall(r'(?:\$|getElementById)\("(\w+)"\)', source)) - {"cardSince"}:
                 self.assertIn(f'id="{used}"', PAGE)

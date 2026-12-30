@@ -4,7 +4,8 @@ The program says each time which state is its newest.  Whatever is missing here
 is fetched in the background: first the texts, which are small, then photos and
 voice messages if the user wants them, the newest first and up to a limit.  The
 copy that is complete stays in use until the next one is.  Blogs and news that
-are newer come from the feeds, see reading.py.
+are newer come from the feeds, see reading.py, and old blogs from the official
+sites, see others.py.
 """
 
 import asyncio
@@ -19,11 +20,13 @@ from pathlib import Path
 from astrbot.api import logger
 
 from .answering import kept
-from .answering.answers import QqAnswers, ask_again
+from .answering.answers import FEED_DAYS, QqAnswers, ask_again
 from .answering.basics import BEIJING, JAPAN, UTC, DownloadError, night_end, parse_timestamp
 from .answering.sites import KINDS
 from .answering.template import TelegramTemplateSettings, message_text
+from .answering.translating import glossary_of
 from .answering.words import understand
+from .others import Others
 from .reading import Reader
 
 MOST_BYTES = 1 << 30  # for photos and voice messages
@@ -37,7 +40,7 @@ PHOTOS, VOICES = (".avif", ".webp", ".jpg"), (".ogg", ".m4a")
 
 
 class Copy:
-    def __init__(self, folder: Path, fetch, tell):
+    def __init__(self, folder: Path, fetch, tell, own=dict):
         self.folder = folder
         self.fetch = fetch  # writes a file of the program to a path
         self.tell = tell  # lets the program know how far it is
@@ -51,7 +54,8 @@ class Copy:
         self.full = False  # only the newest photos and voice messages have a place
         self.problem = ""
         self.lost: set[tuple] = set()  # what the program could not send either
-        self.reader = Reader(folder.with_name("feeds.json"), self._known, self._looked)
+        self.reader = Reader(folder.with_name("feeds.json"), self._known, self._looked, own)
+        self.others = Others(folder.with_name("old-blogs.bz2"), self._known, self.reader)
         self.telling: asyncio.Task | None = None
         self.answers = QqAnswers(
             library=lambda: self.kept, organizer=lambda: self, articles=self._articles,
@@ -59,6 +63,8 @@ class Copy:
             write=self._write, status=self._status, with_media=lambda: self.kept.contents["send_media"],
             receiving=lambda: False, folder=folder / "sent", available=lambda item: self._stored(item) is not None,
             goes_on=lambda umo: not night_end(time.time()),
+            photos=lambda: self.kept.contents.get("photos", "each"),
+            called=lambda: glossary_of(self.reader.plan).nicknames,
         )
 
     # -- what is here ------------------------------------------------------
@@ -70,6 +76,7 @@ class Copy:
     def load(self) -> None:
         """What was kept before AstrBot was started."""
         self.reader.load()
+        self.others.load()
         try:
             name, _, self.checked = (self.folder / "current").read_text("utf-8").partition("\n")
             state = kept.Kept(self.blocks, name, see)
@@ -95,7 +102,7 @@ class Copy:
         }
 
     def _articles(self) -> kept.KeptArticles:
-        return kept.KeptArticles(self.kept, self.reader.newer)
+        return kept.KeptArticles(self.kept, self.reader.newer, self.others)
 
     def _known(self, source: str, first: str, last: str) -> set[str]:
         if not self.kept:
@@ -128,6 +135,7 @@ class Copy:
         if not self.newest:
             await self.stop()
             await self.reader.forget()
+            await asyncio.to_thread(self.others.forget)
             self.kept, self.finished, self.problem, self.left, self.full = None, "", "", 0, False
             if self.folder.is_dir():
                 await asyncio.to_thread(shutil.rmtree, self.folder, True)
@@ -298,8 +306,8 @@ class Copy:
         """Nothing if the program itself is needed, or if the user has not allowed this chat."""
         if not self.kept or umo not in self.kept.contents["chats"] or text.split()[:1] == ["订阅"]:
             return None
-        parts = self.answers.answer(umo, text)
-        if HERE not in parts[0]["text"]:
+        parts = self.answers.answer(umo, text, follows=True)
+        if HERE not in parts[0]["text"] and text != "译文":
             note = f"（电脑没连上{self._how_new(text)}）"
             for part in parts:
                 if part["kind"] in {"text", "photo"}:  # QQ shows video and voice without any text
@@ -323,14 +331,23 @@ class Copy:
         if not self.kept or umo not in self.kept.contents["chats"]:
             return ""
         with contextlib.suppress(DownloadError):
-            if (what := understand(text, datetime.datetime.now(JAPAN).date()).what) in KINDS:
-                return what
+            wish = understand(text, datetime.datetime.now(JAPAN).date())
+            if wish.what in KINDS and not self._long_ago(wish):
+                return wish.what
         return ""
+
+    @staticmethod
+    def _long_ago(wish) -> bool:
+        """Whether nothing in a feed can be meant."""
+        today = datetime.datetime.now(JAPAN).date()
+        return bool(wish.order or wish.last and wish.last < f"{today - datetime.timedelta(days=FEED_DAYS)}")
 
     def _how_new(self, text: str) -> str:
         with contextlib.suppress(DownloadError):
-            what = understand(text, datetime.datetime.now(JAPAN).date()).what
-            kinds = KINDS if what == "pick" else {what} & KINDS.keys()  # "第 2 篇" of either
+            wish = understand(text, datetime.datetime.now(JAPAN).date())
+            if wish.what in KINDS and self._long_ago(wish):
+                return ""  # it does not become newer
+            kinds = KINDS if wish.what == "pick" else {wish.what} & KINDS.keys()  # "第 2 篇" of either
             if read := min(filter(None, map(self.reader.until, kinds)), default=0):
                 return f"，{in_beijing(datetime.datetime.fromtimestamp(read, UTC))} 从 RSS 读取"
         return f"，存到 {moment}" if (moment := self._until()) else ""

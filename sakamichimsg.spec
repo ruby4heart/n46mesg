@@ -43,6 +43,7 @@ a = Analysis(
         ("assets", "assets"),
         ("astrbot-plugin", "astrbot-plugin"),
         ("answering/*.py", "answering"),  # part of the plugin file as well
+        ("answering/*.json", "answering"),
     ],
     # Only the tray icon needs Pillow; this codec alone would take 8 MB.
     excludes=["PIL._avif", "PIL._imagingtk", "tkinter"],

@@ -225,7 +225,7 @@ function drawPeople() {
   const draw = (text) => {
     const needle = plainName(text);
     const read = (name) => `${memberCalled(name)?.roman || ""} ${meets.people.find((person) => samePerson(person.name, name))?.kana || ""}`;
-    const found = all.filter(({ name, near }) => (needle ? plainName(`${name} ${read(name)}`).includes(needle) : near !== null));
+    const found = all.filter(({ name, near }) => (needle ? plainName(`${name} ${read(name)}`).includes(needle) || calledSo(name, text) : near !== null));
     const own = text && !found.length ? [{ name: text, near: false, typed: true }] : [];
     list.replaceChildren(...[...found, ...own].map(({ name, near, typed }) => h("button", { type: "button", class: near ? "near" : "", onclick: () => choose(name) },
       meetFace(name, typed ? "" : today()), h("span", { lang: "ja" }, typed ? `用“${name}”` : name))));

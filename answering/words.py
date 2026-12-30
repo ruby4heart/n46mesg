@@ -29,8 +29,14 @@ COMMANDS = {
     "帮助": "help", "help": "help", "指令": "help", "菜单": "help",
     "状态": "status", "成员": "members", "那年今天": "years",
     "更多": "more", "下一页": "more", "继续": "more",
+    "译文": "translation", "翻译": "translation", "原图": "each", "拼图": "sheet",
 }
 SEARCH = {"搜索", "搜", "查找", "search"}
+# Not the newest, but another one.  "第一篇" of a list that was just sent is number 1 there.
+OLDEST = re.compile(r"最早|最初|最老|最旧|第一次|首篇|(?:的|\s)第一[篇条條张張]")
+ANY = re.compile(r"随机|隨機|随便|任意|抽一?[篇条條张張个個]|ランダム|random", re.IGNORECASE)
+# How the photos of a blog are sent this time.
+PHOTOS = (("sheet", re.compile(r"拼图|拼图片|合并图|拼起来")), ("each", re.compile(r"原图|全图|单张|一张张|逐张")))
 
 _YEAR = r"(?:(?P<year>20\d\d)[-/.年]\s*|(?P<ago>今年|去年|前年)的?\s*)"
 _WORDS = {"今天": 0, "今日": 0, "当天": 0, "当日": 0, "昨天": -1, "昨日": -1, "前天": -2, "大前天": -3, "明天": 1, "后天": 2}
@@ -49,6 +55,8 @@ class Wish:
     count: int = 0
     number: int = 0  # of the list that was sent last
     needle: str = ""
+    order: str = ""  # "oldest" or "any", or empty for the newest
+    photos: str = ""  # "each" or "sheet", or empty for whatever is set
 
     @property
     def kinds(self) -> tuple[str, ...]:
@@ -198,8 +206,16 @@ def understand(text: str, today: date) -> Wish:
         if not needle:
             raise DownloadError(f"要搜索什么？例如：{COMMAND} 搜索 圣诞")
 
+    photos = ""
+    for how, words in PHOTOS:
+        if words.search(text):
+            photos, text = how, words.sub(" ", text)
     if number := re.search(rf"第\s*(\d{{1,3}})\s*{_UNIT}", text):
-        return Wish("pick", number=int(number[1]))
+        return Wish("pick", number=int(number[1]), photos=photos)
+    order = ""
+    for name, words in (("oldest", OLDEST), ("any", ANY)):
+        if words.search(text):
+            order, text = name, words.sub(" ", text)
     subjects = [name for name, words in SUBJECTS if re.search(words, text, re.IGNORECASE)]
     what = subjects[0] if subjects else ""
     span, text = _span(text, today, ahead=what == "schedule")
@@ -211,10 +227,12 @@ def understand(text: str, today: date) -> Wish:
         count = int(number[1]) if number[1] else _DIGITS[number[2]]
         text = text[: number.start()] + " " + text[number.end():]
     text = re.sub(r"[的，,。.!！?？、:：“”\"]|全部|所有|给我|我要|看看", " ", text)
-    if not what and (span or count or needle):
+    if not what and photos:
+        what = "blog"
+    if not what and (span or count or needle or order):
         what = "messages"
     days = tuple(f"{day:%Y-%m-%d}" for day in span) if span else ("", "")
-    return Wish(what, " ".join(text.split()), *days, count=count, needle=needle)
+    return Wish(what, " ".join(text.split()), *days, count=count, needle=needle, order=order, photos=photos)
 
 
 def in_words(first: str, last: str, today: date) -> str:
