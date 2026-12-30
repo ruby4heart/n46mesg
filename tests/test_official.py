@@ -5,6 +5,7 @@ import sys
 import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from answering import official
@@ -98,6 +99,9 @@ class OldBlogTests(unittest.TestCase):
 
     def test_what_is_said_when_it_does_not_work(self):
         self.assertIn("撤下", self.old.look_up([("nogizaka", "山下 美月")]))
+        with patch.object(self.old, "_page", return_value=([], 0, "")):  # somebody who is still there
+            said = self.old.look_up([("nogizaka", "井上 和")])
+        self.assertIn("这次没有给出井上 和的博客", said)
         self.sites.trouble = BlogRssError("连不上")
         self.assertIn("读不到", self.old.look_up([("nogizaka", "井上 和")]))
         self.sites.trouble = None

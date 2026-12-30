@@ -21,6 +21,7 @@ from urllib.request import Request, urlopen
 
 from .basics import JAPAN, SERVICES, parse_timestamp
 from .feeds import BlogRssError, entry_from_html, network_trouble, read_limited
+from .people import current
 from .sites import member_number
 
 
@@ -187,7 +188,8 @@ class OldBlogs:
         if service == "nogizaka":
             entries, *_ = self._page(service, number=number, size=EVERYTHING)
             self._note(name, entries)
-            self.done[(name,)] = time.monotonic()
+            if entries or not current([name]):
+                self.done[(name,)] = time.monotonic()
         elif first:
             for month in _months(first, last):
                 if self._once(name, month):
@@ -298,5 +300,7 @@ class OldBlogs:
             self.lock.release()
         if problems:
             return problems[0]
-        gone = [name for _, name in members if name in self.gone]
-        return f"{'、'.join(gone)}的博客已经从官网撤下，只有已经存下的" if gone else ""
+        empty = [name for _, name in members if name in self.gone]
+        if there := current(empty):  # no blogs of somebody who has not left: it is the site
+            return f"官网这次没有给出{'、'.join(there)}的博客，过一会儿再发一次"
+        return f"{'、'.join(empty)}的博客已经从官网撤下，只有已经存下的" if empty else ""
