@@ -482,6 +482,12 @@ class BlogRssUiTests(unittest.TestCase):
         for path in ("/api/blog/status", "/api/site/settings", "/api/site/try-server"):
             self.assertIn(path, SETTINGS)
 
+    def test_nothing_is_read_from_what_is_not_there(self):
+        """`a?.id === b.id && a.days` fails when neither of them has one; a report of a meeting could not be opened."""
+        for script in sorted((ROOT / "ui").glob("*.js")):
+            with self.subTest(script=script.name):
+                self.assertNotRegex(script.read_text(encoding="utf-8"), r"\b(\w+)\?\.\w+ === \w+\.\w+ && \1\.\w")
+
     def test_messages_and_posts_keep_their_original_layout(self):
         browse = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
         studio = (ROOT / "ui" / "tools.js").read_text(encoding="utf-8")

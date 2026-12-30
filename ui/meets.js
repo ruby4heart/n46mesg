@@ -362,7 +362,7 @@ function meetFacts(meet) {
     $("meetPane").querySelector(".meet-plan")?.replaceWith(meetPlan(meet));
   };
   const facts = h("div", { class: "meet-facts" },
-    known?.id === meet.signup && known.days.length ? eventDayChoice(meet, known, changed) : h("div", { class: "meet-day" }, day),
+    known?.days.length && known.id === meet.signup ? eventDayChoice(meet, known, changed) : h("div", { class: "meet-day" }, day),
     h("select", { class: known ? "meet-parts" : null, "aria-label": "第几部", onchange: (happened) => setPart(Number(happened.target.value)) },
       h("option", { value: "0" }, "第几部"), Array.from({ length: parts }, (_, index) => h("option", { value: String(index + 1), selected: meet.part === index + 1 },
         `第${index + 1}部${starts[index + 1] ? ` ${starts[index + 1]}` : ""}`))),
