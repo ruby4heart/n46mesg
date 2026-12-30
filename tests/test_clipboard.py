@@ -4,6 +4,7 @@ import os
 import struct
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -68,6 +69,15 @@ class ClipboardTests(unittest.TestCase):
         for name in ("a", "b", "b"):
             path = self.copied_file(self.copy((photo(), "image/jpeg"), name))
         self.assertEqual(list((self.root / "clipboard").rglob("*.*")), [path])
+
+    def test_two_at_once_do_not_take_the_file_from_each_other(self):
+        found = []
+        put = lambda formats: found.append(self.copied_file(formats).is_file())  # noqa: E731
+        with patch.object(clipboard, "SUPPORTED", True), patch.object(clipboard, "_put", put):
+            with ThreadPoolExecutor(8) as together:
+                list(together.map(lambda number: self.board.copy((photo(), "image/jpeg"), str(number)), range(24)))
+        self.assertEqual(found, [True] * 24)
+        self.assertEqual(len(list((self.root / "clipboard").rglob("*.jpg"))), 1)
 
     def test_names_are_harmless(self):
         for wanted, expected in (

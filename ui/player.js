@@ -168,8 +168,7 @@ function connectPlayer() {
   });
   $("playerSpeed").addEventListener("click", (event) => {
     event.stopPropagation();
-    const place = event.currentTarget.getBoundingClientRect();
-    openMenu(playerWays(), place.left, place.top - 6);
+    menuBelow(event.currentTarget, playerWays());
   });
   navigator.mediaSession?.setActionHandler("previoustrack", step(-1));
   navigator.mediaSession?.setActionHandler("nexttrack", step(1));

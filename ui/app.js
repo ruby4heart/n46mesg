@@ -131,7 +131,7 @@ function placeToasts() {
 
 /* What only the machine says about a mistake is for its log. */
 function plainWords(text) {
-  if (/[\u3040-\u30ff\u4e00-\u9fff]/.test(text)) return text;
+  if (/[\u3040-\u30ff\u4e00-\u9fff]/.test(text)) return text.length > 160 ? `${text.slice(0, 160)}…` : text;
   console.error(text);
   return "没有成功，请再试一次";
 }
@@ -161,6 +161,8 @@ function askDialog({ title, body, ok = "确定", cancel = true }) {
     dialog.returnValue = "cancel";
     dialog.addEventListener("close", () => resolve(dialog.returnValue === "ok"), { once: true });
     dialog.showModal();
+    if (document.activeElement === $("dialogBody")) $("dialogOk").focus(); /* a long text takes the focus itself */
+    $("dialogBody").scrollTop = 0; /* the first field or button may be far down */
   });
 }
 
@@ -400,9 +402,9 @@ function cover(title, words, action, pictures, festive = false) {
     festive ? h("div", { class: "confetti", "aria-hidden": "true" }, Array.from({ length: 16 }, () => h("i"))) : null,
     h("div", { class: "strips" }, pictures.map((message, index) => {
       const name = memberName(message)?.name || "";
-      return h("button", { type: "button", class: "strip", "aria-label": `${name} ${shortTime(message.published_at)}`, onclick: () => openViewer(pictures, index) },
+      return Object.assign(h("button", { type: "button", class: "strip", "aria-label": `${name} ${shortTime(message.published_at)}`, onclick: () => openViewer(pictures, index) },
         h("img", { src: previewOf(message), alt: "" }),
-        h("span", {}, h("b", { lang: "ja" }, name), shortTime(message.published_at)));
+        h("span", {}, h("b", { lang: "ja" }, name), shortTime(message.published_at))), { shown: message });
     })),
     h("div", { class: "cover-words" }, h("h1", {}, title), h("p", {}, words), action));
 }
@@ -868,8 +870,7 @@ function letterNode(message, view) {
     type: "button", class: "dots", "aria-label": "更多操作", "aria-haspopup": "menu",
     onclick: (event) => {
       event.stopPropagation();
-      const place = dots.getBoundingClientRect();
-      openMenu(letterMenu(message), place.left, place.bottom + 4);
+      menuBelow(dots, letterMenu(message));
     }
   }, "...");
   const heart = h("button", {
@@ -932,7 +933,7 @@ function textParagraphs(message) {
 
 async function copyText(text) {
   try {
-    await navigator.clipboard.writeText(text);
+    await writeClipboard(text);
     toast("已复制");
   } catch { toast("没有复制成功，请再试一次", "error"); }
 }
@@ -1258,14 +1259,41 @@ const wallpaperOf = (message) => () => void setWallpaper(mediaPlace(message));
 const MEDIA_NAMES = { photo: "照片", video: "视频", audio: "语音" };
 const mediaName = (message) => `${memberName(message)?.name || message.author || "message"}-${tokyo(message.published_at)?.day || ""}-${message.number || message.id}`;
 
+const originalUrl = (message) => message.article ? siteUrl("picture", { id: message.article, n: message.number, original: 1 })
+  : message.original_url ? `${message.original_url}?original=1` : message.file_url;
+
+/* A server's own clipboard is of no use; there the browser takes a photo, as the one kind that it knows. */
+const canCopy = (message) => app.wallpaper.supported || (message.type === "photo" && Boolean(window.ClipboardItem && navigator.clipboard?.write));
+
+async function asPng(url) {
+  const reply = await fetch(url);
+  if (!reply.ok) throw new Error("没有取到原图，请再试一次");
+  const image = await createImageBitmap(await reply.blob());
+  const canvas = h("canvas", { width: image.width, height: image.height });
+  canvas.getContext("2d").drawImage(image, 0, 0);
+  return new Promise((resolve) => { canvas.toBlob(resolve, "image/png"); });
+}
+
 /* As a file, so that a messenger or a folder takes it as well. */
+let copying = null;
+
+/* One after the other: what was asked for last is what can be pasted. */
 async function copyMedia(message) {
+  if (copying?.message === message) return;
+  const before = copying?.done;
+  const mine = copying = { message };
+  mine.done = Promise.resolve(before).then(() => copyNow(message)).finally(() => { if (copying === mine) copying = null; });
+  await mine.done;
+}
+
+async function copyNow(message) {
   const slow = window.setTimeout(() => toast("正在从官网取原文件…"), 500);
   try {
-    await post("/api/app/copy", { ...mediaPlace(message), name: mediaName(message) });
-    toast(`已复制${MEDIA_NAMES[message.type]}，可以粘贴到聊天窗口或文件夹里`);
+    if (app.wallpaper.supported) await post("/api/app/copy", { ...mediaPlace(message), name: mediaName(message) });
+    else await navigator.clipboard.write([new ClipboardItem({ "image/png": asPng(originalUrl(message)) })]);
+    toast(app.wallpaper.supported ? `已复制${MEDIA_NAMES[message.type]}，可以粘贴到聊天窗口或文件夹里` : "已复制照片，可以粘贴到聊天窗口里");
   } catch (error) {
-    toast(error.message, "error");
+    toast(error.name === "NotAllowedError" ? "浏览器没有允许复制，请再点一次，或用“保存照片”" : error.message, "error");
   } finally {
     window.clearTimeout(slow);
   }
@@ -1273,13 +1301,8 @@ async function copyMedia(message) {
 
 function saveMedia(message) {
   if (message.sent) return saveMail(message.sent);
-  const name = mediaName(message);
-  if (message.article) {
-    saveFile(siteUrl("picture", { id: message.article, n: message.number, original: 1 }), `${name}.jpg`);
-    return;
-  }
-  const url = message.original_url || message.file_url;
-  saveFile(message.original_url ? `${url}?original=1` : url, name + (/\.\w+$/.exec(url)?.[0] || ""));
+  const kind = message.article ? ".jpg" : /\.\w+$/.exec(message.original_url || message.file_url)?.[0] || "";
+  saveFile(originalUrl(message), mediaName(message) + kind);
 }
 
 function closeViewer() {
@@ -1363,33 +1386,48 @@ function mediaMenu(message) {
   const name = MEDIA_NAMES[message.type];
   if (!name || !message.file_url) return [];
   return [
-    app.wallpaper.supported && { label: `复制${name}`, key: app.viewer ? "Ctrl+C" : "", run: () => void copyMedia(message) },
-    { label: `保存${name}…`, run: () => saveMedia(message) },
-    ...(message.article ? [] : keepMenu(message))
+    canCopy(message) && { label: `复制${name}`, key: app.viewer ? "Ctrl+C" : "", run: () => void copyMedia(message) },
+    { label: `保存${name}…`, run: () => saveMedia(message) }
   ];
 }
 
-function letterMenu(message) {
+const chatOf = (message) => ({ label: "在消息里查看", run: () => void openChat(memberName(message), message.id) });
+
+/* A photo of a blog, or one on the first page. */
+function photoMenu(message) {
+  const article = message.article && Object.values(site).find((shelf) => shelf?.article?.entry_id === message.article)?.article;
+  return [
+    ...mediaMenu(message), "-",
+    message.type === "photo" && { label: "做壁纸…", run: () => void openPoster({ message }) },
+    !message.article && chatOf(message),
+    "-", article && { label: "更多", more: articleMenu(article).flatMap((item) => item?.more || [item]) }
+  ];
+}
+
+/* First what is likely to be wanted with the thing below the pointer, so that the menu stays
+   small enough to see it; everything else is one step further. */
+function letterMenu(message, onMedia = false) {
   const original = personalText(message.text).trim();
   const translation = personalText(message.translation_zh).trim();
-  return [
-    message.type === "audio" && { label: "从这条开始连播", run: () => void playVoices(message) },
-    favoriteMenu(message),
-    { label: message.later ? "标为已读" : "标为未读", run: () => void setLater(message, !message.later) },
-    "-",
+  const media = mediaMenu(message);
+  const words = [
     original && { label: "复制原文", run: () => void copyText(original) },
     translation && { label: "复制译文", run: () => void copyText(translation) },
     original && !translation && { label: "翻译这条", run: () => void translateMessage(message) },
     original && (translation || !app.watch?.settings?.translation?.api_key_configured)
-      && { label: translation ? "改译文…" : "自己写译文…", run: () => void correctTranslation(message) },
-    "-",
-    ...subtitleMenu(message),
-    "-",
-    ...mediaMenu(message),
-    message.type === "photo" && { label: "做聊天背景…", run: () => void openBackdrop(memberName(message), message) },
-    { label: "做成图片", run: () => sendToStudio([message]) },
-    app.page !== "messages" ? { label: "在消息里查看", run: () => void openChat(memberName(message), message.id) } : { label: "挑几条做成图片", run: () => { startPicking(); app.picked.set(message.id, message); drawTimeline(); renderPicked(); } }
+      && { label: translation ? "改译文…" : "自己写译文…", run: () => void correctTranslation(message) }
   ];
+  const marks = [favoriteMenu(message), { label: message.later ? "标为已读" : "标为未读", run: () => void setLater(message, !message.later) }];
+  const backdrop = message.type === "photo" && { label: "做聊天背景…", run: () => void openBackdrop(memberName(message), message) };
+  const uses = [
+    { label: "做成图片", run: () => sendToStudio([message]) },
+    app.page !== "messages" ? chatOf(message)
+      : { label: "挑几条做成图片", run: () => { startPicking(); app.picked.set(message.id, message); drawTimeline(); renderPicked(); } }
+  ];
+  if (!media.length) return [...marks, "-", ...words, "-", ...uses];
+  const listening = [message.type === "audio" && { label: "从这条开始连播", run: () => void playVoices(message) }, ...subtitleMenu(message)];
+  if (onMedia) return [...media, "-", ...listening, backdrop, "-", marks[0], { label: "更多", more: [marks[1], ...keepMenu(message), "-", ...words, "-", ...uses] }];
+  return [...marks, "-", ...words, "-", uses[0], { label: "更多", more: [...media, ...keepMenu(message), "-", ...listening, backdrop, "-", uses[1]] }];
 }
 
 function memberMenu(member) {
@@ -1424,20 +1462,26 @@ function describeTarget(target) {
     const message = app.viewer.items[app.viewer.index];
     const { supported, can_restore: changed } = app.wallpaper;
     if (message.sent) return [{ label: "保存图片", run: () => saveMail(message.sent) }, "-", { label: "关闭", key: "Esc", run: leaveViewer }];
-    return [
-      { ...favoriteMenu(message), key: "F" }, ...mediaMenu(message),
-      message.type === "photo" && { label: "做壁纸…", run: () => void openPoster({ message }) },
+    const more = [
       message.type === "photo" && !message.article && { label: "做聊天背景…", run: () => void openBackdrop(memberName(message), message) },
       supported && message.type === "photo" && { label: "直接设为桌面壁纸", run: wallpaperOf(message) },
       changed && { label: "换回原来的壁纸", run: () => void setWallpaper({ restore: true }) },
+      ...(message.article ? [] : keepMenu(message)),
       "-", ...subtitleMenu(message), "-",
       app.viewer.items.length > 1 && { label: "幻灯片", key: "空格", checked: app.viewer.slides, run: () => setSlides(!app.viewer.slides) },
-      !message.article && { label: "在消息里查看", run: locateViewed },
+      !message.article && { label: "在消息里查看", run: locateViewed }
+    ];
+    return [
+      ...mediaMenu(message), "-", { ...favoriteMenu(message), key: "F" },
+      message.type === "photo" && { label: "做壁纸…", run: () => void openPoster({ message }) },
+      more.some((item) => item && item !== "-") && { label: "更多", more },
       "-", { label: "关闭", key: "Esc", run: leaveViewer }
     ];
   }
   const world = target.closest("[data-world-choice]")?.dataset.worldChoice;
   if (world) return officialMenu(world);
+  const { shown } = target.closest(".strip, .blog-photo") || {};
+  if (shown) return photoMenu(shown);
   const written = target.closest(".talk-line");
   if (written) return lineMenu(meets.open, meets.open.lines[Number(written.dataset.line)]);
   const member = target.closest("[data-member]");
@@ -1452,15 +1496,15 @@ function describeTarget(target) {
   const sent = target.closest("[data-mail]");
   if (sent && !app.picking) return mailMenu(sent.dataset.mail);
   const letter = target.closest(".letter[data-message]");
-  if (letter && !app.picking) return letterMenu(messageOf(letter.dataset.message));
+  if (letter && !app.picking) return letterMenu(messageOf(letter.dataset.message), Boolean(target.closest(".media-open, .video-wrap, .bubble.audio")));
   const tile = target.closest(".tile[data-message]");
   if (tile) {
     const message = messageOf(tile.dataset.message);
     return [
       { label: message.type === "audio" ? "从这条开始连播" : "打开", run: () => tile.click() },
       favoriteMenu(message),
-      { label: "在消息里查看", run: () => void openChat(memberName(message), message.id) },
-      "-", ...mediaMenu(message)
+      chatOf(message),
+      "-", ...mediaMenu(message), ...keepMenu(message)
     ];
   }
   if (target.closest("#dayLetters, #thenScroll, #favoriteScroll")) {
@@ -1586,7 +1630,7 @@ function connectKeys() {
     const page = PAGE_KEYS[Number(event.key) - 1];
     if (page) goTo(page);
     else if (event.key === "ArrowDown" && !event.target.matches?.("input, textarea")) void readNext();
-    else if (event.key.toLowerCase() === "c" && app.viewer && app.wallpaper.supported && !String(window.getSelection())) void copyMedia(app.viewer.items[app.viewer.index]);
+    else if (event.key.toLowerCase() === "c" && app.viewer && canCopy(app.viewer.items[app.viewer.index]) && !String(window.getSelection())) void copyMedia(app.viewer.items[app.viewer.index]);
     else if (event.key === ",") goTo("settings");
     else if (event.key.toLowerCase() === "k") openFinder();
     else if (event.key.toLowerCase() === "f" && !app.viewer) {

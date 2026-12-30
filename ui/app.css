@@ -1700,14 +1700,16 @@ progress.thin::-webkit-progress-value { border-radius: 2px; background: var(--fi
 .dialog { position: fixed; width: min(440px, 90vw); padding: 26px 28px 22px; border: 0; border-radius: var(--round-l); background: var(--raised); color: var(--ink); box-shadow: var(--lift-3); }
 .dialog::backdrop { background: rgb(43 30 50 / .45); }
 .dialog h2 { margin-bottom: 10px; font-size: 18px; font-weight: 700; }
-.dialog #dialogBody { display: grid; gap: 14px; white-space: pre-line; }
+#dialog > form { display: flex; flex-direction: column; max-height: calc(100vh - 88px); }
+/* Long texts move between the title and the buttons, which stay in sight. */
+.dialog #dialogBody { display: grid; gap: 14px; min-height: 0; margin: -4px -28px; padding: 4px 28px; overflow-y: auto; overscroll-behavior: contain; white-space: pre-line; outline: none; }
 .dialog .actions { justify-content: flex-end; margin-top: 22px; }
 .letter-turn { display: flex; align-items: center; justify-content: space-between; color: var(--muted); }
 .letter-meaning { max-height: 150px; padding: 10px 14px; overflow-y: auto; border-radius: var(--round); background: var(--tint); font-size: 13px; line-height: 1.7; white-space: pre-line; }
 .letter-meaning b { display: block; color: var(--accent-dark); font-size: 12px; }
 
-.toasts { position: fixed; inset: auto auto 28px 50%; z-index: 80; margin: 0; padding: 0; border: 0; background: none; overflow: visible; display: grid; justify-items: center; gap: 8px; transform: translateX(-50%); pointer-events: none; }
-.toast { display: flex; align-items: center; gap: 14px; max-width: 520px; padding: 10px 20px; border-radius: 12px; background: var(--toast); color: #fff; box-shadow: var(--lift-2); }
+.toasts { position: fixed; inset: auto auto 28px 50%; z-index: 80; width: max-content; max-width: calc(100vw - 32px); margin: 0; padding: 0; border: 0; background: none; overflow: visible; display: grid; justify-items: center; gap: 8px; transform: translateX(-50%); pointer-events: none; }
+.toast { display: flex; align-items: center; gap: 14px; max-width: min(520px, 100%); overflow-wrap: anywhere; padding: 10px 20px; border-radius: 12px; background: var(--toast); color: #fff; box-shadow: var(--lift-2); }
 .toast button { flex: none; color: var(--glow); font-weight: 600; pointer-events: auto; }
 .toast.error { background: var(--danger); }
 

@@ -190,7 +190,7 @@ async function leaveDoor() {
 
 async function tellHosting() {
   const line = h("code", { class: "selectable" }, INSTALL_LINE);
-  const copy = h("button", { type: "button", class: "btn secondary", onclick: () => void navigator.clipboard.writeText(INSTALL_LINE).then(() => toast("复制好了")) }, "复制");
+  const copy = h("button", { type: "button", class: "btn secondary", onclick: () => void copyText(INSTALL_LINE) }, "复制");
   const open = await askDialog({
     title: "放到自己的服务器上，24 小时运行", ok: "看完整说明", cancel: "关闭",
     body: h("div", { class: "hosting" },

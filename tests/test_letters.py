@@ -114,7 +114,7 @@ class LettersTests(OrganizerCase):
 
         self.organizer.client = client
         self.organizer.set_enabled(True)
-        self.wait(lambda: self.organizer.status()["finished_at"])
+        self.wait(lambda: "messages" in self.organizer.status()["last"])
         self.assertEqual([item["id"] for item in letters.read(self.place)], [5])
         self.assertEqual(self.organizer.status()["last"]["messages"]["problems"], [])
 

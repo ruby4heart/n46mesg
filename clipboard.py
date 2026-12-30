@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import struct
+import threading
 import time
 from ctypes import wintypes
 from pathlib import Path
@@ -99,11 +100,16 @@ class Clipboard:
 
     def __init__(self, directory: Path) -> None:
         self.directory = directory
+        self._one_at_a_time = threading.Lock()  # each one removes the files of the others
 
     def copy(self, found: Path | tuple[bytes, str], name: str) -> str:
         """Returns the name of the file."""
         if not SUPPORTED:
             raise DownloadError("只有 Windows 可以复制文件")
+        with self._one_at_a_time:
+            return self._copy(found, name)
+
+    def _copy(self, found: Path | tuple[bytes, str], name: str) -> str:
         path = self._place(found, name)
         formats = {CF_HDROP: file_list(path.resolve())}
         if path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:

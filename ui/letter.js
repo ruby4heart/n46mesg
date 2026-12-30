@@ -42,7 +42,7 @@ async function writeLetter(member) {
   Object.assign(letter, { value: draft.ja });
   async function take(words) {
     try {
-      await navigator.clipboard.writeText(letter.value.trim());
+      await writeClipboard(letter.value.trim());
       if (words) toast(words);
       return true;
     } catch {

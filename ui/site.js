@@ -497,6 +497,13 @@ async function keepArticle(article, size) {
 function articleMenu(article) {
   const member = article.kind === "blog" && memberCalled(article.member_name, article.service);
   const details = article.body !== undefined;
+  const more = [
+    details && article.pictures > article.kept && { label: `保存照片到这台电脑（${article.pictures} 张）`, run: () => void keepArticle(article, "small") },
+    details && article.pictures > 0 && { label: "保存全部原图", run: () => void keepArticle(article, "original") },
+    "-",
+    article.kind === "blog" && { label: `只看 ${article.member_name} 的博客`, run: () => openBlogOf(article.member_name, article.service) },
+    member && { label: `看 ${member.name} 的消息`, run: () => void openChat(member) }
+  ];
   return [
     !details && { label: "打开", run: () => visitArticle(article) },
     { label: article.favorite ? "取消收藏" : "收藏", run: () => void loveArticle(article) },
@@ -506,12 +513,7 @@ function articleMenu(article) {
     article.link && { label: "在官网打开", run: () => openOutside(article.link) },
     article.kind === "blog" && { label: "做成长图", run: () => toStudio(article) },
     details && article.translation && { label: "重新翻译", run: () => void translateArticle(article) },
-    details && article.pictures > 0 && "-",
-    details && article.pictures > article.kept && { label: `保存照片到这台电脑（${article.pictures} 张）`, run: () => void keepArticle(article, "small") },
-    details && article.pictures > 0 && { label: "保存原图", run: () => void keepArticle(article, "original") },
-    "-",
-    article.kind === "blog" && { label: `只看 ${article.member_name} 的博客`, run: () => openBlogOf(article.member_name, article.service) },
-    member && { label: `看 ${member.name} 的消息`, run: () => void openChat(member) }
+    "-", more.some((item) => item && item !== "-") && { label: "更多", more }
   ];
 }
 
@@ -576,7 +578,7 @@ function articleBody(article, language) {
 
 function blogPhoto(photos, position) {
   const { file_url: url, number: place } = photos[position];
-  const figure = h("figure", { class: "blog-photo" });
+  const figure = Object.assign(h("figure", { class: "blog-photo" }), { shown: photos[position] });
   const show = () => {
     const arrived = (here) => {
       figure.classList.remove("arriving");
@@ -633,11 +635,6 @@ function drawArticle(shelf) {
     h("div", { class: "scroll" }, isBlog ? blogArticle(article, title, content) : newsArticle(article, title, content)));
   reader.querySelector(".scroll").scrollTop = place;
 }
-
-const menuBelow = (button, items) => {
-  const box = button.getBoundingClientRect();
-  openMenu(items, box.left, box.bottom + 4);
-};
 
 /* As on the official site, in the colours of the member. */
 function blogArticle(article, title, content) {

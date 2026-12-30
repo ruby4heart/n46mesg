@@ -39,9 +39,13 @@ function closeMenu() {
   menu = null;
 }
 
-/* Items: { label, run, key, checked, disabled, danger }, or "-" for a line.
-   The menu never takes the focus, so that a text field keeps its selection. */
-function openMenu(items, x, y) {
+const DOUBLE_CLICK = 400;
+
+/* Items: { label, run, key, checked, disabled, danger }, "-" for a line, or
+   { label, more } for the part of a long menu that takes its place on request.
+   The menu never takes the focus, so that a text field keeps its selection.
+   Where there is no room below and to the right, it ends at `up` and `back`. */
+function openMenu(items, x, y, { owner = null, up = y, back = x, onward = false } = {}) {
   closeMenu();
   const wanted = items.filter(Boolean)
     .filter((item, index, all) => item !== "-" || (index && all[index - 1] !== "-" && index < all.length - 1));
@@ -51,17 +55,39 @@ function openMenu(items, x, y) {
     : h("button", {
       type: "button", role: "menuitem", tabIndex: -1, disabled: item.disabled,
       class: `${item.danger ? "danger" : ""} ${item.checked ? "checked" : ""}`,
-      onclick: () => { closeMenu(); item.run(); }
-    }, h("span", {}, item.label), item.key ? h("kbd", {}, item.key) : null)));
+      onclick: (event) => {
+        if (event.detail > 1) return; /* the second half of a double click was not meant for the new menu */
+        if (item.more) openMenu(item.more, x, y, { owner, up, back, onward: true });
+        else { closeMenu(); item.run(); }
+      }
+    }, h("span", {}, item.label), item.more ? h("kbd", { class: "onward" }) : item.key ? h("kbd", {}, item.key) : null)));
   box.addEventListener("mousedown", (event) => event.preventDefault());
   box.addEventListener("mousemove", (event) => {
     const button = event.target.closest("button:enabled");
     if (button) markMenuItem(button);
   });
-  (document.querySelector("dialog[open]") || document.body).append(box);
-  box.style.left = `${Math.max(6, Math.min(x, innerWidth - box.offsetWidth - 6))}px`;
-  box.style.top = `${Math.max(6, y + box.offsetHeight > innerHeight - 6 ? y - box.offsetHeight : y)}px`;
-  menu = { box, active: null };
+  (owner?.closest("dialog[open]") || document.body).append(box);
+  box.style.left = `${fitBeside(x, back, box.offsetWidth, innerWidth)}px`;
+  box.style.top = `${fitBeside(y, up, box.offsetHeight, innerHeight)}px`;
+  menu = { box, owner, active: null, seen: owner?.getBoundingClientRect(), since: onward ? performance.now() : -Infinity };
+}
+
+/* After the pointer, else before it, else as far as the window reaches: what was clicked stays in sight. */
+function fitBeside(after, before, size, room, rim = 6) {
+  if (after + size <= room - rim) return Math.max(rim, after);
+  return before - size >= rim ? before - size : Math.max(rim, room - rim - size);
+}
+
+const menuBelow = (button, items) => {
+  const { left, right, top, bottom } = button.getBoundingClientRect();
+  openMenu(items, left, bottom + 4, { owner: button, up: top - 4, back: right });
+};
+
+/* Pictures that arrive move the page a little under an open menu; it only goes when its owner has moved away. */
+function followOwner(event) {
+  if (!menu || menu.box.contains(event.target) || !menu.owner?.isConnected) return;
+  const { left, top } = menu.owner.getBoundingClientRect();
+  if (Math.abs(left - menu.seen.left) + Math.abs(top - menu.seen.top) > 4) closeMenu();
 }
 
 function markMenuItem(button) {
@@ -76,10 +102,28 @@ function menuKey(event) {
   if (step) {
     const position = buttons.indexOf(menu.active);
     markMenuItem(buttons[(position + step + buttons.length + (position < 0 && step < 0 ? 1 : 0)) % buttons.length]);
-  } else if (event.key === "Enter" || event.key === " ") menu.active?.click();
-  else closeMenu();
+  } else if (["Enter", " "].includes(event.key) || (event.key === "ArrowRight" && menu.active?.querySelector(".onward"))) menu.active?.click();
+  else if (["Control", "Shift", "Alt", "Meta"].includes(event.key)) return;
+  else {
+    closeMenu();
+    if (event.ctrlKey || event.key.length === 1) return; /* the keys that the menu shows do what they say */
+  }
   event.preventDefault();
   event.stopPropagation();
+}
+
+/* A page that is not opened with https has no clipboard of its own; there the old way still works. */
+async function writeClipboard(text) {
+  if (navigator.clipboard) return navigator.clipboard.writeText(text);
+  const before = document.activeElement;
+  const field = h("textarea", { class: "off-screen", "aria-hidden": "true" });
+  field.value = text;
+  (before?.closest("dialog[open]") || document.body).append(field);
+  field.select();
+  const copied = document.execCommand("copy");
+  field.remove();
+  before?.focus({ preventScroll: true });
+  if (!copied) throw new Error("没有复制成功，请再试一次");
 }
 
 function textMenu(field) {
@@ -118,13 +162,26 @@ function connectMenus(describe = () => []) {
     const field = event.target.closest(TEXT_FIELD);
     if (field) field.focus();
     const items = field ? textMenu(field) : [...selectionMenu(), "-", ...describe(event.target)];
-    openMenu(items, event.clientX, event.clientY);
+    openMenu(items, event.clientX, event.clientY, { owner: event.target });
   });
-  document.addEventListener("mousedown", (event) => {
-    if (menu && !menu.box.contains(event.target)) closeMenu();
+  /* A click beside the menu only puts it away: it neither opens the photo below nor moves the window. */
+  let aside = false;
+  document.addEventListener("pointerdown", (event) => {
+    aside = Boolean(menu) && !menu.box.contains(event.target);
+    if (!aside) return;
+    if (performance.now() - menu.since > DOUBLE_CLICK) closeMenu();
+    if (event.button === 0) event.stopPropagation();
   }, true);
+  for (const name of ["mousedown", "click", "dblclick"]) {
+    document.addEventListener(name, (event) => {
+      if (!aside || event.button !== 0 || !event.detail) return;
+      event.preventDefault();
+      event.stopPropagation();
+    }, true);
+  }
   document.addEventListener("keydown", (event) => { if (menu) menuKey(event); }, true);
-  document.addEventListener("scroll", closeMenu, true);
+  document.addEventListener("scroll", followOwner, true);
+  document.addEventListener("wheel", (event) => { if (menu && !menu.box.contains(event.target)) closeMenu(); }, { capture: true, passive: true });
   window.addEventListener("blur", closeMenu);
   window.addEventListener("resize", closeMenu);
 }
@@ -155,6 +212,7 @@ function connectHints() {
     owner = target;
     timer = window.setTimeout(() => {
       if (!target.isConnected) return;
+      (target.closest("dialog[open]") || document.body).append(hint); /* an open dialog is in front of everything else */
       hint.textContent = target.dataset.hint;
       hint.hidden = false;
       const box = target.getBoundingClientRect();

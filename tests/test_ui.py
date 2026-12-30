@@ -95,7 +95,9 @@ class NextPlaceTests(unittest.TestCase):
         self.assertIn("await followNotice()", function_body(APP, "start"))
 
     def test_files_are_only_copied_where_that_works(self):
-        self.assertIn("app.wallpaper.supported && {", function_body(APP, "mediaMenu"))
+        self.assertIn("canCopy(message) && {", function_body(APP, "mediaMenu"))
+        self.assertIn("canCopy(app.viewer.items[app.viewer.index])", APP)  # Ctrl+C as well
+        self.assertIn('const canCopy = (message) => app.wallpaper.supported || (message.type === "photo" && ', APP)
 
 
 class SlowPictureTests(unittest.TestCase):
@@ -378,7 +380,7 @@ class ManagementPanelTests(unittest.TestCase):
         # A button that calls something else does nothing at all, and nobody hears of it.
         browser = set("""ArrayBuffer Blob ClipboardItem DataView Date Error Event FileReader Image IntersectionObserver
             Map MediaMetadata MouseEvent MutationObserver OfflineAudioContext Promise ResizeObserver Set String URL URLSearchParams
-            encodeURIComponent fetch getComputedStyle parseFloat requestAnimationFrame setTimeout""".split())
+            createImageBitmap encodeURIComponent fetch getComputedStyle parseFloat requestAnimationFrame setTimeout""".split())
         words = {"get", "not", "brightness", "inset", "IMAGE_"}  # in texts and styles
         code = "\n".join(script.read_text(encoding="utf-8") for script in sorted((ROOT / "ui").glob("*.js")))
         defined = set(re.findall(r"(?:function\*?|const|let|class)\s+([A-Za-z_$][\w$]*)", code))
@@ -460,6 +462,44 @@ class BlogRssUiTests(unittest.TestCase):
             self.assertIn(f'data-tab-of="settings" data-tab="{tab}"', PAGE)
         for symbol in re.findall(r'^\s+\["(\w+)", "', atlas, re.MULTILINE):
             self.assertIn(f'id="i-{symbol}"', PAGE)
+
+    def test_no_script_replaces_a_function_of_another(self):
+        names = [
+            name for path in (ROOT / "ui").glob("*.js")
+            for name in re.findall(r"^(?:async )?function\*? (\w+)\(", path.read_text(encoding="utf-8"), re.MULTILINE)
+        ]
+        self.assertEqual(sorted({name for name in names if names.count(name) > 1}), [])
+
+    def test_a_menu_never_hides_what_it_is_for(self):
+        style = re.search(r"\n\.menu \{(.*?)\n\}", ui_file("widgets.css"), re.DOTALL).group(1)
+        self.assertIn("max-height: calc(100vh - 12px)", style)
+        self.assertIn("overflow-y: auto", style)
+        self.assertNotIn("backdrop-filter", style)  # some graphics drivers draw it as one large box
+        # A photo comes with what can be done to it first, also in a blog and on the first page.
+        self.assertIn("if (shown) return photoMenu(shown);", function_body(APP, "describeTarget"))
+        self.assertIn("{ shown: photos[position] }", SITE)
+        self.assertRegex(function_body(APP, "photoMenu"), r"return \[\s*\.\.\.mediaMenu\(message\)")
+        self.assertIn("if (onMedia) return [...media,", APP)
+        # A click beside it only closes it, and every menu says what it belongs to.
+        self.assertIn('for (const name of ["mousedown", "click", "dblclick"])', WIDGETS)
+        for name in ("app.js", "player.js", "site.js"):
+            self.assertNotIn("openMenu(", ui_file(name))
+
+    def test_a_long_box_keeps_its_title_and_buttons_in_sight(self):
+        self.assertRegex(STYLE, r"#dialog > form \{[^}]*max-height: calc\(100vh")
+        self.assertRegex(STYLE, r"\.dialog #dialogBody \{[^}]*overflow-y: auto")
+        self.assertIn('$("dialogBody").scrollTop = 0', APP)
+
+    def test_the_news_have_symbols_that_exist(self):
+        symbols = re.findall(r'^  \["(\w+)", "', ui_file("news.js"), re.MULTILINE)
+        self.assertGreater(len(symbols), 3)
+        for symbol in symbols:
+            self.assertIn(f'id="i-{symbol}"', PAGE)
+
+    def test_words_are_copied_the_same_way_everywhere(self):
+        for path in (ROOT / "ui").glob("*.js"):
+            if path.name != "widgets.js":
+                self.assertNotIn("clipboard.writeText", path.read_text(encoding="utf-8"), path.name)
 
     def test_the_official_site_has_a_button_with_words(self):
         self.assertRegex(PAGE, r'id="openMessageSite"[^>]*><svg>.*?</svg>打开官网</button>')
