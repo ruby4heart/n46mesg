@@ -389,7 +389,7 @@ class PluginTests(PluginCase):
         text = self.ask("昨天 山下")[0]["text"]
         self.assertIn("你，早上好", text)
         self.assertTrue(text.endswith("（电脑没连上，存到 12/29 13:05 北京时间）"), text)
-        self.assertIn("照片、视频和语音可在电脑上的程序里查看", text)
+        self.assertIn("照片、视频和语音可在程序里查看", text)
         again = self.start()  # AstrBot was restarted while the program is away
         self.assertEqual(self.ask("昨天 山下", there=again)[0]["text"], text)
         self.assertIn("消息 9 条", self.ask("状态")[0]["text"])
@@ -492,9 +492,9 @@ class PluginTests(PluginCase):
         parts = self.ask("照片 山下 5")
         with Image.open(parts[0]["path"]) as picture:
             self.assertEqual((picture.format, max(picture.size)), ("JPEG", 1080))
-        self.assertIn("照片可在电脑上的程序里查看", parts[1]["text"])  # number 7 is not on the computer either
+        self.assertIn("照片可在程序里查看", parts[1]["text"])  # number 7 is not on the computer either
         self.assertEqual([part["kind"] for part in self.ask("语音")], ["text", "audio"])
-        self.assertIn("视频可在电脑上的程序里查看", self.ask("视频")[0]["text"])
+        self.assertIn("视频可在程序里查看", self.ask("视频")[0]["text"])
         self.program.asked.clear()
         self.save(1, 9, moment(0, "00:02"), "もう一つ")
         self.sync()

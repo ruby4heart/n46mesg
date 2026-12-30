@@ -409,7 +409,7 @@ class ServiceTests(ServiceCase):
         self.request("POST", "/api/qq", {"send_media": False})
         newest = self.command("最新")
         self.assertEqual([part["kind"] for part in newest], ["text"])
-        self.assertIn("照片可在电脑上的程序里查看", newest[0]["text"])
+        self.assertIn("照片可在程序里查看", newest[0]["text"])
 
     def test_a_chat_says_whom_it_wants(self):
         self.command("订阅")

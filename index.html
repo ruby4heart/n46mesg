@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="/ui/atlas.css">
   <link rel="stylesheet" href="/ui/stage.css">
   <link rel="stylesheet" href="/ui/tour.css">
+  <link rel="stylesheet" href="/ui/hosted.css">
   <link rel="stylesheet" href="/ui/motion.css">
 </head>
 <body data-world="nogizaka" data-page="home" spellcheck="false">
@@ -555,14 +556,15 @@
                 <ul>
                   <li>更新软件：装新版、解压新版都一样。登录存在数据文件夹里，不在程序里</li>
                   <li>关机、重启、睡眠、断网，恢复后会自己接上</li>
-                  <li>在这台电脑上把数据搬到别的位置</li>
+                  <li data-only="computer">在这台电脑上把数据搬到别的位置</li>
                 </ul>
               </div>
               <div>
                 <h3><svg><use href="#i-person"/></svg>要再登录一次</h3>
                 <ul>
-                  <li>换了电脑、重装了 Windows，或者换了 Windows 用户。登录是用这台电脑加密的，带不走</li>
-                  <li>卸载了登录时用的浏览器</li>
+                  <li data-only="computer">换了电脑、重装了 Windows，或者换了 Windows 用户。登录是用这台电脑加密的，带不走</li>
+                  <li data-only="computer">卸载了登录时用的浏览器</li>
+                  <li data-only="hosted">换了服务器，或者删掉了数据文件夹</li>
                   <li>在官网上点了“ログアウト”，或者改了账号的密码</li>
                   <li>软件很久没有运行，过了上面写的日期</li>
                 </ul>
@@ -615,7 +617,7 @@
                 <span class="setting-name">有新内容时提醒<small>也会在自己成员的生日当天提醒</small></span>
                 <span class="switch"><input id="notifySwitch" type="checkbox" role="switch"><i></i></span>
               </label>
-              <label class="setting">
+              <label class="setting" data-only="computer">
                 <span class="setting-name">博客和新闻只提醒我的成员<small>其他文章照常收进来</small></span>
                 <span class="switch"><input id="siteSubscribed" type="checkbox" role="switch"><i></i></span>
               </label>
@@ -697,7 +699,7 @@
               </div>
             </div>
           </section>
-          <section class="group">
+          <section class="group" data-only="computer">
             <header><h2>语音字幕</h2></header>
             <div class="rows">
               <div class="setting">
@@ -927,12 +929,25 @@
                 <span class="setting-name">备份到一个文件<small id="backupState"></small></span>
                 <span class="with-unit"><button class="btn secondary" id="backupRestore" type="button">从备份恢复</button><button class="btn" id="backupSave" type="button">备份</button></span>
               </div>
-              <div class="setting">
+              <div class="setting" data-only="computer">
                 <span class="setting-name">以前的数据<small>换了文件夹、消息不见了时，从旧版那里带过来</small></span>
                 <button class="btn secondary" id="findOldData" type="button">查找</button>
               </div>
             </div>
             <input id="backupFile" type="file" accept=".zip" data-plain hidden>
+          </section>
+          <section class="group">
+            <header><h2>服务器</h2></header>
+            <div class="rows">
+              <div class="setting" data-only="computer">
+                <span class="setting-name">24 小时运行<small>电脑关着也马上收到：在自己的 VPS 上再装一份</small></span>
+                <button class="btn secondary" id="tellHosting" type="button">怎么装</button>
+              </div>
+              <div class="setting" data-only="hosted">
+                <span class="setting-name">网页密码<small>打开这个网页时要输入的密码</small></span>
+                <span class="with-unit"><button class="btn secondary" id="doorLeave" type="button">退出</button><button class="btn" id="doorChange" type="button">修改</button></span>
+              </div>
+            </div>
           </section>
           <details class="group" id="foldState">
             <summary>运行状态</summary>
@@ -992,6 +1007,7 @@
 
   <dialog class="tour" id="tour" aria-labelledby="tourTitle" aria-describedby="tourText" data-drag><div class="tour-light" id="tourLight"></div><div class="tour-card" id="tourCard"></div></dialog>
 
+  <dialog class="screen-window" id="screenWindow" aria-label="服务器上的窗口"></dialog>
   <dialog class="dialog" id="dialog">
     <form method="dialog">
       <h2 id="dialogTitle"></h2>
@@ -1144,6 +1160,7 @@
   <script src="/ui/callnames.js"></script>
   <script src="/ui/front.js"></script>
   <script src="/ui/schedule.js"></script>
+  <script src="/ui/hosted.js"></script>
   <script src="/ui/app.js"></script>
 </body>
 </html>

@@ -300,8 +300,8 @@ class ConnectTests(unittest.TestCase):
         self.config = Path(folder.name) / "config.local.json"
         context = ExitStack()
         self.addCleanup(context.close)
-        for name in ("protect_bytes", "unprotect_bytes"):
-            context.enter_context(patch.object(secure_store, name, lambda data: bytes(byte ^ 90 for byte in data)))
+        for name in ("lock_up", "unlock"):
+            context.enter_context(patch.object(secure_store, name, lambda data, folder: bytes(byte ^ 90 for byte in data)))
         for name, value in {
             "LOCAL_CONFIG_PATH": self.config, "WATCHER": None,
             "get_background_watcher": lambda: SimpleNamespace(status=lambda: {"settings": {}}),

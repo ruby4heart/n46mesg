@@ -1,0 +1,10 @@
+*
+!*.py
+!index.html
+!answering
+!assets
+!astrbot-plugin
+!blog-studio
+!ui
+!hosting
+**/__pycache__

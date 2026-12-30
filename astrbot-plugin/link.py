@@ -74,8 +74,9 @@ def answer(values: dict, status: int = 200) -> web.Response:
 
 
 class Link:
-    def __init__(self, port: int, secret: str, folder: Path):
+    def __init__(self, port: int, secret: str, folder: Path, ports: list[int] | None = None):
         self.port = port
+        self.ports = ports or [port]  # on the same machine the program looks at all of them
         self.secret = secret
         self.folder = folder
         self.runner: web.AppRunner | None = None
@@ -100,7 +101,14 @@ class Link:
         runner = web.AppRunner(app, access_log=None, shutdown_timeout=2)
         await runner.setup()
         try:
-            await web.TCPSite(runner, None, self.port, ssl_context=context).start()
+            for port in self.ports:
+                try:
+                    await web.TCPSite(runner, None, port, ssl_context=context).start()
+                    self.port = port
+                    break
+                except OSError:
+                    if port == self.ports[-1]:
+                        raise
         except BaseException:
             await runner.cleanup()
             raise

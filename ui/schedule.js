@@ -146,7 +146,7 @@ function drawPlanDays(items) {
     list.append(h("div", { class: "empty-note" }, plan.data.checking && !plan.data.checked ? "正在从官网读取日程…"
       : plan.data.checked ? "没有符合的日程" : "官网暂时连不上，过一会儿再看。"));
   }
-  list.append(h("p", { class: "plan-note" }, `日期和时间是日本时间${localDiffers() ? "，下面的小字是这台电脑的时间" : ""}。临时改动以官网为准。`));
+  list.append(h("p", { class: "plan-note" }, `日期和时间是日本时间${localDiffers() ? "，下面的小字是当地时间" : ""}。临时改动以官网为准。`));
   list.scrollTop = place;
   markPlanDay();
 }

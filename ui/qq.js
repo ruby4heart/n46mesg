@@ -116,6 +116,10 @@ function qqConnection(data) {
     if (data.link_problem) return [`${data.link_problem}。`, "error"];
     return [data.reached ? "已连上服务器，正在等机器人回应…" : "正在连接服务器…", ""];
   }
+  if (data.near && !data.connected) {
+    if (data.link_problem) return [`${data.link_problem}。`, known ? "error" : ""];
+    return [data.reached ? "已经找到 AstrBot，正在等机器人回应…" : "正在这台服务器上找 AstrBot…", ""];
+  }
   if (!data.connected) return [known ? "AstrBot 没有连接。请先打开 AstrBot，并确认“坂道消息”插件已启用。" : "还没有连接。", known ? "error" : ""];
   const robots = (data.plugin.robots || []).map((robot) => robot.id);
   if (robots.length && data.old_plugin) return [`已连接，但是 AstrBot 里的插件是旧版 ${data.plugin.version}。重新保存、安装一次插件文件，新功能才会有`, "warn"];
@@ -136,7 +140,7 @@ function drawQqPlace(data) {
 async function followQq(settled = () => false) {
   for (const wait of [700, 1500, 3000, 5000, 3000]) {
     await new Promise((resolve) => { window.setTimeout(resolve, wait); });
-    if (app.page !== "settings" || !set.qq.remote || set.qq.connected) return;
+    if (app.page !== "settings" || !(set.qq.remote || set.qq.near) || set.qq.connected) return;
     await localApi("/api/qq").then((data) => { renderQq(data); drawSettingsList(); }).catch(() => {});
     if (settled()) return;
   }
@@ -202,7 +206,7 @@ function drawQqPhotos({ photos }) {
 
 function drawQqMorning({ morning, remote, copy }) {
   if (document.activeElement !== $("qqMorning")) $("qqMorning").value = morning;
-  const alone = remote && copy.mode !== "off" ? "电脑没开也会发" : "电脑要开着";
+  const alone = hosted || (remote && copy.mode !== "off") ? "电脑没开也会发" : "电脑要开着";
   $("qqMorningState").textContent = morning ? `按北京时间，每个聊天一条，${alone}。没有安排的日子不发` : "当天的节目、活动和生日，早上发一条";
 }
 
@@ -315,7 +319,7 @@ function renderQq(data) {
   document.querySelectorAll("[data-qq-command]").forEach((node) => { node.textContent = data.command; });
   $("qqState").textContent = text;
   $("qqState").dataset.tone = tone;
-  $("qqRetry").hidden = !data.remote || !data.address || data.connected;
+  $("qqRetry").hidden = data.connected || !(data.near || (data.remote && data.address));
   if ((!data.chats.length || (data.remote && !data.address)) && !$("qqGuide").dataset.seen) $("qqGuide").open = true;
   $("qqGuide").dataset.seen = "1";
   drawQqMenu(data);

@@ -26,10 +26,12 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 from urllib.parse import urlsplit
 
+import nearby
 from nogizaka_downloader import DownloadError
 
 
 DEFAULT_PORT = 6190
+NEARBY = ""  # in place of an address: somewhere on this machine
 ASTRBOT_PAGE = 6185  # where the page of AstrBot itself is, unless somebody changed it
 WAIT_SECONDS = 25
 TIMEOUT = WAIT_SECONDS + 15
@@ -105,8 +107,14 @@ def proof(secret: str, who: str, *parts: str) -> str:
     return hmac.new(bytes.fromhex(secret), "|".join((who, *parts)).encode(), hashlib.sha256).hexdigest()
 
 
+class NotFound(ConnectionError):
+    """No plugin anywhere on this machine."""
+
+
 def problem_with(exc: Exception, port: int) -> str:
     """What the user can do about it."""
+    if isinstance(exc, NotFound):
+        return "在这台服务器上还没有找到插件：看看 AstrBot 有没有打开，插件文件有没有装上并启用。装好以后会自动连上"
     if isinstance(exc, Refused):
         return str(exc)
     if isinstance(exc, socket.gaierror):
@@ -216,6 +224,7 @@ class QqLink:
         self.connected = False
         self.problem = ""
         self.lines: list[Line] = []
+        self.near: tuple[str, int] | None = None  # where on this machine the plugin was found last
         self.listening: Line | None = None
         self.newest: dict[str, str] = {}  # the last call of each kind
         self.session = ""  # another one each time, so that the plugin does not wait for answers of the last one
@@ -266,7 +275,7 @@ class QqLink:
         if line and time.monotonic() - line.used > IDLE_SECONDS:
             line.close()
             line = None
-        line = line or Line(*place)
+        line = line or self._reach(place)
         try:
             yield line
         except BaseException:
@@ -277,6 +286,32 @@ class QqLink:
                 self.lines.append(line)
             else:
                 line.close()
+
+    def _reach(self, place: tuple[str, int, str]) -> Line:
+        host, port, secret = place
+        if host != NEARBY:
+            return Line(host, port, secret)
+        if self.near:
+            try:
+                return Line(*self.near, secret)
+            except (OSError, Refused, Stranger):
+                self.near = None  # a container that is made anew has another address
+        strangers: list[Exception] = []
+
+        def is_plugin(*where: Any) -> bool:
+            try:
+                Line(*where, secret).close()
+                return True
+            except Refused as exc:
+                strangers.append(exc)
+            except (OSError, Stranger):
+                pass  # some other program
+            return False
+
+        self.near = nearby.find(is_plugin)
+        if not self.near:
+            raise strangers[0] if strangers else NotFound()
+        return Line(*self.near, secret)
 
     # -- the work ----------------------------------------------------------
 
@@ -336,7 +371,7 @@ class QqLink:
         try:
             answer = self.handler(action, body if isinstance(body, dict) else {}, still_there)
         except Exception as exc:
-            answer = {"error": str(exc) if isinstance(exc, DownloadError) else "电脑上的程序出错了"}
+            answer = {"error": str(exc) if isinstance(exc, DownloadError) else "程序出错了"}
             if not isinstance(exc, DownloadError):
                 print(f"没能回答 AstrBot 插件：{type(exc).__name__}: {exc}")
         taken = self._bring(place, str(call["id"]), answer)

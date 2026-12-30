@@ -16,6 +16,7 @@ import select
 import shutil
 import socket
 import sqlite3
+import ssl
 import sys
 import threading
 import time
@@ -44,7 +45,7 @@ import wording
 from app_paths import DATA_ROOT, DEFAULT_PORT, RESOURCE_ROOT, program_folder, usual_root
 from auto_backup import AutoBackup
 from birthdays import next_birthdays
-from browser_login import BrowserLoginError
+from browser_login import BrowserLoginError, find_browser, used_profile
 from clipboard import Clipboard
 from connections import open_url
 from history import JAPAN, History, japan_day
@@ -78,6 +79,7 @@ from answering.people import WRITTEN
 from old_data import OldData, in_use
 from official_schedule import OfficialSchedule, calendar_file, is_told
 from message_site import follows, situation, site_path
+from gate import SHORTEST, Gate, cookie_line
 from meets import Meets, is_meeting, short_event, split_talk, worth_telling
 from moving import Mover, left_behind, note
 from photo_folder import PhotoFolder
@@ -85,10 +87,12 @@ from portraits import Portraits
 import qq_menu
 from qq_bot import PLUGIN_NAME, QqBotQueue, plugin_archive, version_of_plugin
 from qq_copy import ADDRESS as COPY_ADDRESS, MODES as COPY_MODES, QqCopy
-from qq_link import QqLink, chosen_address, in_words, split_address
+from nearby import PORTS as NEARBY_PORTS
+from qq_link import NEARBY, QqLink, chosen_address, in_words, split_address
 from reminders import Reminders, due_text
 from secure_store import DPAPI_SECRET_MARKER, TokenStoreError, TokenVault
 from speech import LONGEST, SpeechKit
+from virtual_screen import ScreenCapture, VirtualScreen
 from answering.sites import (
     CATEGORY_NAMES,
     SERVICES as SITE_SERVICES,
@@ -142,7 +146,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "2.2.1"
+APP_VERSION = "2.3.0"
 MENDED = mending.mend(ROOT)  # before anything below opens its files
 KEEPER = mending.Keeper(ROOT)
 DOWNLOAD_ROOT = ROOT / "downloads"
@@ -156,6 +160,15 @@ LIBRARY_MEDIA = re.compile(
     r"/api/library/media/(?P<service>[a-z]+)/(?P<group>\d+)/(?P<id>\d+)_(?P<key>file|thumbnail)\.\w+"
 )
 # mimetypes asks the Windows registry, where other programs change these.
+DOOR = "/api/door/"
+# What the page says about the computer it runs on, and says of a server instead.
+HOSTED_WORDS = (
+    ("这台电脑", "这台服务器"), ("电脑坏了", "服务器坏了"), ("从电脑里选", "选一张照片"), ("VPS 或别的电脑", "别的服务器"),
+    ("桌面提醒", "提醒"), ("有新内容时提醒", "生日、日程和报名截止"), ("也会在自己成员的生日当天提醒", "发到你连接的 Telegram 或 QQ"),
+    ("点右键", "点右键或长按"), ("外观、保存位置、备份", "外观、备份、网页密码"),
+    ("在电脑上安装并打开 AstrBot（4.26 或更新的版本）。",
+     "在这台服务器上安装并打开 AstrBot（4.26 或更新的版本）。用不用 Docker 都行，不用映射或放行端口，会自动找到它。"),
+)
 PAGE_CONTENT_TYPES = {
     ".html": "text/html",
     ".css": "text/css",
@@ -718,6 +731,9 @@ SHOW_WINDOW: Callable[[], None] | None = None
 # Set by the desktop program: shows a message and its title beside the tray, and
 # where the window is to go when the user clicks on it.
 DESKTOP_NOTICE: Callable[[str, str, dict[str, Any] | None], None] | None = None
+# On a server that somebody has rented, see hosted.py: who may come in, and the screen for the sign-in.
+GATE: Gate | None = None
+SCREEN: VirtualScreen | None = None
 NEXT_PLACE: dict[str, Any] | None = None
 REMINDERS = Reminders(ROOT / "state" / "reminders.json")
 MEETS = Meets(ROOT / "state" / "meets.json", ROOT / "downloads" / "meets")
@@ -2910,11 +2926,50 @@ def get_token_maintenance() -> TokenMaintenanceManager:
                 config_provider=load_local_config,
                 validator=validate_automatic_message_token,
                 notification=watcher_token_expiry_warning_notification,
+                capture_factory=screen_capture if SCREEN else None,
                 reachable=service_reachable,
                 tell_here=lambda text: DESKTOP_NOTICE(text, "Message 登录", None) if DESKTOP_NOTICE else None,
                 back_from_site=read_members_again,
             )
         return TOKEN_MAINTENANCE
+
+
+def in_place(text: str) -> str:
+    """The same words, on a server about the server."""
+    for here, there in HOSTED_WORDS if GATE else ():
+        text = text.replace(here, there)
+    return text
+
+
+def screen_capture(settings: TokenMaintenanceSettings) -> ScreenCapture:
+    """The browser on a server, whose windows are shown in the page."""
+    maintenance = get_token_maintenance()
+    browser = find_browser(settings.browser_path, used_profile(maintenance.profiles))
+    return ScreenCapture(browser, maintenance.profiles, maintenance.stop_event, SCREEN)
+
+
+def screen_status() -> dict[str, Any]:
+    if SCREEN is None:
+        raise DownloadError("只有在服务器上运行时才有这个窗口")
+    service_id, reason = get_token_maintenance().active or ("", "")
+    width, height = SCREEN.size
+    return {"open": SCREEN.is_open and not SCREEN.leaving, "service": service_id, "reason": reason, "width": width, "height": height}
+
+
+def prepare_screen(body: dict[str, Any]) -> None:
+    """The page knows how much room it has for the window that is about to open."""
+    if SCREEN and isinstance(wanted := body.get("screen"), dict) and not SCREEN.is_open:
+        SCREEN.wanted_size(wanted.get("width"), wanted.get("height"))
+
+
+def use_screen(body: dict[str, Any]) -> dict[str, Any]:
+    """What the user does in the window, or that nobody needs it any more."""
+    status = screen_status()
+    if body.get("leave") is True:
+        SCREEN.leave()
+        return status | {"open": False}
+    SCREEN.act(body.get("events"))
+    return status
 
 
 def open_message_site(service_id: str, page: str = "", group_id: int = 0) -> dict[str, Any]:
@@ -2923,6 +2978,8 @@ def open_message_site(service_id: str, page: str = "", group_id: int = 0) -> dic
     try:
         return get_token_maintenance().request_visit(service.service_id, path)
     except BrowserLoginError as exc:
+        if SCREEN:
+            raise DownloadError(str(exc)) from exc
         print(f"无法用程序自己的账号打开官网：{exc}")
         webbrowser.open(service.origin + path)
         return token_maintenance_status()
@@ -4366,7 +4423,7 @@ def qq_parts(
     text = telegram_message_text(message, str(group.get("name") or ""), service_id)
     if kind != "text" and not (media and path):
         name = {"photo": "照片", "video": "视频", "audio": "语音"}[kind]
-        text += f"\n（{name}可在电脑上的程序里查看）"
+        text += f"\n（{name}可在程序里查看）"
     return message_parts(text, path if media else None, kind)
 
 
@@ -4453,7 +4510,7 @@ def answer_qq_command(body: dict[str, Any]) -> list[dict[str, Any]]:
             place = {"page": "settings", "tab": "forward"}
             DESKTOP_NOTICE("有 QQ 会话想接收新消息，请到“设置 → 转发 → QQ”里允许。", "QQ 机器人", place)
         answer = {
-            "pending": "已收到。请在电脑上打开程序，到“设置 → 转发 → QQ”里允许，之后新消息会发到这里。",
+            "pending": "已收到。请打开程序，到“设置 → 转发 → QQ”里允许，之后新消息会发到这里。",
             "on": "这里已经订阅，新消息会自动发过来。",
             "off": "推送已在程序里暂停，请到“设置 → 转发 → QQ”里重新打开。",
         }[state]
@@ -4462,9 +4519,9 @@ def answer_qq_command(body: dict[str, Any]) -> list[dict[str, Any]]:
     if chat is None:
         return message_parts(f"这里还没有订阅。请先发送：{COMMAND} 订阅", None, "text")
     if chat["state"] == "pending":
-        return message_parts("还在等待允许，请到电脑程序的“设置 → 转发 → QQ”里确认。", None, "text")
+        return message_parts("还在等待允许，请到程序的“设置 → 转发 → QQ”里确认。", None, "text")
     if chat["state"] == "off":
-        return message_parts("这里的推送已在电脑上的程序里暂停。", None, "text")
+        return message_parts("这里的推送已在程序里暂停。", None, "text")
     if (wanted := members_wanted(str(body.get("text") or ""))) is not None:
         return message_parts(choose_members(umo, wanted), None, "text")
     return QQ_ANSWERS.answer(umo, str(body.get("text") or ""), follows=body.get("follows") is True)
@@ -4588,7 +4645,7 @@ def for_remote_plugin(part: dict[str, Any]) -> dict[str, Any]:
 def qq_copy_settings() -> dict[str, Any]:
     """What a plugin has to know to answer alone; only for chats the user has allowed."""
     return {
-        "mode": QQ_BOT.setting("copy", "text"), "chats": QQ_BOT.allowed(), "send_media": QQ_BOT.send_media,
+        "mode": qq_copy_mode(), "chats": QQ_BOT.allowed(), "send_media": QQ_BOT.send_media,
         "photos": QQ_BOT.setting("photos", "each"),
         "template": configured_telegram_template().public(),
     }
@@ -4696,8 +4753,20 @@ def next_qq_job(body: dict[str, Any], still_there: Callable[[], bool]) -> dict[s
     return QQ_BOT.next_job(float(body.get("wait") or 0), plugin if isinstance(plugin, dict) else {}, still_there)
 
 
+def astrbot_is_near() -> bool:
+    """On a server the program looks for an AstrBot beside it, which may be in a container; see nearby.py."""
+    return GATE is not None and QQ_BOT.setting("remote") != "1"
+
+
+def qq_copy_mode() -> str:
+    """What the plugin keeps for the time without this program, which on the same server there is not."""
+    return "off" if astrbot_is_near() else QQ_BOT.setting("copy", "text")
+
+
 def qq_place() -> tuple[str, int, str] | None:
     """Where AstrBot is, unless it is on this computer."""
+    if astrbot_is_near():
+        return NEARBY, NEARBY_PORTS[0], QQ_BOT.secret
     address = QQ_BOT.setting("address")
     return (*split_address(address), QQ_BOT.secret) if QQ_BOT.setting("remote") == "1" and address else None
 
@@ -4705,15 +4774,15 @@ def qq_place() -> tuple[str, int, str] | None:
 def qq_status() -> dict[str, Any]:
     status = QQ_BOT.status()
     remote = QQ_BOT.setting("remote") == "1"
-    if remote:
+    if remote or astrbot_is_near():
         status["connected"] = status["connected"] and QQ_LINK.connected
     return status | {
-        "remote": remote, "address": QQ_BOT.setting("address"), "reached": QQ_LINK.connected, "link_problem": QQ_LINK.problem,
+        "remote": remote, "near": astrbot_is_near(), "address": QQ_BOT.setting("address"), "reached": QQ_LINK.connected, "link_problem": QQ_LINK.problem,
         "menu": qq_menu_status(status), "command": QQ_BOT.command,
         "translate": QQ_BOT.setting("translate") == "1", "translates": QQ_BOT.translates, "model": QQ_BOT.has_model,
         "old_plugin": bool(status["connected"]) and QQ_BOT.is_older_than(version_of_plugin(RESOURCE_ROOT / "astrbot-plugin")),
         "photos": QQ_BOT.setting("photos", "each"), "morning": QQ_BOT.setting("morning"),
-        "copy": {"mode": QQ_BOT.setting("copy", "text"), "outdated_plugin": bool(status["connected"]) and not QQ_BOT.keeps_copies}
+        "copy": {"mode": qq_copy_mode(), "outdated_plugin": bool(status["connected"]) and not QQ_BOT.keeps_copies}
         | {"feeds_stay_here": remote and feeds_stay_here()} | (status["plugin"].get("copy") or {}),
     }
 
@@ -4769,7 +4838,10 @@ def saved_qq_plugin() -> bytes:
     place = qq_place()
     if place is None and QQ_BOT.setting("remote") == "1":
         raise DownloadError("先填服务器的地址，再保存插件文件")
-    return plugin_archive(RESOURCE_ROOT / "astrbot-plugin", {"port": place[1], "secret": place[2]} if place else None)
+    link = {"port": place[1], "secret": place[2]} if place else None
+    if link and astrbot_is_near():
+        link["ports"] = list(NEARBY_PORTS)
+    return plugin_archive(RESOURCE_ROOT / "astrbot-plugin", link)
 
 
 def change_qq_settings(body: dict[str, Any]) -> dict[str, Any]:
@@ -4960,6 +5032,7 @@ class Handler(BaseHTTPRequestHandler):
     logged: set[str] = set()
 
     begun = False
+    new_cookie = ""
 
     def send_response(self, *args: Any) -> None:
         self.begun = True
@@ -4998,13 +5071,79 @@ class Handler(BaseHTTPRequestHandler):
         print(f"{datetime.now():%m-%d %H:%M:%S} {format_string % args}")
 
     def _host_allowed(self) -> bool:
+        if GATE:  # there the password decides
+            return True
         host = self.headers.get("Host", "").split(":", 1)[0].strip("[]").lower()
         return host in {"127.0.0.1", "localhost", "::1"}
 
     def _origin_allowed(self) -> bool:
         """Refuse requests that some other website makes the browser send."""
         origin = self.headers.get("Origin", "").strip()
-        return not origin or origin == f"http://{self.headers.get('Host', '')}"
+        host = self.headers.get("Host", "")
+        return not origin or origin == f"http://{host}" or bool(GATE) and origin == f"https://{host}"
+
+    def _may_enter(self) -> bool:
+        """On a server everything but the door itself is only for those who know the password."""
+        if GATE is None or GATE.knows(self.headers.get("Cookie", "")):
+            return True
+        if self.command == "GET" and urlparse(self.path).path == "/":
+            self._send_file(RESOURCE_ROOT / "ui" / "enter.html")
+        else:
+            self._json(HTTPStatus.UNAUTHORIZED, {"error": "请先输入密码", "door": True})
+        return False
+
+    def _at_the_door(self, action: str, body: dict[str, Any]) -> None:
+        """Coming in, going out, and another password."""
+        if GATE is None:
+            raise DownloadError("只有在服务器上运行时才有密码")
+        cookies, token = self.headers.get("Cookie", ""), ""
+        if action == "enter":
+            token = GATE.enter(str(body.get("password") or ""), self.client_address[0])
+        elif not GATE.knows(cookies):
+            self._error(HTTPStatus.UNAUTHORIZED, "请先输入密码")
+            return
+        elif action == "leave":
+            GATE.leave(cookies)
+        elif action == "password":
+            wanted = str(body.get("password") or "").strip()
+            if len(wanted) < SHORTEST:
+                raise DownloadError(f"新密码至少要 {SHORTEST} 位")
+            GATE.enter(str(body.get("old") or ""), self.client_address[0])
+            token = GATE.enter(GATE.set_password(wanted), self.client_address[0])
+        else:
+            raise DownloadError("请求无效")
+        self.new_cookie = cookie_line(token, encrypted=isinstance(self.connection, ssl.SSLSocket))
+        self._json(HTTPStatus.OK, {"inside": bool(token)})
+
+    def _send_page(self, path: Path) -> None:
+        """A part of the page, which on a server speaks of the server instead of this computer."""
+        if GATE is None or path.suffix not in {".html", ".js"}:
+            self._send_file(path)
+            return
+        text = path.read_text(encoding="utf-8")
+        if path.parent == RESOURCE_ROOT:
+            text = text.replace("<html ", "<html data-hosted ", 1)
+        self._send_bytes(in_place(text).encode("utf-8"), f"{PAGE_CONTENT_TYPES[path.suffix]}; charset=utf-8")
+
+    def _send_bytes(self, data: bytes, content_type: str, **headers: str) -> None:
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        for name, value in headers.items():
+            self.send_header(name.replace("_", "-"), value)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _send_screen(self, seen: str) -> None:
+        """A picture of the window, or that nothing has changed there."""
+        if SCREEN is None or not SCREEN.is_open:
+            self._error(HTTPStatus.GONE, "窗口已经关上了")
+        elif picture := SCREEN.picture(seen):
+            self._send_bytes(picture[1], "image/jpeg", X_Picture=picture[0])
+        else:
+            self.send_response(HTTPStatus.NO_CONTENT)
+            self.end_headers()
 
     def _json(self, status: int, data: Any) -> None:
         encoded = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -5012,11 +5151,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(encoded)))
         self.send_header("Cache-Control", "no-store")
+        if self.new_cookie:
+            self.send_header("Set-Cookie", self.new_cookie)
+            self.new_cookie = ""
         self.end_headers()
         self.wfile.write(encoded)
 
     def _error(self, status: int, message: str) -> None:
-        self._json(status, {"error": message})
+        self._json(status, {"error": in_place(message)})
 
     def _read_json(self) -> dict[str, Any]:
         try:
@@ -5037,10 +5179,16 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_allowed():
             self._error(HTTPStatus.FORBIDDEN, "只允许从本机访问")
             return
+        if not self._may_enter():
+            return
         parsed = urlparse(self.path)
         try:
             if parsed.path == "/":
-                self._send_file(RESOURCE_ROOT / "index.html")
+                self._send_page(RESOURCE_ROOT / "index.html")
+            elif parsed.path == "/api/screen":
+                self._json(HTTPStatus.OK, screen_status())
+            elif parsed.path == "/api/screen/picture":
+                self._send_screen(parse_qs(parsed.query).get("seen", [""])[0])
             elif parsed.path == "/api/status":
                 self._json(HTTPStatus.OK, SESSION.status())
             elif parsed.path == "/api/library":
@@ -5285,7 +5433,7 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path.startswith("/archive/"):
                 self._send_file(safe_archive_path(parsed.path.removeprefix("/archive/")))
             else:
-                self._send_file(static_file_path(parsed.path))
+                self._send_page(static_file_path(parsed.path))
         except (FileNotFoundError, ValueError):
             self._error(HTTPStatus.NOT_FOUND, "文件不存在")
         except (DownloadError, TokenMaintenanceError, BlogRssError) as exc:
@@ -5299,6 +5447,14 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.FORBIDDEN, "不允许其他网站调用本机接口")
             return
         parsed = urlparse(self.path)
+        if parsed.path.startswith(DOOR):
+            try:
+                self._at_the_door(parsed.path.removeprefix(DOOR), self._read_json())
+            except (DownloadError, OSError, ValueError) as exc:
+                self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            return
+        if not self._may_enter():
+            return
         if parsed.path == "/api/backup/restore":
             try:
                 self._json(HTTPStatus.OK, self._receive_backup())
@@ -5561,7 +5717,10 @@ class Handler(BaseHTTPRequestHandler):
                         str(body.get("service_id", "")), visible_login=False
                     ),
                 )
+            elif parsed.path == "/api/screen":
+                self._json(HTTPStatus.OK, use_screen(body))
             elif parsed.path == "/api/token-maintenance/login":
+                prepare_screen(body)
                 self._json(
                     HTTPStatus.ACCEPTED,
                     request_token_maintenance(
@@ -5569,6 +5728,7 @@ class Handler(BaseHTTPRequestHandler):
                     ),
                 )
             elif parsed.path == "/api/message-site":
+                prepare_screen(body)
                 self._json(HTTPStatus.ACCEPTED, open_message_site(
                     str(body.get("service_id", "")), str(body.get("page") or ""), int(body.get("group_id") or 0)
                 ))
@@ -6207,7 +6367,7 @@ def main() -> int:
     except ServiceStartError as exc:
         print(exc)
         return 2
-    print("Message Token 使用 Windows DPAPI 加密保存在本机。按 Ctrl+C 停止。")
+    print("Message Token 加密保存在本机。按 Ctrl+C 停止。")
     if args.open:
         webbrowser.open(service.url)
     try:

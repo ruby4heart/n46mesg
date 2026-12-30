@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>sakamichimsg</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; }
+    body {
+      min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 24px; overflow: hidden; color: #fff;
+      font: 15px/1.6 "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif;
+      background: linear-gradient(115deg, #4b1a5c, #7a2f8f 55%, #1f7cb0);
+    }
+    .slope { position: fixed; inset: auto 0 0; width: 100%; height: 42vh; z-index: -1; }
+    form { width: min(360px, 100%); display: grid; gap: 14px; justify-items: center; text-align: center; }
+    .face { width: 76px; height: 76px; filter: drop-shadow(0 10px 24px rgb(30 8 44 / .4)); }
+    h1 { font-size: 23px; font-weight: 700; }
+    p { color: rgb(255 255 255 / .8); }
+    input, button { width: 100%; height: 48px; border: 0; border-radius: 12px; font: inherit; }
+    input { margin-top: 10px; padding: 0 16px; background: rgb(255 255 255 / .96); color: #2b2430; text-align: center; letter-spacing: .04em; }
+    input:focus-visible, button:focus-visible { outline: 3px solid #f0b8d8; outline-offset: 2px; }
+    button { background: #fff; color: #5d2370; font-weight: 700; cursor: pointer; }
+    button:disabled { opacity: .7; cursor: default; }
+    #said { min-height: 24px; color: #ffd9e6; }
+  </style>
+</head>
+<body>
+  <svg class="slope" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><path d="M0 26 100 4v36H0z" fill="#fff" opacity=".07"/><path d="M0 34 100 16v24H0z" fill="#fff" opacity=".08"/></svg>
+  <form id="door">
+    <svg class="face" viewBox="0 0 64 64" aria-hidden="true">
+      <defs>
+        <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6b2a80"/><stop offset="1" stop-color="#2583ba"/></linearGradient>
+        <clipPath id="bubble"><path d="M17 11h30a8 8 0 0 1 8 8v20a8 8 0 0 1-8 8H31L20 56v-9h-3a8 8 0 0 1-8-8V19a8 8 0 0 1 8-8z"/></clipPath>
+      </defs>
+      <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#g)"/>
+      <g clip-path="url(#bubble)"><path fill="#fff" d="M0 0h64v64H0z"/><circle cx="23" cy="22" r="5.5" fill="#f08fb4"/><path fill="#7a2f8f" d="M0 40h18l8-9h9l22-20v53H0z"/><path fill="#5fb4e0" d="M0 64V47h27l9-8h8l20-15v40z"/></g>
+    </svg>
+    <h1>sakamichimsg</h1>
+    <p>它在你的服务器上 24 小时收消息</p>
+    <input id="password" type="password" name="password" autocomplete="current-password" placeholder="密码" aria-label="密码" autofocus required>
+    <button id="enter">进入</button>
+    <p id="said" role="alert"></p>
+  </form>
+  <script>
+    const said = document.getElementById("said"), button = document.getElementById("enter"), password = document.getElementById("password");
+    document.getElementById("door").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      button.disabled = true;
+      said.textContent = "";
+      try {
+        const answer = await fetch("/api/door/enter", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: password.value }) });
+        if (answer.ok) { location.reload(); return; }
+        said.textContent = (await answer.json()).error;
+      } catch {
+        said.textContent = "连不上服务器，过一会儿再试";
+      }
+      button.disabled = false;
+      password.select();
+    });
+  </script>
+</body>
+</html>

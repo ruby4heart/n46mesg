@@ -8,6 +8,14 @@ permissions:
   contents: read
 
 jobs:
+  # The image for a server: built, started, and the page and the window for signing in opened once.
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --tag sakamichimsg --file hosting/Dockerfile .
+      - run: bash hosting/try.sh
+
   build:
     runs-on: windows-latest
     env:

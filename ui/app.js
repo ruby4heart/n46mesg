@@ -1638,6 +1638,7 @@ function connectEvents() {
   }, { passive: true });
   connectTimeline();
   connectOfficial();
+  connectHosted();
   connectAtlas();
   $("toLatest").addEventListener("click", () => { app.chat.found = 0; void loadTimeline(); });
   $("chatMore").addEventListener("click", (event) => menuBelow(event.currentTarget, chatMenu()));

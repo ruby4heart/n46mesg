@@ -811,7 +811,7 @@ async function copySheet(canvas) {
     await navigator.clipboard.write([new ClipboardItem({ "image/png": sheetBlob(canvas) })]);
     toast("图片已复制，可以直接粘贴");
   } catch {
-    toast("这台电脑不让程序复制图片，请改用“保存图片”", "error");
+    toast("这里不能直接复制图片，请改用“保存图片”", "error");
   }
 }
 

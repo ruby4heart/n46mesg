@@ -1,4 +1,10 @@
-"""Windows DPAPI-backed storage for Message bearer tokens."""
+"""Encrypted storage for Message bearer tokens and keys.
+
+Windows encrypts them for the user who is signed in there (DPAPI).  A server has
+nothing like that: there the key lies in a file of its own that only this
+program may read.  A copy of the other files, such as a backup, is then of no
+use to anybody; who may read everything on the server reads this as well.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +19,8 @@ from typing import Any
 
 
 DPAPI_SECRET_MARKER = "__WINDOWS_DPAPI__"
+KEY_FILE = "secret.key"
+NONCE_SIZE = 12
 
 
 class TokenStoreError(RuntimeError):
@@ -104,6 +112,44 @@ def unprotect_bytes(data: bytes) -> bytes:
         del source_buffer
 
 
+def _file_key(folder: Path) -> Any:
+    try:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    except ImportError as exc:
+        raise TokenStoreError("缺少 cryptography，不能加密保存") from exc
+    path = folder / KEY_FILE
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as file:
+            file.write(AESGCM.generate_key(256))
+    except FileExistsError:
+        pass
+    except OSError as exc:
+        raise TokenStoreError("没能写下加密用的密钥文件") from exc
+    try:
+        return AESGCM(path.read_bytes())
+    except (OSError, ValueError) as exc:
+        raise TokenStoreError("加密用的密钥文件读不出来") from exc
+
+
+def lock_up(data: bytes, folder: Path) -> bytes:
+    if os.name == "nt":
+        return protect_bytes(data)
+    nonce = os.urandom(NONCE_SIZE)
+    return nonce + _file_key(folder).encrypt(nonce, data, None)
+
+
+def unlock(data: bytes, folder: Path) -> bytes:
+    if os.name == "nt":
+        return unprotect_bytes(data)
+    from cryptography.exceptions import InvalidTag
+
+    try:
+        return _file_key(folder).decrypt(data[:NONCE_SIZE], data[NONCE_SIZE:], None)
+    except (InvalidTag, ValueError) as exc:
+        raise TokenStoreError("Token 解密失败：不是在这台机器上加密的") from exc
+
+
 class TokenVault:
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -141,7 +187,7 @@ class TokenVault:
         normalized_token = token.strip()
         if not normalized_service or not normalized_token:
             raise TokenStoreError("站点或 Token 为空")
-        encrypted = base64.b64encode(protect_bytes(normalized_token.encode("utf-8"))).decode(
+        encrypted = base64.b64encode(lock_up(normalized_token.encode("utf-8"), self.path.parent)).decode(
             "ascii"
         )
         with self.lock:
@@ -156,7 +202,7 @@ class TokenVault:
             return ""
         try:
             encrypted = base64.b64decode(encoded, validate=True)
-            return unprotect_bytes(encrypted).decode("utf-8")
+            return unlock(encrypted, self.path.parent).decode("utf-8")
         except (ValueError, UnicodeDecodeError) as exc:
             raise TokenStoreError("加密 Token 内容无效") from exc
 

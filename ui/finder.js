@@ -99,7 +99,7 @@ const SETTING_WORDS = {
   外观: "深色 夜间 主题 waiguan shense dark", 开屏画面: "启动 kaiping", 你的昵称: "名字 称呼 nicheng mingzi",
   保存位置: "数据 文件夹 硬盘 c盘 baocun weizhi", 存出的照片: "图片 文件夹 tupian", 备份到一个文件: "恢复 搬家 beifen huifu",
   成员叫法: "昵称 爱称 缩写 外号 nicheng aicheng suoxie", 翻译词典: "固定译法 专有名词 歌曲 节目 用词 术语 yifa cidian",
-  自动备份: "定期 每周 zidong beifen", 有新内容时提醒: "通知 tongzhi tixing", 勿扰时段: "免打扰 wurao", 翻译服务: "fanyi deepseek openai", "API Key": "密钥 miyao",
+  自动备份: "定期 每周 zidong beifen", "有新内容时提醒": "通知 tongzhi tixing", 勿扰时段: "免打扰 wurao", 翻译服务: "fanyi deepseek openai", "API Key": "密钥 miyao",
   成员消息: "接收 jieshou", 开机后在后台接收: "自启动 kaiji qidong", 自动保持登录: "登录 denglu", 把语音和视频写成日文: "字幕 听写 zimu"
 };
 

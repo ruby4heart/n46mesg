@@ -1,0 +1,71 @@
+.screen-window {
+  position: fixed; inset: 0; margin: auto; width: fit-content; max-width: 100vw; max-height: 100dvh; padding: 0; border: 0; overflow: hidden;
+  border-radius: var(--round-l); background: var(--raised); color: var(--ink); box-shadow: var(--lift-3);
+}
+.screen-window::backdrop { background: rgb(43 30 50 / .6); }
+.screen-window header { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 14px 18px; }
+.screen-window h2 { font-size: 16px; font-weight: 700; }
+.screen-window header p { color: var(--muted); font-size: 12.5px; }
+.screen-window .actions { flex: none; margin: 0; }
+.screen-stage { position: relative; display: grid; place-items: center; min-width: min(640px, 100vw); min-height: 300px; background: #fff; }
+.screen-stage img { display: block; max-width: 100%; max-height: calc(100dvh - 53px); cursor: default; touch-action: none; user-select: none; }
+.screen-stage img[hidden] { display: none; }
+.screen-stage #screenWait { position: absolute; display: flex; align-items: center; gap: 10px; color: #6f6776; }
+.screen-stage #screenWait[hidden] { display: none; }
+.screen-stage textarea { position: absolute; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; font-size: 16px; }
+.screen-stage:has(textarea:focus)::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 2px var(--accent); pointer-events: none; }
+
+.screen-stage .spinner { width: 18px; height: 18px; border: 2px solid var(--tint-line); border-top-color: var(--accent); border-radius: 50%; animation: screen-turn .8s linear infinite; }
+@keyframes screen-turn { to { transform: rotate(1turn); } }
+
+.hosting { display: grid; gap: 12px; white-space: normal; }
+.hosting ol { display: grid; gap: 10px; padding-left: 20px; list-style: decimal; }
+.code-line { display: flex; align-items: center; gap: 10px; margin-top: 6px; padding: 8px 8px 8px 12px; border-radius: var(--round); background: var(--soft); }
+.code-line code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; }
+
+@media (max-width: 700px) {
+  .screen-window { width: 100vw; height: 100dvh; border-radius: 0; }
+  .screen-window header { padding: 8px 12px; }
+  .screen-window header p { display: none; }
+}
+
+/* ---------- on a telephone ---------- */
+
+/* On a computer the window is never this narrow.  Lists and what they open take turns, and the bar lies below. */
+.deep-back { display: none; }
+@media (max-width: 760px) {
+  #openTour { display: none; }
+  body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; height: 100dvh; }
+  .sheet { order: 1; }
+  .dock { order: 2; flex-direction: row; gap: 4px; padding: 4px 8px calc(4px + env(safe-area-inset-bottom)); }
+  .dock .find-all, .dock .receiving, .dock nav .last { display: none; }
+  .dock nav { flex-direction: row; justify-content: space-between; gap: 2px; margin: 0; }
+  .dock nav button { flex: 1; width: auto; max-width: 64px; height: 50px; font-size: 11px; }
+  .worlds { padding: 0; background: none; }
+  .worlds button { width: 40px; height: 44px; }
+  .worlds button[aria-pressed="true"] { display: none; } /* a tap goes to the other group */
+
+  .split > .side, .page-settings .side { width: 100%; }
+  body:not(.deep) .split > :not(.side), body.deep .split > .side { display: none; }
+  body.deep .split .deep-back { display: grid; position: absolute; top: 13px; left: 8px; z-index: 5; width: 40px; height: 40px; }
+  .chat-head { padding: 10px 8px 8px 50px; }
+  .chat-head .segmented button { padding-inline: 8px; }
+  .chat-face { display: none; }
+  .timeline { padding-inline: 12px; }
+  .letter { zoom: 1; }
+  .time-ruler { display: none; }
+  .find-bar { padding-inline: 12px; }
+
+  #home { --room: 16px; }
+  .home { padding-top: 16px; }
+  .cover-words { width: auto; min-width: 0; }
+  .page-head { flex-wrap: wrap; gap: 6px 14px; padding: 12px 16px 6px; }
+  .page-memories .page-head > .tabs { order: 3; width: 100%; margin: 0; overflow-x: auto; scrollbar-width: none; }
+
+  .panel { padding: 62px 16px 40px; }
+  .accounts, .when, .atlas-groups { grid-template-columns: minmax(0, 1fr); }
+  .setting { flex-wrap: wrap; gap: 8px 14px; padding-inline: 14px; }
+  .setting-name { flex: 1 1 180px; }
+  .setting > :is(input, select) { flex: 1 1 100%; width: 100%; }
+  .group > header { flex-wrap: wrap; }
+}

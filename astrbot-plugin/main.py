@@ -28,7 +28,7 @@ from .copies import Copy
 from .link import Link, NotHere
 from .reading import translator
 
-VERSION = "2.1.1"
+VERSION = "2.2.0"
 NAME = "astrbot_plugin_sakamichimsg"
 OFFICIAL = {"qq_official", "qq_official_webhook"}
 MENU_ROUTES = re.compile(r"/v2/(menu|panels(/[\w-]+)?(\?[\w=&%.-]+)?)", re.ASCII)
@@ -84,7 +84,7 @@ class SakamichiMessage(Star):
         if place.is_file():
             values = json.loads(place.read_text("utf-8"))
             folder = Path(StarTools.get_data_dir(NAME))
-            self.link = Link(int(values["port"]), str(values["secret"]), folder)
+            self.link = Link(int(values["port"]), str(values["secret"]), folder, values.get("ports"))
             self.copy = Copy(folder / "copy", self._fetch, lambda report: self._call("copied", report), self._translator)
             await asyncio.to_thread(self.copy.load)
         self.session = aiohttp.ClientSession(headers=HEADERS)
@@ -191,19 +191,21 @@ class SakamichiMessage(Star):
         try:
             await self.link.start()
         except OSError as exc:
+            if len(self.link.ports) > 1:
+                raise RuntimeError(f"{self.link.ports[0]} 到 {self.link.ports[-1]} 这些端口都被占用了（{exc}）") from exc
             raise RuntimeError(
                 f"端口 {self.link.port} 已经被占用。请在电脑上的 sakamichimsg 里把服务器地址改成别的端口，"
                 f"例如 1.2.3.4:6191，再重新保存、安装插件文件（{exc}）"
             ) from exc
         if self.link.here:
             return
-        logger.info(f"正在 {self.link.port} 端口等待电脑上的 sakamichimsg 连接")
+        logger.info(f"正在 {self.link.port} 端口等待 sakamichimsg 连接")
         gone = time.monotonic()
         while not self.link.here:
             if time.monotonic() - gone > GONE_SECONDS:
                 await self._pass_on()
             await asyncio.sleep(1)
-        logger.info("电脑上的 sakamichimsg 已连接")
+        logger.info("sakamichimsg 已连接")
 
     async def _report(self, result: dict):
         """Until the program knows, or the message might be sent a second time."""
@@ -501,7 +503,7 @@ class SakamichiMessage(Star):
                 parts = await asyncio.to_thread(self.copy.answer, umo, text)
             except Exception as exc:
                 logger.warning(f"没能用存下的内容回答：{type(exc).__name__}: {exc}")
-        return {"parts": parts or [{"kind": "text", "text": "电脑上的 sakamichimsg 没有运行或没有联网，请先打开它。"}]}
+        return {"parts": parts or [{"kind": "text", "text": "sakamichimsg 没有运行或没有联网，请先打开它。"}]}
 
 
 def plain_text_only(chain):

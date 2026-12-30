@@ -132,14 +132,17 @@ function endTour(seen) {
   if (!seen) toast("想看的时候，到“设置 → 程序”最下面点“新手教程”");
 }
 
+/* The page of a server on a phone, where the places it points at are not all in sight. */
+const isPhone = () => window.matchMedia("(max-width: 760px)").matches;
+
 /* The first time, once the login is done; also after a window that was closed in between. */
 function tourIfDue() {
-  if (localStorage.getItem(TOUR_STORAGE) === "due" && !guide.open && !old.open) openTour();
+  if (localStorage.getItem(TOUR_STORAGE) === "due" && !guide.open && !old.open && !isPhone()) openTour();
 }
 
 /* Somebody who had no messages yet is told about them when the first ones are there. */
 function tourOfChat() {
-  if (localStorage.getItem(TOUR_STORAGE) !== "chat" || app.page !== "messages" || !app.chat?.messages.length) return;
+  if (localStorage.getItem(TOUR_STORAGE) !== "chat" || app.page !== "messages" || !app.chat?.messages.length || isPhone()) return;
   if (!document.querySelector("dialog[open]") && !app.viewer) openTour(chatSteps());
 }
 

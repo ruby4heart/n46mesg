@@ -6,8 +6,9 @@ async function openMessageSite(world = app.world, page = "", member = null) {
   const { name } = WORLDS[world];
   const where = { chat: `官网里和${member?.name}的聊天`, letter: "官网的写信页", subscriptions: `${name}的订阅管理` }[page] || `${name} Message 官网`;
   try {
-    set.accounts = await post("/api/message-site", { service_id: world, page, group_id: member?.group_id || 0 });
-    toast(accountState(world).on ? `正在打开${where}…` : `正在打开${name}官网，请先在那个窗口里登录`);
+    set.accounts = await post("/api/message-site", { service_id: world, page, group_id: member?.group_id || 0, ...screenPlace() });
+    if (hosted) void showScreen(`${name} Message 官网`);
+    else toast(accountState(world).on ? `正在打开${where}…` : `正在打开${name}官网，请先在那个窗口里登录`);
     drawAccounts();
     void followSignIn();
   } catch (error) {

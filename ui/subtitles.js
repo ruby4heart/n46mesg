@@ -160,6 +160,7 @@ const reported = (work) => void work.catch((error) => toast(error.message, "erro
 function subtitleMenu(message) {
   if (!canListen(message)) return [];
   const lines = message.spoken || [];
+  if (hosted && !lines.length) return []; /* a small server has no room for it */
   if (!lines.length) return [{ label: "听写成字幕", disabled: speech.busy.has(message.id), run: () => reported(listenTo(message)) }];
   return [
     { label: "复制字幕", run: () => void copyText(lines.map((line) => wordsOf(line).join("\n")).join("\n")) },

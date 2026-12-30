@@ -50,7 +50,7 @@ MOST_MESSAGES = 60
 MOST_ARTICLES = 60
 LINES = 15  # of a list in one message
 MORNING_LINES = 20  # of the dates of a day, which nobody has asked for
-ONLY_ON_COMPUTER = "（{} 张照片可在电脑上的程序里查看）"
+ONLY_ON_COMPUTER = "（{} 张照片可在程序里查看）"
 KEEP_SECONDS = 60 * 60
 KEEP_CHATS = 50
 MEDIA_SECONDS = 20  # the plugin waits 45 s for an answer
@@ -70,7 +70,7 @@ Fetch = Callable[[], "Path | tuple[bytes, str]"]
 
 
 def article_text(
-    article: dict[str, Any], limit: int = 0, when: str = "", more: str = "全文在电脑上的程序里"
+    article: dict[str, Any], limit: int = 0, when: str = "", more: str = "全文在程序里"
 ) -> str:
     """An article the way it appears in QQ, where robots must not send links."""
     group = SERVICES[article["service"]]
@@ -303,7 +303,7 @@ class QqAnswers:
                 if arrived:
                     part["path"] = str(arrived[0])
                 else:
-                    text = f"{part['text']}\n（这{'张' if part['kind'] == 'photo' else '段'}{KINDS[part['kind']]}没有取到，可以在电脑上的程序里看）"
+                    text = f"{part['text']}\n（这{'张' if part['kind'] == 'photo' else '段'}{KINDS[part['kind']]}没有取到，可以在程序里看）"
                     part = {"kind": "text", "text": text.strip(), "path": ""}
             ready.append(part)
         return ready, missed
@@ -391,7 +391,7 @@ class QqAnswers:
             names = [member["name"] for member in self._members() if member["service_id"] == service]
             if names:
                 lines.append(f"{group}：{'、'.join(names)}")
-        return "\n".join(["可以查这些成员的消息", *lines]) if lines else "电脑上还没有接收到任何消息。"
+        return "\n".join(["可以查这些成员的消息", *lines]) if lines else "程序还没有接收到任何消息。"
 
     def _help(self) -> str:
         members = self._members()
@@ -423,7 +423,7 @@ class QqAnswers:
     def _messages(self, umo: str, wish: Wish) -> list[Part]:
         everybody, members, today = self._members(), self._matching(wish.name), self._today()
         if not everybody:
-            return _text("电脑上还没有接收到任何消息。")
+            return _text("程序还没有接收到任何消息。")
         if not members:
             return _text(f"没有找到“{wish.name}”。可以查询：{'、'.join(member['name'] for member in everybody)}")
         when = in_words(wish.first, wish.last, today)
@@ -468,7 +468,7 @@ class QqAnswers:
         if item["type"] == "text":
             return _text(text)
         if not (self.with_media() and self.available(item)):
-            return _text(f"{text}\n（{KINDS[item['type']]}可在电脑上的程序里查看）")
+            return _text(f"{text}\n（{KINDS[item['type']]}可在程序里查看）")
         return _with_media(text, item["type"], self._media_of(item))
 
     def _several(self, head: str, found: list[dict[str, Any]], today: date, *, names: bool) -> list[Part]:
@@ -496,9 +496,9 @@ class QqAnswers:
                 f"{label} {mark}".strip(), item["text"].strip(), f"译：{translation}" if translation else "",
             ))))
         if any(counts.values()) and not media:
-            blocks.append("（照片、视频和语音可在电脑上的程序里查看）")
+            blocks.append("（照片、视频和语音可在程序里查看）")
         elif missing:
-            blocks.append("（没有附上的，可在电脑上的程序里查看）")
+            blocks.append("（没有附上的，可在程序里查看）")
         return [*_text("\n\n".join(blocks)), *media]
 
     def _ask_site(self, wish: Wish, members: list[dict[str, Any]]) -> str:
@@ -538,7 +538,7 @@ class QqAnswers:
             thread.join(max(0, until - time.monotonic()))
         if any(thread.is_alive() for thread in threads):
             return "（还在向官网查这一天，过一会儿再发一次会更全）"
-        return "（这一天没能向官网核对，只有电脑上已经存下的）" if failed else ""
+        return "（这一天没能向官网核对，只有程序已经存下的）" if failed else ""
 
     def _years(self, umo: str) -> list[Part]:
         today, names = self._today(), {(item["service_id"], item["group_id"]): item["name"] for item in self._members()}
@@ -587,7 +587,7 @@ class QqAnswers:
         if not found:
             what = "博客" if blog else "新闻"
             if not (wish.name or wish.first or wish.needle):
-                return _text(f"电脑上还没有接收到{what}。")
+                return _text(f"程序还没有接收到{what}。")
             about = f"“{wish.needle or who}”的" if wish.needle or who else ""
             return _text("\n".join(filter(None, (
                 f"{when or '最近'}没有{'关于' if about and not blog else ''}{about}{what}。", f"（{note}）" if note else "",

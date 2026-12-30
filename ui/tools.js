@@ -319,6 +319,7 @@ async function localApi(path, options = {}) {
     throw new Error("程序在后台的部分没有回应，请退出后重新打开");
   });
   const data = await response.json().catch(() => ({}));
+  if (data.door) location.reload(); /* on a server, once the password has to be entered again */
   if (!response.ok) {
     throw new Error(data.error || `没有成功，请再试一次（${response.status}）`);
   }

@@ -913,9 +913,9 @@ class TelegramBotConsole:
             "disabled": "⚪ 已关闭",
             "setup_required": "🟠 需要首次登录",
             "queued": "🟡 已排队",
-            "logging_in": "🟡 等待在电脑上完成登录",
+            "logging_in": "🟡 等待完成登录",
             "refreshing": "🟡 后台刷新中",
-            "visiting": "🟢 电脑上开着官网窗口",
+            "visiting": "🟢 开着官网窗口",
             "checking": "🟡 正在确认登录",
             "ready": "🟢 就绪",
             "expired": "🔴 Token 已过期",
@@ -959,10 +959,10 @@ class TelegramBotConsole:
     def _token_help_panel(self) -> tuple[str, dict[str, Any]]:
         text = (
             "❓ 重新获取 Message Token\n\n"
-            "1. 在运行本程序的电脑上打开 sakamichimsg 窗口。\n"
-            "2. 在“Message Token 自动维护”中点击对应站点的登录按钮。\n"
-            "3. 在弹出的登录窗口中登录 Message，然后关闭该窗口。\n"
-            "4. 程序会读取 Token，并使用 Windows DPAPI 加密保存在本机。\n"
+            "1. 打开 sakamichimsg；它在服务器上运行的话，打开它的网页。\n"
+            "2. 在“设置 → 账号”里点对应团体的“登录”。\n"
+            "3. 在登录窗口里登录 Message，然后关掉那个窗口。\n"
+            "4. 程序会读取 Token，加密保存在本机。\n"
             "5. 回到这里点击“重新检查”。\n\n"
             "登录一次后，程序会在 Token 到期前自动续期。\n\n"
             "不要把 Token 粘贴到 Telegram。"
@@ -1196,7 +1196,7 @@ class TelegramBotConsole:
             "• 群组、频道及其他用户无法操作。\n"
             "• 不显示 Bot Token、Message Token 或翻译 API Key。\n"
             "• 危险操作需要二次确认。\n"
-            "• 电脑关机、断网或本地程序退出时，控制台无法响应。"
+            "• 运行程序的电脑或服务器关机、断网，或者程序退出时，控制台无法响应。"
         )
         return text, self._back_keyboard("m")
 

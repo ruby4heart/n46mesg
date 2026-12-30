@@ -80,11 +80,15 @@ function atlasGroups() {
 /* "⋯" stands for the button that looks like it. */
 const drawWhere = (text) => text.split("⋯").flatMap((part, at) => at ? [icon("more"), part] : [part]);
 
+/* On a server there are no subtitles and nothing that belongs to Windows. */
+const NOT_HOSTED = new Set(["语音和视频的字幕", "保存位置", "自动备份", "开机后在后台接收"]);
+const isHere = ([, name]) => !hosted || !NOT_HOSTED.has(name);
+
 const usesAtlas = ([, , , run]) => () => { $("atlas").close(); void run(); };
 
 function openAtlas() {
   $("atlasGroups").replaceChildren(h("div", {}, atlasGroups().map(([name, entries]) => h("section", {}, h("h3", {}, name),
-    entries.map((entry) => h("button", { type: "button", onclick: usesAtlas(entry) },
+    entries.filter(isHere).map((entry) => h("button", { type: "button", onclick: usesAtlas(entry) },
       icon(entry[0]), h("span", {}, h("b", {}, entry[1]), h("small", {}, ...drawWhere(entry[2])))))))));
   if (!$("atlas").open) $("atlas").showModal();
   $("atlasGroups").scrollTop = 0;
@@ -93,7 +97,7 @@ function openAtlas() {
 
 /* For the search: only what is not already among the places that match. */
 function atlasFound(needle, taken) {
-  return atlasGroups().flatMap(([, entries]) => entries)
+  return atlasGroups().flatMap(([, entries]) => entries.filter(isHere))
     .filter(([, name, , , words]) => !taken.has(plainName(name)) && (plainName(name).includes(needle)
       || (needle.length > 1 && words.split(" ").some((word) => plainName(word).startsWith(needle)))))
     .map(([sign, label, note, run]) => ({ icon: sign, label, note: note.replaceAll("⋯", "“更多”"), run: () => void run() }));

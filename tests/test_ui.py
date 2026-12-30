@@ -377,7 +377,7 @@ class ManagementPanelTests(unittest.TestCase):
     def test_every_function_that_is_called_exists(self):
         # A button that calls something else does nothing at all, and nobody hears of it.
         browser = set("""ArrayBuffer Blob ClipboardItem DataView Date Error Event FileReader Image IntersectionObserver
-            Map MediaMetadata MutationObserver OfflineAudioContext Promise ResizeObserver Set String URL URLSearchParams
+            Map MediaMetadata MouseEvent MutationObserver OfflineAudioContext Promise ResizeObserver Set String URL URLSearchParams
             encodeURIComponent fetch getComputedStyle parseFloat requestAnimationFrame setTimeout""".split())
         words = {"get", "not", "brightness", "inset", "IMAGE_"}  # in texts and styles
         code = "\n".join(script.read_text(encoding="utf-8") for script in sorted((ROOT / "ui").glob("*.js")))

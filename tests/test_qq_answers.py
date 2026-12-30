@@ -161,7 +161,7 @@ class MessageTests(AnswerCase):
         self.assertEqual(self.kinds(self.ask("照片")), ["photo"])
         self.assertIn("没有找到语音", self.text("昨天的语音").replace("山下 美月的", ""))
         self.media = False
-        self.assertIn("照片可在电脑上的程序里查看", self.text("昨天 照片"))
+        self.assertIn("照片可在程序里查看", self.text("昨天 照片"))
 
     def test_nothing_was_sent(self):
         self.assertIn("没有找到井上 和的消息", self.text("今天 井上"))
@@ -358,7 +358,7 @@ class ArticleTests(AnswerCase):
         self.assertTrue(found[-1]["text"].endswith("（这篇有 6 张照片，1 张没有取到。发送“/46 博客 井上和”再看）"), found[-1]["text"])
         self.media = False
         _, last = self.robot.new_article("blog-3")
-        self.assertTrue(last["text"].endswith("（6 张照片可在电脑上的程序里查看）"))
+        self.assertTrue(last["text"].endswith("（6 张照片可在程序里查看）"))
 
     def test_one_member(self):
         self.assertIn("井上和", self.text("博客 井上 2篇"))

@@ -112,7 +112,8 @@ async function followSignIn() {
 
 async function signIn(world) {
   try {
-    set.accounts = await post("/api/token-maintenance/login", { service_id: world });
+    set.accounts = await post("/api/token-maintenance/login", { service_id: world, ...screenPlace() });
+    void showScreen(`登录${WORLDS[world].name} Message`);
     drawAccounts();
     drawGuide();
     void followSignIn();

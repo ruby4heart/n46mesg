@@ -253,6 +253,8 @@ class BrowserTokenCapture:
         self.process: subprocess.Popen[bytes] | None = None
         # Until when the site takes the sign-in; known after a capture.
         self.session_until: datetime | None = None
+        # For the browser, where it differs from the one of this program.
+        self.environment: dict[str, str] | None = None
 
     def _common_arguments(self) -> list[str]:
         return [
@@ -304,6 +306,7 @@ class BrowserTokenCapture:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 creationflags=priority,
+                env=self.environment,
             )
         except OSError as exc:
             raise BrowserUnavailableError(f"无法启动登录浏览器：{exc}") from exc
