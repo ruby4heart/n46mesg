@@ -53,7 +53,7 @@ function atlasGroups() {
       ["history", "那年今天", "回忆 → 那年今天", () => goTo("memories", "then"), "nanian"],
       ["steps", "足迹和年度回顾", "回忆 → 足迹", () => goTo("memories", "footprint"), "统计 niandu huigu tongji zuji"],
       ["heart", "收藏", "回忆 → 收藏", () => goTo("memories", "favorites"), "shoucang xihuan"],
-      ["chat", "咪咕力 repo 和抽选提醒", "回忆 → 咪咕力", () => goTo("memories", "meets"), "miguli migu 抽票 报名"],
+      ["chat", "见面会 repo 和抽选提醒", "回忆 → 见面会", () => goTo("memories", "meets"), "咪咕力 miguli migu 抽票 报名"],
       ["live", "应援灯和应援色", "成员名片里的两种颜色", () => openLight(), "penlight yingyuan"]
     ]],
     ["接收和提醒", [

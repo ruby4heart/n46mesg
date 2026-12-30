@@ -884,7 +884,7 @@ class TranslationClient:
     def lines_to_say(self, lines: list[str], name: str) -> list[dict[str, str]]:
         """What a fan wants to say to a member, in Japanese that can be read aloud."""
         result = self._ask(
-            f"下面是一位粉丝准备在咪咕力（每张券约 10 秒的见面会）上亲口对日本偶像{name}说的话，按顺序分成了几行，"
+            f"下面是一位粉丝准备在见面会（ミーグリ，每张券约 10 秒）上亲口对日本偶像{name}说的话，按顺序分成了几行，"
             "有的是中文，有的是日文。每一行给出三项："
             "ja 是自然、亲切、简短、好说出口的日语，原文已经是日文的一个字都不要改；"
             "kana 是 ja 整句的读音，全部用平假名（外来语也用平假名），词和词之间用空格隔开，"

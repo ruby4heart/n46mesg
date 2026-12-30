@@ -72,7 +72,7 @@ function finderPlaces() {
     place("那年今天", "history", "nanianjintian", () => goTo("memories", "then")),
     place("收藏", "heart", "shoucang", () => goTo("memories", "favorites")),
     place("足迹", "steps", "zuji tongji", () => goTo("memories", "footprint")),
-    place("咪咕力 repo", "chat", "miguli repo meet migu", () => goTo("memories", "meets")),
+    place("见面会 repo", "chat", "咪咕力 miguli repo meet migu", () => goTo("memories", "meets")),
     place("首页", "home", "shouye", () => goTo("home")),
     place("消息", "chat", "xiaoxi", () => goTo("messages")),
     place("相册", "photo", "xiangce zhaopian", () => goTo("album")),
@@ -197,7 +197,7 @@ function finderMeets(text) {
     return line || has(meet.note) || has(meet.event) ? { meet, words: line || { text: has(meet.note) ? meet.note : meet.event } } : null;
   }).filter(Boolean).slice(0, 4).map(({ meet, words }) => ({
     face: { name: meet.member, avatar_url: faceUrl(meet.member) }, label: excerpt({ text: words.text, translation_zh: words.zh || "" }, needle), japanese: true,
-    note: `咪咕力 · ${plainDay(meet.day)}`, run: () => void visitMeet(meet.id)
+    note: `见面会 · ${plainDay(meet.day)}`, run: () => void visitMeet(meet.id)
   }));
 }
 
@@ -294,7 +294,7 @@ async function runFinder() {
         run: () => { days.query = $("daysSearch").value = text; goTo("days"); }
       });
     }
-    drawFinder([...groups, ["咪咕力", met], ["博客和新闻", articles.map(finderArticle)], ["消息", found]]);
+    drawFinder([...groups, ["见面会", met], ["博客和新闻", articles.map(finderArticle)], ["消息", found]]);
     markFound(active);
   } catch (error) {
     toast(error.message, "error");

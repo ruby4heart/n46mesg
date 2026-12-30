@@ -25,7 +25,7 @@ function tourSteps() {
   const translates = app.watch?.settings?.translation?.api_key_configured;
   return [
     { icon: "home", go: () => goTo("home"), at: () => document.querySelector(".dock nav"), title: "左边这一排，就是全部页面",
-      text: "消息、博客、新闻各有一页。“回忆”里是相册、日历和咪咕力，“制图”能把消息做成图片。出现的数字，是还没看的条数。" },
+      text: "消息、博客、新闻各有一页。“回忆”里是相册、日历和见面会，“制图”能把消息做成图片。出现的数字，是还没看的条数。" },
     { icon: "slope", at: () => document.querySelector(".worlds"), title: "点标志，换一个团体", text: "颜色和内容会一起换。没有选中的那个团体，也照样在接收。" },
     { icon: "chat", go: () => goTo("messages"), at: () => document.querySelector(".page-messages .side"), title: "每位成员，一个聊天",
       text: chats ? "点名字就能看。在名字上点右键，可以置顶、不弹出通知，也可以把以前的消息补抓回来。"

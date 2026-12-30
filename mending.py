@@ -27,7 +27,7 @@ NAMES = {
     "translation-secrets.dpapi.json": "翻译的密钥",
     "reader.json": "已读和置顶",
     "favorites.json": "收藏",
-    "meets.json": "咪咕力 repo",
+    "meets.json": "见面会 repo",
     "reminders.json": "提醒",
     "wording.json": "翻译词典",
     "dictionary.json": "翻译词典",

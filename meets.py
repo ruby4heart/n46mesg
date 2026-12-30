@@ -216,13 +216,13 @@ def worth_telling(meet: dict[str, Any], now: datetime) -> tuple[str, str, str] |
             hours, minutes = divmod(int(left.total_seconds()) // 60, 60)
             words = f"{hours} 小时" if hours else f"{max(minutes, 1)} 分钟"
             return (
-                f"pay:{meet['pay_by']}:{'last' if last else 'day'}", "咪咕力还没付款",
+                f"pay:{meet['pay_by']}:{'last' if last else 'day'}", "见面会还没付款",
                 f"和{member}见面的券，还有 {words}截止付款（日本时间 {meet['pay_by'][11:]}）",
             )
     if stage == "applied" and meet.get("result_at"):
         since = now - datetime.fromisoformat(meet["result_at"])
         if timedelta(0) <= since <= RESULT_NEWS:
-            return f"result:{meet['result_at']}", "抽选结果", f"{member}的咪咕力应该出结果了，去看看有没有当选"
+            return f"result:{meet['result_at']}", "抽选结果", f"{member}的见面会应该出结果了，去看看有没有当选"
     if stage not in ("applied", "lost") and date.fromisoformat(meet["day"]) - now.date() == timedelta(days=1):
         ready = any(line["who"] == "me" for line in meet["lines"])
         return (
@@ -279,7 +279,7 @@ class Meets:
         try:
             saved = load_json(self.path)
         except (OSError, ValueError) as exc:
-            raise DownloadError(f"咪咕力的记录读不出来：{self.path}") from exc
+            raise DownloadError(f"见面会的记录读不出来：{self.path}") from exc
         return {key: meet for key, meet in saved.items() if isinstance(meet, dict)} if isinstance(saved, dict) else {}
 
     def list(self, service: str) -> list[dict[str, Any]]:

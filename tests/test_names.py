@@ -40,7 +40,7 @@ class NameTests(unittest.TestCase):
         rules = Wording(lambda: own).rules("かっきーとミーグリ")
         self.assertIn("「かっきー」→「柿子」", rules)
         self.assertNotIn("賀喜", rules)
-        self.assertNotIn("咪咕力", rules)  # taken out by the user
+        self.assertNotIn("见面会", rules)  # taken out by the user
 
     def test_a_name_with_chan_is_a_nickname(self):
         found = names.look("瑠奈ちゃんと遥香さん、賀喜 遥香ちゃん", MORE)
@@ -69,10 +69,10 @@ class NameTests(unittest.TestCase):
 
     def test_what_fans_say(self):
         text = "アンダーライブとミーグリ"
-        self.assertEqual((names.look(text).names, names.look(text).usual), (["アンダーライブ"], {"ミーグリ": "咪咕力"}))
+        self.assertEqual((names.look(text).names, names.look(text).usual), (["アンダーライブ"], {"ミーグリ": "见面会"}))
         rules = Wording(lambda: Glossary([{"ja": "ミーグリ", "zh": "线上见面会"}])).rules(text)
         self.assertIn("「ミーグリ」→「线上见面会」", rules)
-        self.assertNotIn("咪咕力", rules)
+        self.assertNotIn("「见面会」", rules)
 
     def test_headlines(self):
         self.assertEqual(names.titles_in("42ndシングル「是非に及ばず」発売！『X』"), ["「是非に及ばず」"])

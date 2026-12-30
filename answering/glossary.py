@@ -21,6 +21,8 @@ from .people import people
 
 KINDS = {"nickname": "日文爱称", "called": "中文叫法", "song": "歌曲", "show": "节目和活动", "term": "用语"}
 NAMES = ("nickname", "called")  # these belong to members
+# What many fans write as well, for letters.
+ALSO_WRITTEN = {"咪咕力": "ミーグリ", "线下咪咕力": "リアルミーグリ"}
 
 
 @dataclass(frozen=True)
@@ -118,12 +120,12 @@ class Glossary:
 
     @cached_property
     def in_japanese(self) -> dict[str, str]:
-        """The other way round, for letters: 咪咕力 is ミーグリ, the shortest way to say it."""
+        """The other way round, for letters: 见面会 is ミーグリ, the shortest way to say it."""
         words = {
             entry.zh: entry.ja for entry in sorted(self.entries.values(), key=lambda entry: -len(entry.ja))
             if entry.zh and not entry.own and len(entry.zh) > 1 and "（" not in entry.zh
         }
-        return words | {zh: ja for ja, zh in self.words.items()}
+        return ALSO_WRITTEN | words | {zh: ja for ja, zh in self.words.items()}
 
 
 def from_words(words: Any) -> list[dict[str, Any]]:

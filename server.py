@@ -142,7 +142,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.2.1"
 MENDED = mending.mend(ROOT)  # before anything below opens its files
 KEEPER = mending.Keeper(ROOT)
 DOWNLOAD_ROOT = ROOT / "downloads"
@@ -3803,7 +3803,7 @@ def change_meet(action: str, body: dict[str, Any]) -> dict[str, Any]:
     if action == "prepare":
         return {"meet": MEETS.prepare(str(body.get("id") or ""), translator.lines_to_say)}
     return {"meet": MEETS.translate(str(body.get("id") or ""), lambda lines: translator.translate_lines(
-        lines, "一位粉丝和日本偶像在咪咕力（见面会）上的对话，按顺序分成了几行。"
+        lines, "一位粉丝和日本偶像在见面会（ミーグリ）上的对话，按顺序分成了几行。"
     ))}
 
 

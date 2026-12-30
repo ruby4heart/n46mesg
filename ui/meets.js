@@ -175,7 +175,7 @@ async function visitMeet(id) {
 const meetLine = (meet, note = "") => h("button", { type: "button", class: "blog-line meet-line", onclick: () => void visitMeet(meet.id) },
   faceOf(meet),
   h("div", {}, h("b", { lang: "ja" }, meet.member),
-    h("span", { lang: "ja" }, [note, meet.event || "咪咕力", partWords(meet)].filter(Boolean).join(" · "))));
+    h("span", { lang: "ja" }, [note, meet.event || "见面会", partWords(meet)].filter(Boolean).join(" · "))));
 
 /* ---------- a new one: first whom, then what ---------- */
 
@@ -276,7 +276,7 @@ function drawMeetPane() {
     h("header", { class: "foot-hero" }, slopeArt(),
       meets.who ? meetFace(meets.who, today()) : null,
       h("div", {},
-        h("h2", { lang: meets.who ? "ja" : null }, meets.who || `${WORLDS[app.world].name}的咪咕力`),
+        h("h2", { lang: meets.who ? "ja" : null }, meets.who || `${WORLDS[app.world].name}的见面会`),
         h("p", {}, `从 ${Number(days[0].slice(0, 4))}年${plainDay(days[0])}起`),
         h("p", { class: "hero-number" }, h("b", {}, number(past.length)), "次见面"))),
     h("div", { class: "stats", style: `--tiles: ${tiles.length}` }, tiles),
@@ -321,7 +321,7 @@ function eventMenu(meet, set) {
     ...near.flatMap((day) => meets.events[day].map((name) => ({ label: `${plainDay(day)}  ${name}`, run: () => set(name, day) }))), "-",
     ...used.filter((name) => !(meets.events[meet.day] || []).includes(name)).map((name) => ({ label: name, run: () => set(name) }))
   ];
-  return entries.some((item) => item !== "-") ? entries : [{ label: "官网日程里最近没有咪咕力", disabled: true }];
+  return entries.some((item) => item !== "-") ? entries : [{ label: "官网日程里最近没有见面会", disabled: true }];
 }
 
 function meetFacts(meet) {
@@ -644,7 +644,7 @@ async function removeMeet(meet) {
 
 /* ---------- for others ---------- */
 
-const meetTitle = (meet) => [meet.event || "咪咕力", partWords(meet)].filter(Boolean).join(" ");
+const meetTitle = (meet) => [meet.event || "见面会", partWords(meet)].filter(Boolean).join(" ");
 
 /* The way such reports are usually posted. */
 function meetText(meet) {
@@ -724,7 +724,7 @@ async function meetSheet(meet, translated) {
   fit(meet.member, room, 68, 700, true);
   write(meet.member, left, 218);
   font(30, 400, true);
-  sheet.lines(meet.event || "咪咕力", room, 2).forEach((text, index) => write(text, left, 284 + index * 44, 0.92));
+  sheet.lines(meet.event || "见面会", room, 2).forEach((text, index) => write(text, left, 284 + index * 44, 0.92));
 
   for (const row of rows) {
     if (row.who === "cut") {

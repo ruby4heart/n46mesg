@@ -191,10 +191,10 @@ def worth_telling(event: dict[str, Any], now: datetime, done: Iterable[str] = ()
         mark, name = f"{event['id']}:{entry['name']}:{entry['end']}", entry["name"]
         if datetime.fromisoformat(entry["end"]) - now <= LAST_CALL:
             if name not in done:
-                told.append((f"{mark}:close", "咪咕力报名快截止了", f"{event['title']} {name}报名还有 {_left(entry['end'], now)}截止（日本时间 {entry['end'][11:]}）"))
+                told.append((f"{mark}:close", "见面会报名快截止了", f"{event['title']} {name}报名还有 {_left(entry['end'], now)}截止（日本时间 {entry['end'][11:]}）"))
         else:
             how = {"drawn": "。是抽选，不用抢在前面", "first": "，先到先得"}.get(event["sale"], "")
-            told.append((f"{mark}:open", "咪咕力开始报名", f"{event['title']} {name}开始报名，日本时间 {_when(entry['end'])} 截止{how}"))
+            told.append((f"{mark}:open", "见面会开始报名", f"{event['title']} {name}开始报名，日本时间 {_when(entry['end'])} 截止{how}"))
     return told
 
 

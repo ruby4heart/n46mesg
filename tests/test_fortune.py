@@ -225,7 +225,7 @@ class ServerTests(unittest.TestCase):
     def test_a_notice_once_and_none_after_applying(self):
         server.tell_sign_ups("nogizaka")
         server.tell_sign_ups("nogizaka")
-        self.assertEqual([(title, place) for _, title, place in self.notices], [("咪咕力报名快截止了", {"service": "nogizaka", "signups": True})])
+        self.assertEqual([(title, place) for _, title, place in self.notices], [("见面会报名快截止了", {"service": "nogizaka", "signups": True})])
         self.notices.clear()
         server.LIBRARY.reader._set(seen=[])
         server.LIBRARY.reader.flag("muted", "signups", True)

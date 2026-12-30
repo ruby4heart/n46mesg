@@ -156,7 +156,7 @@ async function storyNumbers(data, member) {
   const active = Object.keys(data.days).length;
   const rows = [
     ["照片", number(data.kinds.photo), "张"], ["语音", number(data.kinds.audio), "条"], ["视频", number(data.kinds.video), "个"],
-    ["写下的字", number(data.letters), "个"], ["我收藏的", number(data.favorites), "条"], ["咪咕力", number(data.meets || 0), "次"]
+    ["写下的字", number(data.letters), "个"], ["我收藏的", number(data.favorites), "条"], ["见面会", number(data.meets || 0), "次"]
   ].filter(([, value]) => value !== "0");
   rows.forEach(([label, value, unit], index) => {
     const y = 610 + index * 118;

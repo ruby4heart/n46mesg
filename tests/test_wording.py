@@ -39,13 +39,13 @@ class WordingTests(unittest.TestCase):
         self.assertIsNone(self.entry("おすみん"))
 
     def test_what_is_built_in_can_be_changed_taken_out_and_brought_back(self):
-        self.assertEqual((self.entry("ミーグリ")["zh"], self.entry("ミーグリ")["own"]), ("咪咕力", False))
-        self.book.change({"ja": "ミーグリ", "zh": "见面会"})
+        self.assertEqual((self.entry("ミーグリ")["zh"], self.entry("ミーグリ")["own"]), ("见面会", False))
+        self.book.change({"ja": "ミーグリ", "zh": "线上见面"})
         self.assertEqual({**self.entry("ミーグリ"), "note": ""}, {
-            "ja": "ミーグリ", "zh": "见面会", "kind": "term", "who": [], "note": "", "own": True, "changed": True,
+            "ja": "ミーグリ", "zh": "线上见面", "kind": "term", "who": [], "note": "", "own": True, "changed": True,
         })
         self.assertEqual(self.book.change({"ja": "ミーグリ", "restore": True})["words"], {})
-        self.assertEqual(self.entry("ミーグリ")["zh"], "咪咕力")
+        self.assertEqual(self.entry("ミーグリ")["zh"], "见面会")
         self.assertEqual(self.book.change({"ja": "ミーグリ", "remove": True})["hidden"], 1)
         self.assertIsNone(self.entry("ミーグリ"))
         self.book.change({"ja": "かっきー", "remove": True})
@@ -57,9 +57,9 @@ class WordingTests(unittest.TestCase):
         self.assertEqual((self.entry("新しい歌")["kind"], self.entry("新しい歌")["zh"]), ("song", ""))
         self.book.change({"ja": "新しいうた", "old": "新しい歌", "zh": "", "kind": "song"})
         self.assertIsNone(self.entry("新しい歌"))
-        self.book.change({"ja": "ミーグリー", "old": "ミーグリ", "zh": "咪咕力", "kind": "term"})
+        self.book.change({"ja": "ミーグリー", "old": "ミーグリ", "zh": "见面会", "kind": "term"})
         self.assertIsNone(self.entry("ミーグリ"))
-        self.assertEqual(self.entry("ミーグリー")["zh"], "咪咕力")
+        self.assertEqual(self.entry("ミーグリー")["zh"], "见面会")
 
     def test_a_nickname_belongs_to_somebody(self):
         self.book.change({"ja": "かき様", "zh": "柿子大人", "kind": "nickname", "who": "かっきー"})
@@ -163,6 +163,10 @@ class WordingTests(unittest.TestCase):
         self.assertNotIn("ミーグリ", self.book.rule("おすみんだよ"))
         self.assertIn("「小澄」→「おすみん」", self.book.rule("小澄，早安", into_japanese=True))
         self.assertIn("「千秋乐」→「千秋楽」", self.book.rule("千秋乐辛苦了", into_japanese=True))
+
+    def test_a_letter_knows_both_ways_to_write_a_meeting(self):
+        for written in ("见面会", "咪咕力"):
+            self.assertIn("ミーグリ", self.book.rule(f"下次{written}见！", into_japanese=True))
 
     def test_a_letter_says_the_nickname_in_japanese(self):
         rule = self.book.rule("小和，早安！樱酱和嫂子也是，像少年一样", into_japanese=True, to="井上 和")
