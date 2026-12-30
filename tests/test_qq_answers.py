@@ -364,6 +364,10 @@ class ArticleTests(AnswerCase):
         self.assertIn("井上和", self.text("博客 井上 2篇"))
         self.assertNotIn("久保", self.text("博客 井上 2篇"))
         self.assertIn("没有找到叫“山田”的成员", self.text("博客 山田"))
+        self.assertIn("雪", self.text("博客 井上 雪"))  # a word to look for behind the name
+        self.assertIn("井上和", self.text("博客 雪"))
+        self.assertEqual({self.text(ask) for ask in ("搜索 博客 雪", "博客 搜索 雪", "搜索 雪 博客")}, {self.text("博客 雪")})
+        self.assertIn("井上和的博客里没有写到“圣诞”", self.text("博客 なぎぽん 圣诞"))
         self.assertIn("没有“久保史緒里”的博客", self.text("博客 久保 2001-01-01"))
         self.assertIn("井上和", self.text("井上"))  # no messages of this member, but blogs
         for name in ("井上 和", "いのうえ", "inoue", "なぎぽん", "和"):

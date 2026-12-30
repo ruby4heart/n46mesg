@@ -22,6 +22,7 @@ import threading
 import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, wait
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
@@ -41,7 +42,7 @@ from .basics import (
 )
 from .people import current, meant, member_of
 from .sheets import readable, shared_out, sheet
-from .words import KINDS, Wish, in_words, understand
+from .words import KINDS, SEARCH, Wish, in_words, understand
 
 
 MOST_IN_GROUP, MOST_ALONE = 5, 4  # replies to one message that QQ lets through
@@ -405,6 +406,7 @@ class QqAnswers:
             f"{COMMAND} 博客 {name} 3篇",
             f"{COMMAND} 博客 {name} 2024年5月（官网上有的都能查）",
             f"{COMMAND} 博客 {name} 最早（也可以是随机）",
+            f"{COMMAND} 博客 {name} 圣诞（写到这个词的）",
             f"{COMMAND} 新闻 本周",
             f"{COMMAND} 日程 明天",
             f"{COMMAND} 搜索 圣诞",
@@ -557,9 +559,13 @@ class QqAnswers:
         when = in_words(wish.first, wish.last, today)
         if wish.first > f"{today}":
             return _text(f"{when}还没有到。")
-        authors = self._authors(wish.name) if blog and wish.name else None
-        if authors == []:
-            return _text(f"没有找到叫“{wish.name}”的成员。")
+        authors, nobody = self._authors(wish.name) if blog and wish.name else None, ""
+        if authors == []:  # "山下 圣诞" is a member and what to look for, "圣诞" only the latter
+            names = [word for word in wish.name.split() if self._authors(word)]
+            sought = " ".join(word for word in wish.name.split() if word not in names and word not in SEARCH)
+            wish = replace(wish, name=" ".join(names), needle=" ".join(filter(None, (wish.needle, sought))))
+            authors = list(dict.fromkeys(name for word in names for name in self._authors(word))) or None
+            nobody = "" if names else sought
 
         def chosen() -> list[dict[str, Any]]:
             return self.articles().chosen(
@@ -570,9 +576,14 @@ class QqAnswers:
             )
 
         # A plugin before 2.0 does not wait for longer than 45 s for everything together.
-        note = self._look_up(wish, authors, chosen, LOOK_UP_SECONDS if follows else LOOK_UP_SECONDS / 2) if blog else ""
+        note = self._look_up(wish, authors, chosen, LOOK_UP_SECONDS if follows else LOOK_UP_SECONDS / 2) if blog and not nobody else ""
         found = chosen()
         who = "".join(authors[0].split()) if authors and len(authors) == 1 else wish.name
+        if not found and nobody:
+            return _text(f"没有找到叫“{nobody}”的成员，存下的博客里也没有写到。")
+        if not found and blog and wish.needle:
+            note = f"\n（{note}）" if note else ""
+            return _text(f"{when}{who + '的' if who else ''}博客里没有写到“{wish.needle}”。{note}")
         if not found:
             what = "博客" if blog else "新闻"
             if not (wish.name or wish.first or wish.needle):
@@ -585,7 +596,7 @@ class QqAnswers:
             note = ""  # some of it is here, and a feed has the newest ones
         if len(found) == 1 and (blog or wish.count or wish.first):
             return self._whole_article(umo, found[0]["entry_id"], wish.photos, follows)
-        head = " · ".join(filter(None, ("博客" if blog else "官方新闻", wish.needle or who, when, f"{len(found)} 篇" if blog else "")))
+        head = " · ".join(filter(None, ("博客" if blog else "官方新闻", who, wish.needle and f"“{wish.needle}”", when, f"{len(found)} 篇" if blog else "")))
         lines = []
         for number, item in enumerate(found, 1):
             title = item["title_zh"] or item["title"]

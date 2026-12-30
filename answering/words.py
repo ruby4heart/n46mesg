@@ -205,6 +205,9 @@ def understand(text: str, today: date) -> Wish:
         needle, _, text = rest.partition(" ")
         if not needle:
             raise DownloadError(f"要搜索什么？例如：{COMMAND} 搜索 圣诞")
+        if text and re.fullmatch("|".join(words for _, words in SUBJECTS), needle, re.IGNORECASE):  # "搜索 博客 圣诞"
+            sought, _, text = text.partition(" ")
+            needle, text = sought, f"{needle} {text}"
 
     photos = ""
     for how, words in PHOTOS:
