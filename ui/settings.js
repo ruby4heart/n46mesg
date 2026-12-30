@@ -72,7 +72,9 @@ function drawAccounts() {
     button.textContent = state.waiting ? "正在登录" : state.on || state.bad ? "重新登录" : "登录";
     button.classList.toggle("secondary", Boolean(state.on && !state.bad));
     button.disabled = Boolean(state.waiting);
+    card.querySelector("[data-subscriptions]").hidden = !state.on;
   }
+  drawOfficialButton();
   const { settings = {}, services = {} } = set.accounts || {};
   $("keepSignedIn").checked = settings.enabled !== false;
   const until = Object.entries(services).filter(([, item]) => item.token_expires_at)
@@ -113,18 +115,6 @@ async function signIn(world) {
     set.accounts = await post("/api/token-maintenance/login", { service_id: world });
     drawAccounts();
     drawGuide();
-    void followSignIn();
-  } catch (error) {
-    toast(error.message, "error");
-  }
-}
-
-/* The site itself, for whatever this program does not do: subscribing, sending letters, … */
-async function openMessageSite(world = app.world) {
-  try {
-    set.accounts = await post("/api/message-site", { service_id: world });
-    toast(`正在打开${WORLDS[world].name} Message 官网…`);
-    drawAccounts();
     void followSignIn();
   } catch (error) {
     toast(error.message, "error");

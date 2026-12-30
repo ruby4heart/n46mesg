@@ -110,7 +110,11 @@ function drawCardRows(member, { blog, plan }) {
   const born = (app.birthdays?.[member.service_id] || []).find((item) => item.group_id === member.group_id);
   const row = (name, title, note, run) => h(run ? "button" : "div", { ...(run ? { type: "button", onclick: run } : {}), class: "card-row" },
     icon(name), h("b", {}, title), h("span", {}, note));
+  const about = member.subscription && subscriptionWords(member.subscription);
   $("cardRows").replaceChildren(...[
+    about && row("bell", about.title, PHONE_STORES[member.subscription.store] ? `在${PHONE_STORES[member.subscription.store]}里处理` : about.note,
+      PHONE_STORES[member.subscription.store] ? null : leaveCard(member, () => openMessageSite(member.service_id, "subscriptions"))),
+    !about && member.subscribed === false && row("bell", "现在没有订阅", "去官网看看", leaveCard(member, () => openOfficialChat(member))),
     born && row("cake", `${plainDay(born.day)}生日`, born.in_days ? inDays(born.in_days) : "今天！记得说一声生日快乐"),
     plan && row("calendar", h("span", { lang: "ja" }, plan.title), `${plainDay(plan.day)}${plan.time ? ` ${plan.time}` : ""}`,
       leaveCard(member, () => openPlan(plan.day, `${plan.id}|${plan.day}|${plan.time}`))),

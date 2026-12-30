@@ -1197,6 +1197,11 @@ body:has(.memory:not([hidden]) .say-bar) .toasts { bottom: 92px; }
 .shelf-tools .chips button { white-space: nowrap; }
 .side-head .icon-button { width: 32px; height: 32px; }
 .side-head h1 { margin-right: auto; }
+.official { position: relative; display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 0 12px 0 10px; border-radius: 15px; background: var(--tint); color: var(--accent-dark); font-size: 12.5px; font-weight: 600; white-space: nowrap; transition: background .15s, transform .15s; }
+.official svg { width: 14px; height: 14px; }
+.official:hover { background: var(--tint-line); }
+.official:active { transform: scale(.97); }
+.official.open::after { content: ""; position: absolute; top: 1px; right: 3px; width: 8px; height: 8px; border: 2px solid var(--raised); border-radius: 50%; background: var(--ok); }
 .side-head .segmented { margin: 0 4px 0 10px; }
 .post { position: relative; display: flex; gap: 12px; width: 100%; padding: 11px 12px 11px 16px; border-radius: var(--round-m); text-align: left; content-visibility: auto; contain-intrinsic-height: auto 74px; }
 .post > div { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; align-content: start; }
@@ -1518,6 +1523,7 @@ body:has(.memory:not([hidden]) .say-bar) .toasts { bottom: 92px; }
 .account::after { content: ""; position: absolute; right: -26px; bottom: -34px; width: 150px; height: 84px; background: var(--tint-line); clip-path: polygon(0 100%, 45% 45%, 62% 45%, 100% 0, 100% 100%); opacity: .7; }
 .account > * { position: relative; z-index: 1; }
 .account .btn.secondary { background: var(--raised); }
+.account-ways { display: flex; align-items: center; gap: 14px; }
 .account strong { display: flex; align-items: center; gap: 8px; color: var(--accent-dark); font-size: 16px; }
 .account .mark { width: 24px; height: 24px; }
 .account span { font-size: 13px; }

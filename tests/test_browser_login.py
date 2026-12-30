@@ -149,7 +149,11 @@ class BrowserArgumentTests(unittest.TestCase):
             Path("/opt/microsoft/msedge"), Path("/profiles"), threading.Event()
         )
         login = " ".join(capture.login_arguments("nogizaka"))
-        self.assertIn("--app=https://message.nogizaka46.com/", login)
+        self.assertTrue(login.endswith("--app=https://message.nogizaka46.com/"))
+        visit = capture.visit_arguments("hinatazaka", "/organization/1/talk/timeline/7")
+        self.assertIn("--app=https://message.hinatazaka46.com/organization/1/talk/timeline/7", visit)
+        self.assertEqual([part for part in visit if "window-size" in part], ["--window-size=520,860"])
+        self.assertFalse(any("remote-debugging" in part or "headless" in part for part in visit))
         for forbidden in ("remote-debugging", "headless", "user-agent", "automation"):
             self.assertNotIn(forbidden, login)
         self.assertIn("--remote-debugging-address=127.0.0.1", capture.capture_arguments())
@@ -263,10 +267,10 @@ class BrowserCaptureTests(unittest.TestCase):
 
         def meanwhile():
             if self.site.windows == 1 and not opened:
-                opened.append(second.open_another("nogizaka"))
+                opened.append(second.open_another("nogizaka", "/"))
             self.assertLess(time.monotonic() - began, 40)
 
-        self.capture.visit("nogizaka", meanwhile=meanwhile)
+        self.capture.visit("nogizaka", "/", meanwhile=meanwhile)
         self.site.visit_mode = False
         self.assertEqual(self.site.windows, 2)
         self.assertEqual(self.capture.capture("nogizaka", timeout=30, worn="token-1"), "token-2")

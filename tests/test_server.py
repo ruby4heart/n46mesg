@@ -939,12 +939,23 @@ class HttpEndpointTests(unittest.TestCase):
             response, payload = self.request_json(
                 "/api/message-site", method="POST", data={"service_id": "hinatazaka"})
             self.assertEqual((response.status, payload), (202, {"services": {}}))
-            manager.request_visit.assert_called_once_with("hinatazaka")
+            manager.request_visit.assert_called_once_with("hinatazaka", "/")
+            for page, path in (("chat", "/talk/timeline/56"), ("letter", "/talk/timeline/56/letter/template"),
+                               ("subscriptions", "/settings/subscription-management")):
+                self.request_json("/api/message-site", method="POST",
+                                  data={"service_id": "nogizaka", "page": page, "group_id": 56})
+                manager.request_visit.assert_called_with("nogizaka", f"/organization/1{path}")
+            manager.request_visit.reset_mock()
+            for data in ({"page": "chat"}, {"page": "../elsewhere", "group_id": 56}):
+                with self.assertRaises(HTTPError) as refused:
+                    self.request_json("/api/message-site", method="POST", data={"service_id": "nogizaka", **data})
+                self.assertEqual(refused.exception.code, 400)
+            manager.request_visit.assert_not_called()
             # Without Edge or Chrome the usual browser has to do.
             manager.request_visit.side_effect = server.BrowserLoginError("没有找到浏览器")
             with patch.object(server.webbrowser, "open") as opened, patch("builtins.print"):
                 self.request_json("/api/message-site", method="POST", data={"service_id": "nogizaka"})
-            opened.assert_called_once_with("https://message.nogizaka46.com")
+            opened.assert_called_once_with("https://message.nogizaka46.com/")
 
     def test_a_letter_is_only_translated_when_there_is_one(self):
         translator = Mock(**{"compose_letter.return_value": {"letter_ja": "はい", "meaning_zh": "好"}})

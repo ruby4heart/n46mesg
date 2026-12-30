@@ -219,6 +219,7 @@ class BirthdayTests(unittest.TestCase):
                 patch.object(server, "day_in_japan", lambda: date(2026, 12, 23)), \
                 patch.object(server, "DESKTOP_NOTICE", lambda text, title, place: notices.append((text, place))), \
                 patch.object(server, "farewells_of", lambda service: []), \
+                patch.object(server, "member_names", lambda service: {}), \
                 patch.object(server, "tell_sign_ups", lambda service: None), \
                 patch.object(server, "FORTUNE", SimpleNamespace(refresh_soon=lambda: False)), \
                 patch.object(server, "birthdays_of", lambda service: today if service == "nogizaka" else []):
@@ -245,6 +246,49 @@ class BirthdayTests(unittest.TestCase):
         self.assertEqual(notices, [
             "甲公布了毕业，消息和博客可以先收齐", "甲的博客 9月30日关闭，可以先全部收下来", "甲的博客还有 2 天关闭，看看都收齐了没有",
         ])
+
+
+    def test_members_are_kept_as_they_were_last_read(self):
+        session = server.SessionState()
+        session.members_read("nogizaka", [{"id": 5}])
+        self.assertEqual(session.account("nogizaka"), ("", []), "nobody is signed in there")
+        session.connect("one", [{"id": 5}], "nogizaka")
+        session.connect("two", [{"id": 7}], "hinatazaka", background=True)
+        for service in ("nogizaka", "hinatazaka"):
+            session.members_read(service, [{"id": 6}])
+        self.assertEqual(session.account("hinatazaka"), ("two", [{"id": 6}]))
+        self.assertEqual(session.snapshot(), ("one", "nogizaka", [{"id": 6}]))
+
+    def test_a_subscription_is_told_when_something_has_to_be_done(self):
+        notices, told, groups = [], set(), []
+        reader = SimpleNamespace(
+            may_notify=lambda key, moment: True, seen=told, first=lambda mark: mark not in told and not told.add(mark)
+        )
+        session = SimpleNamespace(account=lambda service: ("token", groups))
+
+        def day(state, today, end="2027-01-10T03:00:00Z", kind="paid"):
+            groups[:] = [{"id": 5, "organization_id": 1, "state": "open", "name": "甲",
+                          "subscription": {"type": kind, "state": state, "end_at": end}}]
+            with patch.object(server, "day_in_japan", lambda: date.fromisoformat(today)):
+                server.tell_subscription("nogizaka", 5, "甲")
+                return server.subscription_of("nogizaka", 5)
+
+        with patch.object(server, "LIBRARY", SimpleNamespace(reader=reader)), patch.object(server, "SESSION", session), \
+                patch.object(server, "DESKTOP_NOTICE", lambda text, title, place: notices.append((text, place["group"]))):
+            self.assertEqual(day("active", "2027-01-01"), {"subscribed": True, "subscription": None})
+            for today in ("2026-12-30", "2027-01-05", "2027-01-06"):
+                day("cancelled", today)
+            self.assertEqual(notices, [("甲的订阅还有 5 天结束，以前的消息可以先收齐", 5)])
+            for today in ("2027-01-20", "2027-01-21"):
+                day("in_grace_period", today, end=None)
+            self.assertIn("扣款没有成功", notices[1][0])
+            told.add(day("on_hold", "2027-01-25", end=None)["subscription"]["hides"])
+            self.assertTrue(day("on_hold", "2027-01-25", end=None)["subscription"]["hidden"])
+            self.assertEqual(len(notices), 3)
+            groups.clear()
+            self.assertEqual(server.subscription_of("nogizaka", 5), {"subscribed": None, "subscription": None})
+            groups.append({"id": 5, "organization_id": 1, "state": "open", "name": "甲", "subscription": None})
+            self.assertFalse(server.subscription_of("nogizaka", 5)["subscribed"])
 
 
 class ConnectTests(unittest.TestCase):

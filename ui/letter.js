@@ -40,20 +40,25 @@ async function writeLetter(member) {
   }
   Object.assign(words, { value: draft.zh });
   Object.assign(letter, { value: draft.ja });
+  async function take(words) {
+    try {
+      await navigator.clipboard.writeText(letter.value.trim());
+      if (words) toast(words);
+      return true;
+    } catch {
+      toast("没有复制成功，请选中文字后按 Ctrl+C", "error");
+      return false;
+    }
+  }
   const asked = askDialog({
-    title: `写给${member.name}`, ok: "复制日语", cancel: "关闭",
+    title: `写给${member.name}`, ok: "复制并去官网写信", cancel: "关闭",
     body: [words, h("div", { class: "letter-turn" }, translate, count), letter, meaning,
-      h("p", { class: "hint" }, "草稿自动留在这台电脑上。复制以后，到官网或手机 App 里寄出。")]
+      h("p", { class: "hint" }, "草稿自动留在这台电脑上。官网的写信页会直接打开，选好信纸以后按 Ctrl+V 粘贴。想用手机寄的话，",
+        h("button", { type: "button", class: "link", onclick: () => void (letter.value.trim() && take("日语已复制")) }, "只复制日语"))]
   });
   keep();
   showMeaning();
   const copy = await asked;
   $("dialogOk").disabled = false;
-  if (!copy) return;
-  try {
-    await navigator.clipboard.writeText(letter.value.trim());
-    toast("日语已复制", "", { label: "打开官网", run: () => void openMessageSite(member.service_id) });
-  } catch {
-    toast("没有复制成功，请选中文字后按 Ctrl+C", "error");
-  }
+  if (copy && await take()) void openMessageSite(member.service_id, "letter", member);
 }

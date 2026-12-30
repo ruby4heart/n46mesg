@@ -16,6 +16,7 @@ from typing import Any, Callable
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from message_site import receives
 from nogizaka_downloader import (
     ApiClient,
     Archive,
@@ -1009,6 +1010,8 @@ class BackgroundWatcher:
         self.sign_in_needed: NotificationCallback | None = None
         # Called for each message that is complete, before it goes to Telegram.
         self.message_ready: DeliveryCallback | None = None
+        # Called with the members of an account whenever they have been read.
+        self.members_read: Callable[[str, list[dict[str, Any]]], None] | None = None
         # Set by the desktop program to announce messages as they arrive.
         self.new_messages: Callable[[str, dict[str, Any], list[dict[str, Any]]], None] | None = None
         self.client_factory = client_factory
@@ -1333,18 +1336,6 @@ class BackgroundWatcher:
             service_id=service_id,
         )
 
-    @staticmethod
-    def _subscribed(
-        group: dict[str, Any],
-        subscription_mode: str = "all_paid_active",
-    ) -> bool:
-        subscription = group.get("subscription")
-        if not isinstance(subscription, dict) or subscription.get("state") != "active":
-            return False
-        if subscription_mode == "all_active":
-            return True
-        return str(subscription.get("type", "")).strip().lower() == "paid"
-
     def _poll_service(
         self,
         service_id: str,
@@ -1407,7 +1398,10 @@ class BackgroundWatcher:
                 )
         try:
             client = self.client_factory(self._config(token, service_id, 1))
-            groups = visible_groups(client.groups())
+            groups = client.groups()
+            if self.members_read:
+                self.members_read(service_id, groups)
+            groups = visible_groups(groups)
             if service_settings.group_ids:
                 wanted = set(service_settings.group_ids)
                 selected = [group for group in groups if int(group["id"]) in wanted]
@@ -1415,7 +1409,7 @@ class BackgroundWatcher:
                 selected = [
                     group
                     for group in groups
-                    if self._subscribed(group, settings.subscription_mode)
+                    if receives(group, also_free=settings.subscription_mode == "all_active")
                 ]
             sent = 0
             for group in selected:

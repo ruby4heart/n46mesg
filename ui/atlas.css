@@ -1,0 +1,23 @@
+/* Everything the program can do, on one page. */
+
+.atlas { position: fixed; width: min(860px, 94vw); height: min(700px, 90vh); padding: 0; border: 0; border-radius: var(--round-xl); background: var(--raised); color: var(--ink); box-shadow: var(--lift-3); overflow: hidden; }
+.atlas::backdrop { background: rgb(43 30 50 / .45); }
+.atlas:focus { outline: none; }
+.atlas[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); animation: card-in .32s cubic-bezier(.2, .8, .3, 1); }
+.atlas header { padding: 26px 70px 14px 28px; }
+.atlas h2 { font-size: 20px; font-weight: 700; }
+.atlas header p { margin-top: 4px; color: var(--muted); font-size: 13px; }
+.atlas-groups { padding: 4px 24px 26px; overflow-y: auto; }
+.atlas-groups > div { columns: 2; column-gap: 24px; }
+.atlas-groups section { break-inside: avoid; margin-bottom: 18px; }
+.atlas-groups h3 { margin: 0 0 4px 8px; color: var(--accent-dark); font-size: 13px; font-weight: 700; }
+.atlas-groups button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px; border-radius: var(--round-m); text-align: left; transition: background .15s; }
+.atlas-groups button:hover { background: var(--tint); }
+.atlas-groups button > svg { flex: none; width: 34px; height: 34px; padding: 8px; border-radius: 11px; background: var(--tint); color: var(--accent); }
+.atlas-groups button:hover > svg { background: var(--raised); }
+.atlas-groups span { min-width: 0; }
+.atlas-groups b { display: block; font-size: 13.5px; font-weight: 600; }
+.atlas-groups small { display: block; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.atlas-groups small svg { width: 15px; height: 15px; margin: 0 1px; vertical-align: -3px; }
+.about .btn { margin-left: auto; white-space: nowrap; }
+@media (max-width: 760px) { .atlas-groups > div { columns: 1; } }

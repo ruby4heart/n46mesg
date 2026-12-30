@@ -405,7 +405,7 @@ class BlogRssUiTests(unittest.TestCase):
 
     def test_settings_are_found_and_menus_are_short(self):
         finder = ui_file("finder.js")
-        self.assertIn('["设置", finderSettings(needle)', finder)
+        self.assertIn('["设置", settings]', finder)
         names = set(re.findall(r'class="setting-name"[^>]*>([^<]+)<', PAGE)) | set(re.findall(r"<h2>([^<]+)</h2>", PAGE))
         words = re.search(r"const SETTING_WORDS = \{(.*?)\};", finder, re.DOTALL).group(1)
         for name in re.findall(r'(?:^|, |\n)\s*"?([^\s:",]+(?: Key)?)"?: "', words):
@@ -413,6 +413,20 @@ class BlogRssUiTests(unittest.TestCase):
         menu = re.search(r"function memberMenu\(member\) \{(.*?)\n\}", APP, re.DOTALL).group(1)
         self.assertLessEqual(menu.count("label:"), 6)
         self.assertIn('id="gatherPart"', PAGE)
+        # The page with all functions names settings and symbols that are there.
+        atlas = ui_file("atlas.js")
+        for tab, name in re.findall(r'toSetting\("(\w+)", "([^"]+)"\)', atlas):
+            self.assertIn(name, names)
+            self.assertIn(f'data-tab-of="settings" data-tab="{tab}"', PAGE)
+        for symbol in re.findall(r'^\s+\["(\w+)", "', atlas, re.MULTILINE):
+            self.assertIn(f'id="i-{symbol}"', PAGE)
+
+    def test_the_official_site_has_a_button_with_words(self):
+        self.assertRegex(PAGE, r'id="openMessageSite"[^>]*><svg>.*?</svg>打开官网</button>')
+        official = ui_file("official.js")
+        self.assertEqual(set(re.findall(r'data-subscriptions="(\w+)"', PAGE)), {"nogizaka", "hinatazaka"})
+        for kind in ("unpaid", "held", "paused", "ends", "trial", "over"):
+            self.assertIn(f"{kind}:", official)
 
     def test_problems_are_told_in_plain_words(self):
         self.assertIn('tone === "error" ? plainWords(', APP)

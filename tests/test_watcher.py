@@ -328,6 +328,25 @@ class BackgroundWatcherTests(unittest.TestCase):
             self.assertEqual(service["subscriptions_found"], 2)
             self.assertFalse((root / "downloads" / "nogizaka" / "group-58").exists())
 
+    def test_messages_go_on_until_a_cancelled_subscription_ends(self):
+        class Leaving(SubscriptionDiscoveryClient):
+            def groups(self):
+                tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                states = (("cancelled", "paid", tomorrow), ("cancelled", "paid", "2026-07-01T00:00:00Z"),
+                          ("in_grace_period", "paid", None), ("active", "trial", tomorrow), ("on_hold", "paid", None))
+                return [{"id": group, "organization_id": 1, "name": f"成员{group}", "state": "open",
+                         "subscription": {"type": kind, "state": state, "end_at": end}}
+                        for group, (state, kind, end) in enumerate(states, 61)]
+
+        delivered, read = [], []
+        with tempfile.TemporaryDirectory() as directory:
+            watcher, settings, _ = self.make(
+                Path(directory), Leaving, delivery=lambda service, group, message: delivered.append(int(group["id"])))
+            watcher.members_read = lambda service, groups: read.append((service, len(groups)))
+            watcher.run_once(settings)
+        self.assertEqual(sorted(delivered), [61, 63, 64])
+        self.assertEqual(read, [("nogizaka", 5)], "the first page shows the subscriptions as they are now")
+
     def make(self, root, client=FakeClient, token="test-token", **options):
         write_config(root / "config.local.json")
         notifications = []

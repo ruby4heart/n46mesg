@@ -260,10 +260,9 @@ class BrowserTokenCapture:
             f"--user-data-dir={self.profile_directory}",
             "--no-first-run",
             "--no-default-browser-check",
-            "--window-size=1080,820",
         ]
 
-    def login_arguments(self, service_id: str) -> list[str]:
+    def login_arguments(self, service_id: str, path: str = "/", size: str = "1080,820") -> list[str]:
         """Build a plain browser launch in which Google permits sign-in.
 
         This window must not expose a DevTools port, run headless, or carry
@@ -272,13 +271,19 @@ class BrowserTokenCapture:
         return [
             *self._common_arguments(),
             "--disable-background-mode",
+            f"--window-size={size}",
             # A window of its own, without tabs and address bar.
-            f"--app={get_service_profile(service_id).origin}/",
+            f"--app={get_service_profile(service_id).origin}{path}",
         ]
+
+    def visit_arguments(self, service_id: str, path: str) -> list[str]:
+        """The site is made for telephones, and fills a window that is as narrow as one."""
+        return self.login_arguments(service_id, path, "520,860")
 
     def capture_arguments(self) -> list[str]:
         return [
             *self._common_arguments(),
+            "--window-size=1080,820",
             "--headless=new",
             "--remote-debugging-address=127.0.0.1",
             "--remote-debugging-port=0",
@@ -303,9 +308,12 @@ class BrowserTokenCapture:
         except OSError as exc:
             raise BrowserUnavailableError(f"无法启动登录浏览器：{exc}") from exc
 
-    def visit(self, service_id: str, *, meanwhile: Callable[[], None]) -> None:
-        """Show the site, signed in, and return once the user has closed it."""
-        self._start_process(self.login_arguments(service_id), visible=True)
+    def visit(self, service_id: str, path: str, *, meanwhile: Callable[[], None]) -> None:
+        """Show a page of the site, signed in, and return once the user has closed it."""
+        self._show(self.visit_arguments(service_id, path), meanwhile)
+
+    def _show(self, arguments: list[str], meanwhile: Callable[[], None]) -> None:
+        self._start_process(arguments, visible=True)
         try:
             while self.process and self.process.poll() is None:
                 if self.stop_event.wait(0.25):
@@ -315,9 +323,9 @@ class BrowserTokenCapture:
             # A window that is still being read outlives the program.
             self.process = None
 
-    def open_another(self, service_id: str) -> None:
+    def open_another(self, service_id: str, path: str) -> None:
         """One more window of the browser that is open already, which takes this over."""
-        self._start_process(self.login_arguments(service_id), visible=True)
+        self._start_process(self.visit_arguments(service_id, path), visible=True)
         threading.Thread(target=self.process.wait, daemon=True).start()
         self.process = None
 
@@ -327,7 +335,7 @@ class BrowserTokenCapture:
         It is never closed from here: a browser that is ended loses the cookies
         it has not written yet, and with them the sign-in that was just made.
         """
-        self.visit(service_id, meanwhile=meanwhile)
+        self._show(self.login_arguments(service_id), meanwhile)
         if self.stop_event.is_set():
             raise BrowserLoginError("程序正在退出，登录已取消")
 

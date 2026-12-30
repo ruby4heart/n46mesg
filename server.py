@@ -75,6 +75,7 @@ from answering.basics import COMMAND, MORNINGS, fill_nickname, message_parts, mo
 from answering.names import look, titles_in
 from old_data import OldData, in_use
 from official_schedule import OfficialSchedule, calendar_file, is_told
+from message_site import follows, situation, site_path
 from meets import Meets, is_meeting, short_event, split_talk, worth_telling
 from moving import Mover, left_behind, note
 from photo_folder import PhotoFolder
@@ -139,7 +140,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0"
 MENDED = mending.mend(ROOT)  # before anything below opens its files
 KEEPER = mending.Keeper(ROOT)
 DOWNLOAD_ROOT = ROOT / "downloads"
@@ -205,6 +206,15 @@ class SessionState:
             self.service_id = service.service_id
             self.groups = groups
             self.revision += 1
+
+    def members_read(self, service_id: str, groups: list[dict[str, Any]]) -> None:
+        """The members of an account as they are now, for the subscriptions."""
+        with self.lock:
+            token, _ = self.accounts.get(service_id, ("", []))
+            if token:
+                self.accounts[service_id] = (token, groups)
+                if self.service_id == service_id:
+                    self.groups = groups
 
     def account(self, service_id: str) -> tuple[str, list[dict[str, Any]]]:
         with self.lock:
@@ -2854,6 +2864,7 @@ def get_background_watcher() -> BackgroundWatcher:
                 renew=renew_sign_in,
             )
             WATCHER.message_ready = queue_for_qq
+            WATCHER.members_read = SESSION.members_read
         return WATCHER
 
 
@@ -2865,6 +2876,15 @@ def validate_automatic_message_token(service_id: str, token: str) -> dict[str, A
         "group_count": len(groups),
         "token_expires_at": format_timestamp(expiry) if expiry else "",
     }
+
+
+def read_members_again(service_id: str) -> None:
+    """After a window of the site is closed: somebody may have been subscribed to there."""
+    token = SESSION.account(service_id)[0]
+    if token:
+        SESSION.members_read(service_id, ApiClient(make_config(token, 56, service_id=service_id)).groups())
+        if WATCHER is not None:
+            WATCHER.trigger()
 
 
 def service_reachable(service_id: str) -> bool:
@@ -2890,18 +2910,19 @@ def get_token_maintenance() -> TokenMaintenanceManager:
                 notification=watcher_token_expiry_warning_notification,
                 reachable=service_reachable,
                 tell_here=lambda text: DESKTOP_NOTICE(text, "Message 登录", None) if DESKTOP_NOTICE else None,
+                back_from_site=read_members_again,
             )
         return TOKEN_MAINTENANCE
 
 
-def open_message_site(service_id: str) -> dict[str, Any]:
-    """The site itself in a window of its own, with the account that is signed in here."""
-    service = get_service_profile(service_id)
+def open_message_site(service_id: str, page: str = "", group_id: int = 0) -> dict[str, Any]:
+    """A page of the site itself in a window of its own, with the account that is signed in here."""
+    service, path = get_service_profile(service_id), site_path(page, group_id)
     try:
-        return get_token_maintenance().request_visit(service.service_id)
+        return get_token_maintenance().request_visit(service.service_id, path)
     except BrowserLoginError as exc:
         print(f"无法用程序自己的账号打开官网：{exc}")
-        webbrowser.open(service.origin)
+        webbrowser.open(service.origin + path)
         return token_maintenance_status()
 
 
@@ -3579,8 +3600,7 @@ def member_names(service_id: str) -> dict[int, str]:
     """The members the user follows; the account of a whole group is not one of them."""
     names = LIBRARY.names(service_id)
     for group in visible_groups(SESSION.account(service_id)[1]):
-        subscription = group.get("subscription")
-        if isinstance(subscription, dict) and subscription.get("state") == "active":
+        if follows(group):
             names.setdefault(int(group["id"]), str(group.get("name") or ""))
     return {group: name for group, name in names.items() if "坂46" not in name and len(name) > 1}
 
@@ -4021,8 +4041,23 @@ def library_overview() -> dict[str, Any]:
         # Lets the page find a member by typing the name in Latin letters.
         member["roman"] = roman_name(member["name"])
         member["together"] = together_with(member)
+        member |= subscription_of(member["service_id"], member["group_id"])
     overview["birthdays"] = {service: birthdays_of(service) for service in SERVICE_PROFILES}
     return overview
+
+
+def subscription_of(service_id: str, group_id: int) -> dict[str, Any]:
+    """Whether the account has this member (None: not known), and what is up with the subscription."""
+    group = next((item for item in visible_groups(SESSION.account(service_id)[1]) if item["id"] == group_id), None)
+    if group is None:
+        return {"subscribed": None, "subscription": None}
+    found = situation(group, day_in_japan(), lambda moment: japan_day(format_timestamp(moment)))
+    if found:
+        # A payment that fails has no last day; it is worth telling again another month.
+        found["mark"] = f"{service_id}:{group_id}:{found['kind']}:{found['until'] or day_in_japan().strftime('%Y-%m')}"
+        found["hides"] = f"subscription-hidden:{found['mark']}"
+        found["hidden"] = found["hides"] in LIBRARY.reader.seen
+    return {"subscribed": follows(group) and (found or {}).get("kind") != "over", "subscription": found}
 
 
 def together_with(member: dict[str, Any]) -> dict[str, Any] | None:
@@ -4056,6 +4091,25 @@ def tell_farewell(member: dict[str, Any]) -> None:
         event, words = "announced", f"{member['name']}公布了毕业，消息和博客可以先收齐"
     if LIBRARY.reader.first(f"farewell:{key}:{event}:{until}"):
         DESKTOP_NOTICE(words, "毕业", {"service": member["service"], "group": member["group_id"]})
+
+
+def tell_subscription(service: str, group_id: int, name: str) -> None:
+    """Once when a payment is missing, and once when a subscription is over in a few days."""
+    found = subscription_of(service, group_id)["subscription"]
+    key = f"{service}:{group_id}"
+    if DESKTOP_NOTICE is None or not found or not found["urgent"] or found["hidden"]:
+        return
+    if not LIBRARY.reader.may_notify(key, datetime.now()):
+        return
+    left = found["left"]
+    words = {
+        "unpaid": f"{name}的订阅扣款没有成功，一直没付成的话会收不到新消息",
+        "held": f"{name}的订阅因为扣款没有成功停了，现在收不到新消息",
+        "ends": f"{name}的订阅{'今天' if not left else f'还有 {left} 天'}结束，以前的消息可以先收齐",
+        "trial": f"{name}的试用{'今天' if not left else f'还有 {left} 天'}结束",
+    }[found["kind"]]
+    if LIBRARY.reader.first(f"subscription:{found['mark']}"):
+        DESKTOP_NOTICE(words, "订阅", {"service": service, "group": group_id})
 
 
 def tell_meets(service: str) -> None:
@@ -4130,6 +4184,8 @@ class BirthdayNotice:
                     DESKTOP_NOTICE(f"今天是{item['name']}的生日，记得说一声生日快乐！", "生日快乐", place)
             for item in farewells_of(service):
                 tell_farewell(item)
+            for group_id, name in member_names(service).items():
+                tell_subscription(service, group_id, name)
             tell_meets(service)
             tell_sign_ups(service)
         FORTUNE.refresh_soon()
@@ -5367,7 +5423,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.ACCEPTED, collect_everything(body))
             elif parsed.path == "/api/site/farewell":
                 hides = str(body.get("hides") or "")
-                if not hides.startswith("farewell-hidden:"):
+                if not hides.startswith(("farewell-hidden:", "subscription-hidden:")):
                     raise DownloadError("没有这条提醒")
                 LIBRARY.reader.first(hides)
                 self._json(HTTPStatus.OK, {"ok": True})
@@ -5487,7 +5543,9 @@ class Handler(BaseHTTPRequestHandler):
                     ),
                 )
             elif parsed.path == "/api/message-site":
-                self._json(HTTPStatus.ACCEPTED, open_message_site(str(body.get("service_id", ""))))
+                self._json(HTTPStatus.ACCEPTED, open_message_site(
+                    str(body.get("service_id", "")), str(body.get("page") or ""), int(body.get("group_id") or 0)
+                ))
             elif parsed.path == "/api/telegram/routing":
                 result = save_telegram_routing(
                     content_targets=body.get("content_targets", []),

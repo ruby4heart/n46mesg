@@ -43,14 +43,16 @@ class FakeBrowser:
     def __init__(self):
         self.calls = []
         self.results = []
+        self.paths = []
         self.worn = []
         self.session_until = None
 
     def login(self, service_id, *, meanwhile):
         self.calls.append(("login", service_id))
 
-    def visit(self, service_id, *, meanwhile):
+    def visit(self, service_id, path, *, meanwhile):
         self.calls.append(("visit", service_id))
+        self.paths.append(path)
         self.during_visit()
         meanwhile()
         meanwhile()
@@ -58,8 +60,9 @@ class FakeBrowser:
     def during_visit(self):
         pass
 
-    def open_another(self, service_id):
+    def open_another(self, service_id, path):
         self.calls.append(("another", service_id))
+        self.paths.append(path)
 
     def capture(self, service_id, *, timeout, worn):
         self.calls.append(("capture", service_id))
@@ -156,9 +159,9 @@ class TokenMaintenanceTests(unittest.TestCase):
         self.assertEqual(self.notifications, [], "a login must not message Telegram")
         self.assertNotIn(token, json.dumps(self.manager.status()))
 
-    def visit(self, service_id="nogizaka"):
+    def visit(self, service_id="nogizaka", *path):
         with patch.object(self.manager, "trigger"):
-            self.manager.request_visit(service_id)
+            self.manager.request_visit(service_id, *path)
         return self.run_queue()
 
     def test_a_visit_keeps_the_sign_in_and_stays_quiet(self):
@@ -170,6 +173,20 @@ class TokenMaintenanceTests(unittest.TestCase):
         self.assertEqual(self.visit()["nogizaka"]["state"], "ready")
         self.assertEqual(self.browser.calls, [("visit", "nogizaka"), ("capture", "nogizaka")])
         self.assertEqual((self.validated, self.told_here, self.notifications), ([], [], []))
+
+    def test_after_a_visit_the_members_are_read_again(self):
+        self.manager.store.mark_signed_in("nogizaka")
+        self.vault.tokens["nogizaka"] = jwt_with_expiry(50)
+        read = []
+
+        def again(service_id):
+            read.append((service_id, self.manager.status()["services"][service_id]["state"]))
+            raise OSError("no network")
+
+        self.manager.back_from_site = again
+        self.browser.results = [self.vault.tokens["nogizaka"]]
+        self.assertEqual(self.visit()["nogizaka"]["state"], "ready", "the sign-in is as good as before")
+        self.assertEqual(read, [("nogizaka", "checking")])
 
     def test_signing_in_during_a_visit_counts(self):
         self.browser.results = [jwt_with_expiry(60)]
@@ -191,9 +208,15 @@ class TokenMaintenanceTests(unittest.TestCase):
         self.assertEqual(len(self.told_here), 1)
         self.assertIn("官网窗口还开着", self.told_here[0])
 
+    def test_a_visit_goes_to_the_page_that_was_asked_for(self):
+        for path in (["/organization/1/talk/timeline/7"], []):
+            self.browser.results = [SignedOutError("没有登录")]
+            self.visit("nogizaka", *path)
+        self.assertEqual(self.browser.paths, ["/organization/1/talk/timeline/7", "/"])
+
     def test_a_second_window_joins_the_first(self):
         def meanwhile():
-            self.manager.request_visit("hinatazaka")
+            self.manager.request_visit("hinatazaka", "/organization/1/settings/subscription-management")
             self.manager.request_login("nogizaka")
 
         self.browser.during_visit = meanwhile
@@ -203,6 +226,7 @@ class TokenMaintenanceTests(unittest.TestCase):
             ("visit", "nogizaka"), ("another", "hinatazaka"), ("another", "nogizaka"),
             ("capture", "hinatazaka"), ("capture", "nogizaka"),
         ])
+        self.assertEqual(self.browser.paths, ["/", "/organization/1/settings/subscription-management", "/"])
 
     def test_expiring_token_is_renewed_without_a_window(self):
         self.manager.store.mark_signed_in("nogizaka")

@@ -60,9 +60,9 @@ class TokenMaintenanceError(RuntimeError):
 class TokenCapture(Protocol):
     def login(self, service_id: str, *, meanwhile: Callable[[], None]) -> None: ...
 
-    def visit(self, service_id: str, *, meanwhile: Callable[[], None]) -> None: ...
+    def visit(self, service_id: str, path: str, *, meanwhile: Callable[[], None]) -> None: ...
 
-    def open_another(self, service_id: str) -> None: ...
+    def open_another(self, service_id: str, path: str) -> None: ...
 
     def capture(self, service_id: str, *, timeout: float, worn: str) -> str: ...
 
@@ -243,6 +243,7 @@ class TokenMaintenanceManager:
         capture_factory: Callable[[TokenMaintenanceSettings], TokenCapture] | None = None,
         reachable: Callable[[str], bool] = lambda service_id: True,
         tell_here: Notification = lambda message: None,
+        back_from_site: Callable[[str], None] = lambda service_id: None,
     ) -> None:
         self.root = root
         self.token_vault = token_vault
@@ -253,6 +254,8 @@ class TokenMaintenanceManager:
         self.reachable = reachable
         # On this computer, for what the user can do something about there.
         self.tell_here = tell_here
+        # A window of the site was closed and the sign-in is the same as before.
+        self.back_from_site = back_from_site
         self.store = TokenMaintenanceStore(root / "state" / "token-maintenance.sqlite3")
         self.stop_event = threading.Event()
         self.wake_event = threading.Event()
@@ -263,6 +266,7 @@ class TokenMaintenanceManager:
         self.pending: dict[str, str] = {}
         self.active: tuple[str, str] | None = None
         self.visited: set[str] = set()
+        self.wanted: dict[str, str] = {}  # service_id -> the page to show in its window
 
     @property
     def profiles(self) -> Path:
@@ -419,14 +423,15 @@ class TokenMaintenanceManager:
         self.trigger()
         return self.status()
 
-    def request_visit(self, service_id: str) -> dict[str, Any]:
-        """Show the site itself in a window, with the account of this program."""
+    def request_visit(self, service_id: str, path: str = "/") -> dict[str, Any]:
+        """Show a page of the site itself in a window, with the account of this program."""
         browser = self.capture_factory(self._settings())  # an error reaches the user at once
         with self.lock:
             if self.active and self.active[1] in self.WINDOWS:
-                browser.open_another(service_id)
+                browser.open_another(service_id, path)
                 self.visited.add(service_id)
                 return self.status()
+            self.wanted[service_id] = path
         self._enqueue(service_id, "visit")
         self.trigger()
         return self.status()
@@ -445,8 +450,9 @@ class TokenMaintenanceManager:
     def _visit(self, service_id: str, browser: TokenCapture) -> None:
         with self.lock:
             self.visited = {service_id}
+            path = self.wanted.pop(service_id, "/")
         try:
-            browser.visit(service_id, meanwhile=self._while_open())
+            browser.visit(service_id, path, meanwhile=self._while_open())
         finally:
             with self.lock:
                 self.active = None
@@ -659,7 +665,12 @@ class TokenMaintenanceManager:
                 captured_expiry and previous_expiry and captured_expiry <= previous_expiry
             ):
                 if reason == "visited" and previous_expiry and previous_expiry > now:
-                    self._set_runtime(service_id, state="")  # nothing has changed
+                    # The sign-in has not changed, but perhaps the subscriptions have.
+                    try:
+                        self.back_from_site(service_id)
+                    except Exception as exc:
+                        print(f"没能重新读取成员：{exc}")
+                    self._set_runtime(service_id, state="")
                     return
                 raise TokenKeptError("官网还在用原来的登录，到期后再换")
         result = self.validator(service_id, token)

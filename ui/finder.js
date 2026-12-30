@@ -80,7 +80,8 @@ function finderPlaces() {
     place("日程", "bell", "richeng jiezhi", () => openPlan()),
     place("下一位未读", "chat", "xiayiwei weidu", () => void readNext()),
     place("制图", "studio", "zhitu", () => goTo("studio")),
-    place("打开官网 Message", "out", "guanwang yuanwangye message dakai", () => void openMessageSite()),
+    place("打开官网 Message", "out", "guanwang yuanwangye message dakai 主页 网页", () => void openMessageSite()),
+    place("全部功能", "slope", "gongneng yilan bangzhu help 帮助 怎么 在哪", openAtlas),
     place(`切换到${WORLDS[WORLDS[app.world].other].name}`, "split", "qiehuan rixiangban naimuban", () => setWorld(WORLDS[app.world].other)),
     place(receiving ? "停止自动接收" : "开始自动接收", "inbox", "jieshou", () => void setReceiving(!receiving)),
     ...[...document.querySelectorAll('[data-tabs="settings"] button')].map((button) =>
@@ -189,17 +190,21 @@ function finderGroups(text) {
   if (!needle) {
     return [
       ["成员", [...worldMembers()].sort((a, b) => Number(b.unread > 0) - Number(a.unread > 0)).slice(0, 4).map(finderMember)],
-      ["去哪里", finderPlaces().slice(0, 3)]
+      ["去哪里", [...finderPlaces().slice(0, 2), finderPlaces().find(({ label }) => label === "全部功能")]]
     ];
   }
   const members = [...app.members].sort((a, b) => Number(b.service_id === app.world) - Number(a.service_id === app.world));
   const day = parseDay(text);
+  const places = finderPlaces().filter(({ label, words }) =>
+    plainName(label).includes(needle) || (needle.length > 1 && words.split(" ").some((word) => word.startsWith(needle)))).slice(0, 4);
+  const settings = finderSettings(needle).slice(0, 4);
+  const taken = new Set([...places, ...settings].map(({ label }) => plainName(label)));
   return [
     ["日期", day ? [finderDay(day)] : []],
     ["成员", members.filter((member) => nameMatches(member, text)).sort((a, b) => calledSo(b.name, text) - calledSo(a.name, text)).slice(0, FINDER_MEMBERS).map(finderMember)],
-    ["去哪里", finderPlaces().filter(({ label, words }) =>
-      plainName(label).includes(needle) || (needle.length > 1 && words.split(" ").some((word) => word.startsWith(needle)))).slice(0, 4)],
-    ["设置", finderSettings(needle).slice(0, 4)]
+    ["去哪里", places],
+    ["功能", atlasFound(needle, taken).slice(0, 4)],
+    ["设置", settings]
   ];
 }
 

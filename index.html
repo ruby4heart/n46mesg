@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="/ui/card.css">
   <link rel="stylesheet" href="/ui/looks.css">
   <link rel="stylesheet" href="/ui/glossary.css">
+  <link rel="stylesheet" href="/ui/atlas.css">
   <link rel="stylesheet" href="/ui/stage.css">
   <link rel="stylesheet" href="/ui/motion.css">
 </head>
@@ -138,7 +139,7 @@
     <!-- 消息 -->
     <section class="page split page-messages" data-page="messages" aria-label="消息" hidden>
       <div class="side">
-        <header class="side-head" data-drag><h1 id="worldName"></h1><button type="button" class="icon-button" id="openMessageSite" title="打开官网 Message" aria-label="打开官网 Message"><svg><use href="#i-out"/></svg></button></header>
+        <header class="side-head" data-drag><h1 id="worldName"></h1><button type="button" class="official" id="openMessageSite"><svg><use href="#i-out"/></svg>打开官网</button></header>
         <label class="search" id="memberSearchBox" hidden><svg><use href="#i-search"/></svg><input id="memberFilter" type="search" placeholder="找成员" aria-label="找成员"></label>
         <div class="side-list" id="memberList" role="listbox" aria-label="成员"></div>
       </div>
@@ -542,8 +543,8 @@
           <h1>账号</h1>
           <p class="lead">每个站点只需登录一次，之后会自动保持登录。</p>
           <div class="accounts">
-            <div class="account" data-world="nogizaka" data-account="nogizaka"><strong><svg class="mark mark-nogizaka"><use href="#mark-nogizaka"/></svg>乃木坂46</strong><span data-account-state></span><small data-account-note></small><button class="btn" type="button" data-login="nogizaka">登录</button></div>
-            <div class="account" data-world="hinatazaka" data-account="hinatazaka"><strong><svg class="mark mark-hinatazaka"><use href="#mark-hinatazaka"/></svg>日向坂46</strong><span data-account-state></span><small data-account-note></small><button class="btn" type="button" data-login="hinatazaka">登录</button></div>
+            <div class="account" data-world="nogizaka" data-account="nogizaka"><strong><svg class="mark mark-nogizaka"><use href="#mark-nogizaka"/></svg>乃木坂46</strong><span data-account-state></span><small data-account-note></small><div class="account-ways"><button class="btn" type="button" data-login="nogizaka">登录</button><button class="link" type="button" data-subscriptions="nogizaka" hidden>管理订阅</button></div></div>
+            <div class="account" data-world="hinatazaka" data-account="hinatazaka"><strong><svg class="mark mark-hinatazaka"><use href="#mark-hinatazaka"/></svg>日向坂46</strong><span data-account-state></span><small data-account-note></small><div class="account-ways"><button class="btn" type="button" data-login="hinatazaka">登录</button><button class="link" type="button" data-subscriptions="hinatazaka" hidden>管理订阅</button></div></div>
           </div>
           <details class="group" id="whenSignIn">
             <summary>什么时候才需要重新登录？</summary>
@@ -928,6 +929,7 @@
           <div class="about">
             <svg><use href="#logo"/></svg>
             <div><b>sakamichimsg <span id="appVersion"></span></b><p>粉丝自制的非官方软件，与乃木坂46、日向坂46 及其运营方无关。仅用于查看自己账号已订阅的内容。</p></div>
+            <button class="btn secondary" id="openAtlas" type="button">全部功能</button>
           </div>
         </div>
       </div>
@@ -1057,6 +1059,11 @@
     <footer><span id="glossaryCount" role="status"></span><button type="button" class="link" id="glossaryBack" hidden></button></footer>
     <button type="button" class="icon-button card-close" id="glossaryClose" title="关闭（Esc）" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
   </dialog>
+  <dialog class="atlas" id="atlas" aria-labelledby="atlasTitle" tabindex="-1">
+    <header><h2 id="atlasTitle">全部功能</h2><p>点一下就能过去。也可以按 Ctrl+K，直接输入想做的事</p></header>
+    <div class="atlas-groups" id="atlasGroups"></div>
+    <button type="button" class="icon-button card-close" id="atlasClose" title="关闭（Esc）" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
+  </dialog>
   <dialog class="poster" id="poster" aria-labelledby="posterTitle" tabindex="-1">
     <div class="poster-stage" id="posterStage"><canvas id="posterCanvas" tabindex="0" aria-label="壁纸预览，拖动照片调整位置，滚轮缩放"></canvas></div>
     <div class="poster-side">
@@ -1099,6 +1106,8 @@
   <script src="/ui/days.js"></script>
   <script src="/ui/timeline.js"></script>
   <script src="/ui/letter.js"></script>
+  <script src="/ui/official.js"></script>
+  <script src="/ui/atlas.js"></script>
   <script src="/ui/mail.js"></script>
   <script src="/ui/memories.js"></script>
   <script src="/ui/review.js"></script>

@@ -245,6 +245,7 @@ function setWorld(world) {
     button.setAttribute("aria-pressed", String(button.dataset.worldChoice === world));
   });
   $("worldName").textContent = WORLDS[world].name;
+  drawOfficialButton();
   if (!changed) return;
   closeChat();
   resetDays();
@@ -495,6 +496,7 @@ async function renderHome() {
     h("div", { class: "home" },
     faces(members),
     farewellBlock(),
+    subscriptionBlock(members),
     h("div", { class: "home-columns" },
       h("div", {},
         h("section", { class: "home-block" },
@@ -629,7 +631,8 @@ function renderChatCount() {
   const { member } = app.chat;
   const parts = [
     `${member.count} 条消息`,
-    member.counts.photo && `${member.counts.photo} 张照片`
+    member.counts.photo && `${member.counts.photo} 张照片`,
+    member.subscribed === false && "现在没有订阅"
   ].filter(Boolean);
   $("chatCount").textContent = member.count ? parts.join(" · ") : "还没有本地消息";
 }
@@ -1396,7 +1399,8 @@ function memberMenu(member) {
     { label: "不弹出通知", checked: member.muted, run: () => void flagMember(member, "muted") },
     "-",
     { label: "成员名片", run: () => openCard(member) },
-    { label: "补抓以前的消息和博客…", run: () => void openGather(member) }
+    { label: "补抓以前的消息和博客…", run: () => void openGather(member) },
+    { label: "在官网打开这个聊天", run: () => void openOfficialChat(member) }
   ];
 }
 
@@ -1432,7 +1436,7 @@ function describeTarget(target) {
     ];
   }
   const world = target.closest("[data-world-choice]")?.dataset.worldChoice;
-  if (world) return [{ label: `打开${WORLDS[world].name}的官网 Message`, run: () => void openMessageSite(world) }];
+  if (world) return officialMenu(world);
   const written = target.closest(".talk-line");
   if (written) return lineMenu(meets.open, meets.open.lines[Number(written.dataset.line)]);
   const member = target.closest("[data-member]");
@@ -1631,7 +1635,8 @@ function connectEvents() {
     followReading();
   }, { passive: true });
   connectTimeline();
-  $("openMessageSite").addEventListener("click", () => void openMessageSite());
+  connectOfficial();
+  connectAtlas();
   $("toLatest").addEventListener("click", () => { app.chat.found = 0; void loadTimeline(); });
   $("chatMore").addEventListener("click", (event) => menuBelow(event.currentTarget, chatMenu()));
   $("selectCancel").addEventListener("click", stopPicking);

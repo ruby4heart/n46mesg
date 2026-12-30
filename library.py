@@ -24,6 +24,7 @@ from answering.kept import some
 from backdrops import Backdrops
 from history import History
 from memories import Favorites, favorite_key, footprint, latest_at_night, spread, today
+from message_site import follows
 from nogizaka_downloader import (
     SERVICE_PROFILES,
     DownloadError,
@@ -562,10 +563,7 @@ class MessageLibrary:
             known = {(item["service_id"], item["group_id"]) for item in members}
             for service_id, groups in live_groups.items():
                 for group in groups:
-                    subscription = group.get("subscription")
-                    if (service_id, group["id"]) in known or not (
-                        isinstance(subscription, dict) and subscription.get("state") == "active"
-                    ):
+                    if (service_id, group["id"]) in known or not follows(group):
                         continue
                     thumbnail = quote(str(group.get("thumbnail") or ""), safe="")
                     members.append(
