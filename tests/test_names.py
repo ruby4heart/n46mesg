@@ -45,7 +45,7 @@ class NameTests(unittest.TestCase):
     def test_a_name_with_chan_is_a_nickname(self):
         found = names.look("瑠奈ちゃんと遥香さん、賀喜 遥香ちゃん", MORE)
         self.assertEqual((found.names, found.nicknames), (["遥香", "賀喜 遥香"], {"瑠奈ちゃん": ("林 瑠奈",)}))
-        self.assertIn("瑠奈ちゃん是林瑠奈，可以译成瑠奈酱。", Wording(names=lambda: MORE).rules("瑠奈ちゃん"))
+        self.assertIn("瑠奈ちゃん是林瑠奈，可以译成瑠奈酱、小瑠奈。", Wording(names=lambda: MORE).rules("瑠奈ちゃん"))
         # Two are called that, and the translator is told of both.
         self.assertIn("，或者是", Wording().rules("なおちゃん"))
         # Somebody who has no place in the dictionary keeps the name.

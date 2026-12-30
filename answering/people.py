@@ -202,6 +202,8 @@ def in_chinese(name: str, nickname: str) -> list[str]:
     """What a nickname is in Chinese: なぎちゃん of 井上 和 is 和酱 or 小和, よだちゃん of 与田 祐希 is 与田酱."""
     family, given = _halves(name)
     bare = CALLED.sub("", nickname)
+    if bare in (written := _of(name)["name"].split()):
+        return [f"{family[0]}酱"] if written.index(bare) == 0 else [f"{given[0]}酱", f"小{given[0]}"]
     if bare and not KANA.search(bare) and not bare.isascii():
         return [same_letters(bare) if bare == nickname else f"{same_letters(bare)}酱"]
     alike = [len(commonprefix((plain_word(bare), kana))) for _, kana in (family, given)]

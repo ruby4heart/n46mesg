@@ -8,7 +8,7 @@ from unittest.mock import patch
 import wording
 from answering.glossary import KINDS, Glossary, built_in
 from answering.names import look
-from answering.people import CALLED, FAMILIAR, WRITTEN, member_of, people, plain_word
+from answering.people import CALLED, FAMILIAR, WRITTEN, in_chinese, member_of, people, plain_word
 from answering.translating import Wording
 from blog_rss import BlogTranslationSettings, BlogTranslator
 from nogizaka_downloader import DownloadError
@@ -242,6 +242,8 @@ class BuiltInTests(unittest.TestCase):
             for typed in (chinese, chinese + "酱", given):
                 self.assertIn(name, member_of(typed), typed)
             self.assertEqual((member_of(name), member_of(chinese)), ([name], [name]))
+            # A translation does not write the name in another way than the window.
+            self.assertIn(in_chinese(name, name.split()[-1])[0].removesuffix("酱"), chinese)
             self.assertIn(name, member_of(row["initials"][0]))
             for word, letters in row.get("called", {}).items():
                 for typed in (word, *letters):
