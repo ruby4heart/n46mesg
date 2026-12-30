@@ -6,7 +6,7 @@ const GLOSSARY_STEP = 120; /* rows at a time, there are more than a thousand */
 const glossary = { kind: "", open: null, openFor: "", shown: GLOSSARY_STEP };
 const OF_MEMBERS = ["nickname", "called"];
 const GLOSSARY_HINTS = {
-  names: "用来找成员，QQ 指令也认得。全名、拼音、首字母、“小…”“…酱”不用加，本来就认得。",
+  names: "点 × 删掉，点“加叫法”添加，中文名也能改。找成员和 QQ 指令都认得；全名、拼音、“小…”“…酱”不用加。",
   words: "翻译时照这里写的来。没写中文的，爱称看语境译，其他保留原文。"
 };
 
@@ -26,7 +26,7 @@ function foundEntries() {
 async function openGlossary(kind = "", { find = "", add = "" } = {}) {
   await refreshWords();
   Object.assign(glossary, { kind, open: add ? "" : null, openFor: "", shown: GLOSSARY_STEP });
-  callnames.adding = "";
+  callnames.adding = callnames.naming = "";
   $("glossaryFind").value = find;
   drawGlossary(add);
   $("glossary").showModal();
@@ -131,7 +131,7 @@ async function removeEntry(entry) {
 }
 
 function connectGlossary() {
-  const again = () => { Object.assign(glossary, { open: null, shown: GLOSSARY_STEP }); callnames.adding = ""; drawGlossary(); $("glossaryList").scrollTop = 0; };
+  const again = () => { Object.assign(glossary, { open: null, shown: GLOSSARY_STEP }); callnames.adding = callnames.naming = ""; drawGlossary(); $("glossaryList").scrollTop = 0; };
   $("glossaryFind").addEventListener("input", again);
   $("glossaryKind").addEventListener("click", (event) => {
     const { kind } = event.target.dataset;

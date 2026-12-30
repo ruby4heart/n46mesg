@@ -76,7 +76,8 @@ def _pairs(words: dict[str, str]) -> str:
 def glossary_of(service: dict[str, Any]) -> Glossary:
     """The dictionary as the program has sent it; one before 2.0 only sent the words of the user."""
     if isinstance(saved := service.get("glossary"), dict):
-        return Glossary(saved.get("own") or (), saved.get("hidden") or ())
+        names = saved.get("names")
+        return Glossary(saved.get("own") or (), saved.get("hidden") or (), names if isinstance(names, dict) else None)
     return Glossary(from_words(service.get("words")))
 
 
@@ -98,7 +99,7 @@ class Wording:
 
         def said(nickname: str, member: str) -> str:
             name = "".join(member.split())
-            words = dict.fromkeys((*in_chinese(member, nickname), *glossary.fitting(name)[:MOST_WAYS]))
+            words = dict.fromkeys((*in_chinese(member, nickname, glossary.names.get(name, "")), *glossary.fitting(name)[:MOST_WAYS]))
             return f"{name}，可以译成{'、'.join(words)}"
 
         called = "；".join(

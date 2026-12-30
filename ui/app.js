@@ -610,7 +610,7 @@ async function openChat(member, messageId = 0, goingOn = false) {
   void readMail(app.chat);
   const from = messageId || (goingOn && member.first_unread);
   await loadTimeline(from ? { around: from } : {});
-  if (goingOn) letterOf(from)?.scrollIntoView({ block: "start" });
+  if (goingOn) showLetter(letterOf(from), "start");
   offerUnread();
   tourOfChat();
 }
@@ -670,7 +670,7 @@ async function loadTimeline(options = {}) {
     drawTimeline();
     const timeline = $("timeline");
     const found = timeline.querySelector(".found");
-    if (found) found.scrollIntoView({ block: "center" });
+    if (found) showLetter(found);
     else timeline.scrollTop = timeline.scrollHeight;
     markChatRead();
   } catch (error) {
@@ -678,6 +678,15 @@ async function loadTimeline(options = {}) {
   } finally {
     chat.loading = false;
   }
+}
+
+/* Moves the messages and nothing else.  One that is higher than the window begins at its top. */
+function showLetter(letter, block = "center", behavior = "auto") {
+  if (!letter) return;
+  const timeline = $("timeline");
+  const [own, all] = [letter.getBoundingClientRect(), timeline.getBoundingClientRect()];
+  const room = all.height - own.height;
+  timeline.scrollTo({ top: timeline.scrollTop + own.top - all.top - (block === "start" || room < 40 ? 16 : room / 2), behavior });
 }
 
 async function loadOlder() {
@@ -1437,7 +1446,7 @@ function memberMenu(member) {
     { label: "置顶", checked: member.pinned, run: () => void flagMember(member, "pinned") },
     { label: "不弹出通知", checked: member.muted, run: () => void flagMember(member, "muted") },
     "-",
-    { label: "成员名片", run: () => openCard(member) },
+    { label: "名片和叫法", run: () => openCard(member) },
     { label: "补抓以前的消息和博客…", run: () => void openGather(member) },
     { label: "在官网打开这个聊天", run: () => void openOfficialChat(member) }
   ];

@@ -169,7 +169,7 @@ async function readUnread() {
   const { chat } = app;
   $("toUnread").hidden = true;
   if (!letterOf(chat.firstUnread)) await loadTimeline({ around: chat.firstUnread });
-  letterOf(chat.firstUnread)?.scrollIntoView({ block: "start", behavior: calm() ? "auto" : "smooth" });
+  showLetter(letterOf(chat.firstUnread), "start", calm() ? "auto" : "smooth");
 }
 
 /* ---------- the next member with something new ---------- */

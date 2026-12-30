@@ -454,7 +454,7 @@ def add_lists(
 
     atomic_write_json(state / "reader.json", merged_reader(*sides("reader.json", {})))
     words = [wording.understood(*(side or None for side in pair)) for pair in zip(sides("dictionary.json", {}), sides("wording.json", {}))]
-    if any(side["own"] or side["hidden"] for side in words):
+    if any(any(side.values()) for side in words):
         atomic_write_json(state / "dictionary.json", wording.merged(*words))
     for name in ("favorites.json", "wording.json"):
         right, other = sides(name, {})

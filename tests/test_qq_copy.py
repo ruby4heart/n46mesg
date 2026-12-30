@@ -1090,7 +1090,7 @@ class FeedTests(PluginCase):
             self.manager.store.set_checked("hinatazaka:blog", 0)
             told = ask("1.4.0")
             self.assertIn("井上 和", told.pop("names"))
-            self.assertEqual(told.pop("glossary"), {"own": [], "hidden": []})
+            self.assertEqual(told.pop("glossary"), {"own": [], "hidden": [], "names": {}})
             self.assertEqual(told, {
                 "translate": ["nogizaka:blog", "hinatazaka:blog"],
                 "feeds": [

@@ -85,7 +85,7 @@ function finderPlaces() {
     place("下一位未读", "chat", "xiayiwei weidu", () => void readNext()),
     place("制图", "studio", "zhitu", () => goTo("studio")),
     place("打开官网 Message", "out", "guanwang yuanwangye message dakai 主页 网页", () => void openMessageSite()),
-    place("成员叫法", "person", "jiaofa aicheng nicheng suoxie 爱称 昵称 缩写", () => void openGlossary("names")),
+    place("成员叫法", "person", "jiaofa aicheng nicheng suoxie biecheng yiming 爱称 昵称 别称 别名 缩写 译名 中文名", () => void openGlossary("names")),
     place("全部功能", "slope", "gongneng yilan bangzhu help 帮助 怎么 在哪", openAtlas),
     place(`切换到${WORLDS[WORLDS[app.world].other].name}`, "split", "qiehuan rixiangban naimuban", () => setWorld(WORLDS[app.world].other)),
     place(receiving ? "停止自动接收" : "开始自动接收", "inbox", "jieshou", () => void setReceiving(!receiving)),
@@ -98,7 +98,7 @@ function finderPlaces() {
 const SETTING_WORDS = {
   外观: "深色 夜间 主题 waiguan shense dark", 开屏画面: "启动 kaiping", 你的昵称: "名字 称呼 nicheng mingzi",
   保存位置: "数据 文件夹 硬盘 c盘 baocun weizhi", 存出的照片: "图片 文件夹 tupian", 备份到一个文件: "恢复 搬家 beifen huifu",
-  成员叫法: "昵称 爱称 缩写 外号 nicheng aicheng suoxie", 翻译词典: "固定译法 专有名词 歌曲 节目 用词 术语 yifa cidian",
+  成员叫法: "昵称 爱称 别称 别名 缩写 外号 译名 中文名 nicheng aicheng biecheng suoxie yiming", 翻译词典: "固定译法 专有名词 歌曲 节目 用词 术语 yifa cidian",
   自动备份: "定期 每周 zidong beifen", "有新内容时提醒": "通知 tongzhi tixing", 勿扰时段: "免打扰 wurao", 翻译服务: "fanyi deepseek openai", "API Key": "密钥 miyao",
   成员消息: "接收 jieshou", 开机后在后台接收: "自启动 kaiji qidong", 自动保持登录: "登录 denglu", 把语音和视频写成日文: "字幕 听写 zimu"
 };

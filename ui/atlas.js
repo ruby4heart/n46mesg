@@ -63,7 +63,7 @@ function atlasGroups() {
     ]],
     ["翻译", [
       ["translate", "翻译服务和 API Key", "设置 → 翻译", toSetting("translate", "翻译服务"), "deepseek openai miyao"],
-      ["person", "成员叫法", "设置 → 翻译，或点成员头像，在名片里", () => void openGlossary("names"), "缩写 昵称 爱称 外号 jiaofa nicheng"],
+      ["person", "成员叫法", "点成员头像，在名片里加减；或在设置 → 翻译里看全部", () => void openGlossary("names"), "缩写 昵称 爱称 别称 别名 外号 译名 中文名 jiaofa nicheng biecheng yiming"],
       ["text", "翻译词典", "设置 → 翻译", () => void openGlossary(), "专有名词 歌曲 节目 术语 cidian"],
       ["sound", "语音和视频的字幕", "在语音上点右键，选“听写成字幕”", toSetting("translate", "把语音和视频写成日文"), "zimu tingxie"]
     ]],

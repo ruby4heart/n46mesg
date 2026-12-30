@@ -275,7 +275,12 @@ class SettingsPageTests(unittest.TestCase):
         self.assertGreater(tour.count("title:"), 8)
 
     def test_what_a_member_is_called_is_changed_from_the_card_and_the_settings(self):
-        self.assertIn("改叫法", function_body(ui_file("card.js"), "drawCardRows"))
+        self.assertIn("drawCardCalls(member)", function_body(ui_file("card.js"), "openCard"))
+        tools = function_body(ui_file("callnames.js"), "callsWithTools")
+        self.assertIn("takeCall(member, entry)", tools)
+        self.assertIn("newCall(member)", tools)
+        self.assertIn("加叫法", function_body(ui_file("callnames.js"), "newCall"))
+        self.assertIn('id="cardCalls"', PAGE)
         for name in ("callOpen", "wordOpen"):
             self.assertIn(f'id="{name}"', PAGE)
             self.assertIn(f'"{name}"', SETTINGS)
@@ -283,6 +288,12 @@ class SettingsPageTests(unittest.TestCase):
         self.assertRegex(ui_file("finder.js"), "加成一位成员的叫法")
         # xxy leads somewhere without a subscription as well.
         self.assertIn("openBlogOf(name, service)", function_body(ui_file("finder.js"), "finderOthers"))
+
+    def test_the_card_of_a_member_never_reaches_beyond_the_window(self):
+        looks = ui_file("card.css")
+        self.assertRegex(looks, r"\.member-card \{[^}]*max-height: 94dvh")
+        self.assertRegex(looks, r"\.card-words \{[^}]*overflow-y: auto")
+        self.assertRegex(looks, r"\.card-ways \{[^}]*position: sticky")
 
     def test_the_program_starts_light_and_pictures_stay_light(self):
         self.assertIn('|| "light"', function_body((ROOT / "ui" / "splash.js").read_text(encoding="utf-8"), "chosenLook"))
@@ -484,6 +495,14 @@ class BlogRssUiTests(unittest.TestCase):
         self.assertIn('for (const name of ["mousedown", "click", "dblclick"])', WIDGETS)
         for name in ("app.js", "player.js", "site.js"):
             self.assertNotIn("openMenu(", ui_file(name))
+
+    def test_only_lists_can_be_scrolled(self):
+        # scrollIntoView also moves what is merely hidden, and the whole window lies askew.
+        self.assertIn("body, .sheet, .cover, .strip { overflow: clip; }", STYLE)
+        self.assertNotRegex(STYLE, r"\n\.sheet \{[^}]*overflow: hidden")
+        for name in ("loadTimeline", "openChat"):
+            self.assertNotIn("scrollIntoView", function_body(APP, name))
+        self.assertNotIn("scrollIntoView", ui_file("timeline.js"))
 
     def test_a_long_box_keeps_its_title_and_buttons_in_sight(self):
         self.assertRegex(STYLE, r"#dialog > form \{[^}]*max-height: calc\(100vh")

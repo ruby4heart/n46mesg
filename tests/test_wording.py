@@ -9,7 +9,7 @@ import wording
 from answering.glossary import KINDS, Glossary, built_in
 from answering.names import look
 from answering.people import CALLED, FAMILIAR, WRITTEN, in_chinese, member_of, people, plain_word
-from answering.translating import Wording
+from answering.translating import Wording, glossary_of
 from blog_rss import BlogTranslationSettings, BlogTranslator
 from nogizaka_downloader import DownloadError
 from watcher import TranslationClient, TranslationSettings
@@ -148,12 +148,53 @@ class WordingTests(unittest.TestCase):
         self.assertEqual(self.book.words(), {"かっきー": "柿子"})  # and it does not come back
         self.assertEqual(len(json.loads(before.read_text(encoding="utf-8"))), 2)
 
+    def test_the_chinese_names_are_the_official_ones(self):
+        # www.nogizaka46.com and www.hinatazaka46.com in 简体中文, December 2026
+        official = {
+            "中西 アルノ": "中西阿尔诺", "奥田 いろは": "奥田伊吕波", "筒井 あやめ": "筒井彩萌", "遠藤 さくら": "远藤樱", "大越 ひなの": "大越雏乃",
+            "弓木 奈於": "弓木奈于", "冨里 奈央": "富里奈央", "一ノ瀬 美空": "一之濑美空", "吉田 綾乃クリスティー": "吉田绫乃克莉丝蒂",
+            "上村 ひなの": "上村日菜乃", "宮地 すみれ": "宫地堇", "藤嶌 果歩": "藤嶌果步", "髙橋 未来虹": "高桥未来虹", "鶴崎 仁香": "鹤崎仁香",
+        }
+        for name, chinese in official.items():
+            self.assertEqual(people()["".join(name.split())]["cn"], chinese)
+            self.assertEqual(member_of(chinese), [name])
+        # What it said before still leads there.
+        for before, name in {"奥田彩叶": "奥田 いろは", "中西亚诺": "中西 アルノ", "伊藤花林": "伊藤 かりん", "藤岛果步": "藤嶌 果歩"}.items():
+            self.assertEqual(member_of(before), [name])
+
+    def test_the_chinese_name_of_a_member_can_be_written_differently(self):
+        def written():
+            return next(member for member in self.book.listing()["members"] if member["name"] == "奥田 いろは")
+
+        self.assertEqual((written()["zh"], written()["usual"]), ("奥田伊吕波", "奥田伊吕波"))
+        self.assertIn("伊吕波酱", Wording(self.book.glossary).rules("いろはちゃん"))
+        self.book.change({"member": "奥田 いろは", "chinese": " 奥田色叶 "})
+        self.assertEqual((written()["zh"], written()["usual"]), ("奥田色叶", "奥田伊吕波"))
+        for typed in ("奥田色叶", "色叶", "奥田伊吕波"):
+            self.assertEqual(self.called(typed), ["奥田 いろは"])
+        self.assertIn("奥田色叶", self.book.known_as()["奥田いろは"])
+        self.assertIn("色叶酱", Wording(self.book.glossary).rules("いろはちゃん"))
+        self.assertIn("いろは", self.book.rule("小色叶，早安", into_japanese=True))
+        self.book.change({"ja": "ミーグリ", "zh": "线上见面会"})  # changing something else leaves it alone
+        self.assertEqual(written()["zh"], "奥田色叶")
+        self.assertEqual(glossary_of({"glossary": self.book.saved()}).names, {"奥田いろは": "奥田色叶"})  # in the plugin as well
+        for back in ("", "奥田伊吕波"):
+            self.book.change({"member": "奥田 いろは", "chinese": "奥田色叶"})
+            self.book.change({"member": "奥田 いろは", "chinese": back})
+            self.assertEqual(written()["zh"], "奥田伊吕波")
+        self.assertNotIn("names", json.loads(self.book.path.read_text(encoding="utf-8")))
+        for body in ({"member": "谁也不是", "chinese": "某"}, {"member": "奥田 いろは", "chinese": "长" * 61}):
+            with self.assertRaises(DownloadError):
+                self.book.change(body)
+
     def test_two_dictionaries_become_one(self):
-        here = {"own": [{"ja": "一", "zh": "1"}, {"ja": "二", "zh": "2"}], "hidden": ["ミーグリ"]}
-        there = {"own": [{"ja": "二", "zh": "两"}, {"ja": "三", "zh": "3"}, {"ja": "ミーグリ", "zh": "x"}], "hidden": ["一", "全ツ"]}
+        here = {"own": [{"ja": "一", "zh": "1"}, {"ja": "二", "zh": "2"}], "hidden": ["ミーグリ"], "names": {"奥田いろは": "奥田彩叶"}}
+        there = {"own": [{"ja": "二", "zh": "两"}, {"ja": "三", "zh": "3"}, {"ja": "ミーグリ", "zh": "x"}], "hidden": ["一", "全ツ"],
+                 "names": {"奥田いろは": "奥田色叶", "中西アルノ": "中西亚诺"}}
         both = wording.merged(here, there)
         self.assertEqual([(item["ja"], item["zh"]) for item in both["own"]], [("一", "1"), ("二", "2"), ("三", "3")])
         self.assertEqual(both["hidden"], ["ミーグリ", "全ツ"])
+        self.assertEqual(both["names"], {"奥田いろは": "奥田彩叶", "中西アルノ": "中西亚诺"})
 
     def test_only_words_of_the_text_are_told(self):
         self.book.change({"ja": "おすみん", "zh": "小澄"})

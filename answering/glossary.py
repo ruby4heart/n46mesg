@@ -3,8 +3,9 @@
 What is built in is in glossary.json, the nicknames come from people.json.  An entry
 without a translation stays the way it is in Japanese.  What only Chinese fans call a
 member is for looking somebody up and has nothing to do with translations.  The user
-can change every entry, take it out, and add others; only that is saved, so the
-built-in ones can get better with the next version.
+can change every entry, take it out, and add others, and write the Chinese name of a
+member differently; only that is saved, so the built-in ones can get better with the
+next version.
 """
 
 from __future__ import annotations
@@ -14,9 +15,9 @@ import unicodedata
 from dataclasses import dataclass, replace
 from functools import cached_property, lru_cache
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
-from .people import people
+from .people import halves, people
 
 
 KINDS = {"nickname": "日文爱称", "called": "中文叫法", "song": "歌曲", "show": "节目和活动", "term": "用语"}
@@ -59,7 +60,11 @@ def _plain(text: str) -> str:
 class Glossary:
     """What is built in, with what the user has made of it."""
 
-    def __init__(self, own: Iterable[dict[str, Any]] = (), hidden: Iterable[str] = ()) -> None:
+    def __init__(
+        self, own: Iterable[dict[str, Any]] = (), hidden: Iterable[str] = (), names: Mapping[str, str] | None = None
+    ) -> None:
+        # How the user writes the name of a member in Chinese, by the name without spaces.
+        self.names = {name: zh for name, zh in (names or {}).items() if name in people() and isinstance(zh, str) and zh.strip()}
         mine: dict[str, Entry] = {}
         for item in own:
             ja, kind = str(item.get("ja") or "").strip(), str(item.get("kind") or "term")
@@ -94,6 +99,9 @@ class Glossary:
             if entry.own and entry.kind in NAMES and entry.who:
                 for word in filter(None, (entry.ja, entry.zh)):
                     found[word] = tuple(dict.fromkeys((*found.get(word, ()), *entry.who)))
+        for name, zh in self.names.items():
+            for word in {zh, halves(name, zh)[1][0]}:
+                found[word] = tuple(dict.fromkeys((*found.get(word, ()), people()[name]["name"])))
         return found
 
     @cached_property
@@ -107,7 +115,7 @@ class Glossary:
 
     def fitting(self, name: str) -> list[str]:
         """Those that read well in a translation: 小小樱 for 川崎樱, but not 嫂子 unless the user has added it."""
-        chinese = set(people().get(name, {}).get("cn", ""))
+        chinese = set(self.names.get(name) or people().get(name, {}).get("cn", ""))
         return [word for word in self.called.get(name, ()) if self.entries[word].own or chinese & set(word)]
 
     @cached_property

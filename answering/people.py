@@ -2,9 +2,12 @@
 
 さくちゃん, 遠藤, えんどう, 远藤樱, 小樱, yuanteng, endo and yty all lead to 遠藤 さくら.  The
 names of the members come from the lists on the official sites, the nicknames from
-what the members and the fans use (December 2026).  Those that only Chinese fans use
-are in "called", each with how it is typed in letters: 小小樱 is also xxy.  The user can
-add nicknames and take them away.
+what the members and the fans use (December 2026).  "cn" is the name on the official
+sites in 简体中文 (December 2026), in the usual characters: 川崎 for 川﨑, 冈本姬奈 for 冈本姫奈.
+Five who left before have none there with kana in their name; theirs is the one of the
+Chinese Wikipedia.  Other ways to write it are in "zh".  What only Chinese fans call a
+member is in "called", each with how it is typed in letters: 小小樱 is also xxy.  The user
+can add nicknames, take them away, and write the Chinese name differently.
 """
 
 from __future__ import annotations
@@ -187,20 +190,20 @@ def called(typed: str, names: Iterable[str], own: Mapping[str, Iterable[str]] | 
     return [name for name in names if word and word in nicknames.of(name)]
 
 
-def _halves(name: str) -> tuple[tuple[str, str], tuple[str, str]]:
-    """Family name and given name, each in Chinese and in kana."""
+def halves(name: str, chinese: str = "") -> tuple[tuple[str, str], tuple[str, str]]:
+    """Family name and given name, each in Chinese and in kana; `chinese` is how the user writes the name."""
     row = _of(name)
-    family, _, given = row.get("zh", [""])[0].partition(" ")
+    family, _, given = (chinese or row.get("zh", [""])[0]).partition(" ")
     if not given:
-        cut = len(row["name"].split()[0])
-        family, given = row["cn"][:cut], row["cn"][cut:]
+        cut, whole = len(row["name"].split()[0]), chinese or row["cn"]
+        family, given = whole[:cut], whole[cut:] or whole
     kana = row["kana"].split()
     return (family, kana[0]), (given if len(given) < 4 else given[:2], kana[-1])
 
 
-def in_chinese(name: str, nickname: str) -> list[str]:
+def in_chinese(name: str, nickname: str, chinese: str = "") -> list[str]:
     """What a nickname is in Chinese: なぎちゃん of 井上 和 is 和酱 or 小和, よだちゃん of 与田 祐希 is 与田酱."""
-    family, given = _halves(name)
+    family, given = halves(name, chinese)
     bare = CALLED.sub("", nickname)
     if bare in (written := _of(name)["name"].split()):
         return [f"{family[0]}酱"] if written.index(bare) == 0 else [f"{given[0]}酱", f"小{given[0]}"]
@@ -210,17 +213,18 @@ def in_chinese(name: str, nickname: str) -> list[str]:
     return [f"{family[0]}酱"] if alike[0] > alike[1] else [f"{given[0]}酱", f"小{given[0]}"]
 
 
-def in_japanese(text: str, to: str = "", called: Iterable[str] = ()) -> dict[str, str]:
+def in_japanese(text: str, to: str = "", called: Iterable[str] = (), chinese: Mapping[str, str] | None = None) -> dict[str, str]:
     """The other way round, for a letter: the Chinese nicknames in it, and what they are in Japanese.
 
     `called` is what the member is called whom the letter is for.  Nobody else is looked for
-    by such words, because 少年 or 苹果 may mean what they say.
+    by such words, because 少年 or 苹果 may mean what they say.  `chinese` are the names
+    the user writes differently.
     """
     found: dict[str, dict[str, str]] = {}
     for name, row in people().items():
         nickname = next(iter(row.get("nicknames", ())), "")
         nickname = f"{nickname}ちゃん" if f"{nickname}ちゃん" in row.get("nicknames", ()) else nickname
-        family, given = _halves(name)
+        family, given = halves(name, (chinese or {}).get(name, ""))
         words = (f"{given[0]}酱", f"小{given[0]}", f"{given[0]}宝", f"{family[0]}酱", *(called if name == "".join(to.split()) else ()))
         for word in words if nickname else ():
             if word in text:
