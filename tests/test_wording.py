@@ -183,6 +183,14 @@ class WordingTests(unittest.TestCase):
         self.assertIn("「かっきー」→「柿子」", rules)
         self.assertNotIn("喜子哥", rules)
 
+    def test_only_nicknames_that_read_well_go_into_a_translation(self):
+        rules = Wording(self.book.glossary).rules("まなつさん")
+        self.assertIn("まなつさん是秋元真夏，可以译成真夏酱、小真夏、秋队、真夏糖。", rules)
+        self.assertNotIn("嫂子", rules)  # which finds the member all the same
+        self.assertEqual(self.called("嫂子"), ["秋元 真夏"])
+        self.book.change({"ja": "队长大人", "member": "秋元 真夏"})
+        self.assertIn("小真夏、队长大人、秋队", Wording(self.book.glossary).rules("まなつさん"))
+
     def test_every_translator_keeps_to_them(self):
         self.book.change({"ja": "おすみん", "zh": "小澄"})
         asked = []

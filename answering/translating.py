@@ -98,7 +98,7 @@ class Wording:
 
         def said(nickname: str, member: str) -> str:
             name = "".join(member.split())
-            words = dict.fromkeys((*in_chinese(member, nickname), *glossary.called.get(name, ())[:MOST_WAYS]))
+            words = dict.fromkeys((*in_chinese(member, nickname), *glossary.fitting(name)[:MOST_WAYS]))
             return f"{name}，可以译成{'、'.join(words)}"
 
         called = "；".join(

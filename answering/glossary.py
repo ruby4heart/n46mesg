@@ -103,6 +103,11 @@ class Glossary:
                 found.setdefault("".join(name.split()), []).append(entry.ja)
         return found
 
+    def fitting(self, name: str) -> list[str]:
+        """Those that read well in a translation: 小小樱 for 川崎樱, but not 嫂子 unless the user has added it."""
+        chinese = set(people().get(name, {}).get("cn", ""))
+        return [word for word in self.called.get(name, ()) if self.entries[word].own or chinese & set(word)]
+
     @cached_property
     def _written(self) -> dict[str, Entry]:
         return {_plain(ja): entry for ja, entry in self.entries.items()}

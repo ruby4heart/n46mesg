@@ -277,6 +277,7 @@ class SettingsPageTests(unittest.TestCase):
         for name in ("callOpen", "wordOpen"):
             self.assertIn(f'id="{name}"', PAGE)
             self.assertIn(f'"{name}"', SETTINGS)
+        self.assertIn("爱称看语境译", ui_file("glossary.js"))
         self.assertRegex(ui_file("finder.js"), "加成一位成员的叫法")
         # xxy leads somewhere without a subscription as well.
         self.assertIn("openBlogOf(name, service)", function_body(ui_file("finder.js"), "finderOthers"))

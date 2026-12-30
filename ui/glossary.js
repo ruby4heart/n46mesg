@@ -7,7 +7,7 @@ const glossary = { kind: "", open: null, openFor: "", shown: GLOSSARY_STEP };
 const OF_MEMBERS = ["nickname", "called"];
 const GLOSSARY_HINTS = {
   names: "用来找成员，QQ 指令也认得。全名、拼音、首字母、“小…”“…酱”不用加，本来就认得。",
-  words: "翻译时照这里写的来，没写中文的保留原文。"
+  words: "翻译时照这里写的来。没写中文的，爱称看语境译，其他保留原文。"
 };
 
 const isMine = (entry) => entry.own;
@@ -57,12 +57,15 @@ function entryNote({ kind, who, note, own, changed }) {
   return [who.join("、") || note || (glossary.kind === kind ? "" : wording.kinds[kind]), mine].filter(Boolean).join(" · ");
 }
 
+/* What becomes of a word that has no translation of its own. */
+const withoutChinese = (kind) => ({ called: "用来找成员", nickname: "看语境译" }[kind] || "保留原文");
+
 function entryRow(entry) {
   const { ja, zh } = entry;
   const edit = () => { glossary.open = ja; glossary.openFor = ""; drawGlossary(); };
   return h("div", { class: "entry", ondblclick: edit },
     h("b", { lang: "ja" }, ja),
-    zh ? h("span", { class: "entry-zh" }, zh) : h("span", { class: "entry-zh same" }, entry.kind === "called" ? "只用来找成员" : "保留原文"),
+    zh ? h("span", { class: "entry-zh" }, zh) : h("span", { class: "entry-zh same" }, withoutChinese(entry.kind)),
     h("small", { lang: "ja" }, entryNote(entry)),
     h("span", { class: "entry-tools" },
       h("button", { type: "button", class: "icon-button", title: "修改", "aria-label": `修改“${ja}”`, onclick: edit }, icon("pen")),
@@ -76,7 +79,7 @@ function entryForm(entry, add = "") {
   const typed = add || (names && membersCalled(looked).length ? "" : looked);
   const field = (label, input) => h("label", {}, h("small", {}, label), input);
   const ja = h("input", { maxLength: 60, lang: "ja", autocomplete: "off", value: entry ? entry.ja : typed });
-  const zh = h("input", { maxLength: 60, lang: "zh-CN", autocomplete: "off", placeholder: "空着就保留原文", value: entry ? entry.zh : "" });
+  const zh = h("input", { maxLength: 60, lang: "zh-CN", autocomplete: "off", placeholder: "可以空着", value: entry ? entry.zh : "" });
   const kind = h("select", {}, ...Object.entries(wording.kinds).map(([value, name]) => h("option", { value }, name)));
   kind.value = entry ? entry.kind : names ? "called" : wording.kinds[glossary.kind] ? glossary.kind : "term";
   const who = h("input", { maxLength: 60, lang: "ja", autocomplete: "off", placeholder: "名字，几位用顿号隔开", value: entry ? entry.who.join("、") : "" });
@@ -99,7 +102,7 @@ function entryForm(entry, add = "") {
       if (!entry) $("glossaryFind").value = "";
       await learnNicknames();
       close();
-      toast(`记住了：${ja.value.trim()}${kind.value === "called" ? "" : zh.value.trim() ? ` → ${zh.value.trim()}` : "，保留原文"}`);
+      toast(`记住了：${ja.value.trim()}${kind.value === "called" ? "" : zh.value.trim() ? ` → ${zh.value.trim()}` : `，${withoutChinese(kind.value)}`}`);
     });
   }, onkeydown: (event) => {
     if (event.key !== "Escape") return;
