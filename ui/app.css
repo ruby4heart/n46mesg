@@ -1215,7 +1215,9 @@ body:has(.memory:not([hidden]) .say-bar) .toasts { bottom: 92px; }
 .post-loved { display: flex; color: var(--unread); }
 .post-loved svg { width: 13px; height: 13px; fill: currentColor; }
 .post-picture { width: 58px; height: 58px; flex: none; border-radius: var(--round); background: var(--tint); object-fit: cover; }
-.shelf-end { padding: 14px 16px 22px; color: var(--muted); font-size: 12px; text-align: center; }
+.shelf-end { padding: 14px 16px 22px; color: var(--muted); font-size: 12px; line-height: 1.7; text-align: center; }
+.reading-on { animation: breathing 1.6s ease-in-out infinite; }
+@keyframes breathing { 50% { opacity: .45; } }
 .post-people { display: flex; align-items: center; margin-top: 3px; color: var(--accent-dark); font-size: 12px; }
 .post-people .avatar { width: 20px; height: 20px; border: 1.5px solid var(--side); }
 .post-people .avatar + .avatar { margin-left: -6px; }
@@ -1253,6 +1255,10 @@ body:has(.memory:not([hidden]) .say-bar) .toasts { bottom: 92px; }
 }
 .reader-head { display: flex; align-items: center; gap: 10px; min-height: 57px; padding: 9px calc(24px + var(--buttons)) 6px 40px; }
 .reader-head > .btn { min-height: 34px; padding: 0 14px; font-size: 13px; }
+/* What does not fit is in the menu too. */
+.reader-head { container-type: inline-size; }
+@container (max-width: 540px) { .reader-head > a.roomy { display: none; } }
+@container (max-width: 460px) { .reader-head > .roomy { display: none; } }
 .reader-gap { flex: 1; }
 .reader-head .heart-button[aria-pressed="true"] { background: none; color: var(--unread); }
 .reader-head .heart-button.on svg { fill: currentColor; }
@@ -1265,14 +1271,19 @@ body:has(.memory:not([hidden]) .say-bar) .toasts { bottom: 92px; }
 .blog-date { display: block; margin-top: 24px; color: var(--blog-soft); font-size: 13px; font-weight: 600; }
 .blog-share { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border: 1px solid var(--blog-line); border-radius: 50%; background: color-mix(in srgb, var(--raised) 72%, transparent); color: var(--blog-soft); }
 .blog-share:hover { border-color: var(--member-a); color: var(--member-ink, var(--member-a)); }
-.blog-body { display: grid; gap: 34px; padding: 0 max(40px, 50% - 326px); color: var(--blog-ink); font-size: 18px; font-weight: 500; line-height: 1.85; }
+.blog-body { display: grid; padding: 0 max(40px, 50% - 326px); color: var(--blog-ink); font-size: 18px; font-weight: 500; line-height: 1.85; }
 .blog-body p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .blog-body p:lang(ja) { font-family: var(--font-ja); }
 .blog-photo { margin: 0; }
 .blog-photo button { display: block; max-width: 100%; margin: 0 auto; cursor: zoom-in; }
-.blog-body.spaced { gap: 0; }
-.spaced > * { margin-top: calc(var(--gap) * 1lh); }
-.spaced > .blog-photo { margin-block: max(10px, var(--gap) * 1lh) 10px; }
+.blog-body > * { margin-top: calc(var(--gap) * var(--empty, 1lh)); }
+.blog-body > .blog-photo { margin-block: max(10px, var(--gap) * var(--empty, 1lh)) 10px; }
+/* Each line in Japanese with its translation. */
+.blog-pair { --empty: 34px; padding-top: 9px; }
+.blog-body > .blog-pair { margin-top: calc(min(var(--gap), 3) * 22px); }
+.blog-pair p + p { color: var(--blog-ink); }
+.blog-pair p:first-child:not(:only-child) { color: var(--blog-soft); font-size: .84em; line-height: 1.7; }
+.blog-title small { display: block; margin-top: 10px; color: var(--blog-soft); font: 500 16px/1.6 var(--font-ja); }
 .blog-photo img { display: block; max-width: 100%; margin: 0 auto; border-radius: var(--round-s); }
 .blog-photo.arriving button { width: 100%; height: 300px; border-radius: var(--round-s); background: var(--tint) linear-gradient(100deg, transparent 35%, var(--tint-line) 50%, transparent 65%) 0 0 / 300% 100%; cursor: default; animation: arriving 2.2s linear infinite; }
 .blog-photo.arriving img { opacity: 0; }
@@ -1287,6 +1298,19 @@ body:has(.memory:not([hidden]) .say-bar) .toasts { bottom: 92px; }
 .article-steps small { color: var(--blog-soft); font-size: 12px; }
 .article-steps span { overflow: hidden; font-family: var(--font-ja); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 
+/* The same article while its translation is being written. */
+.write-field { min-width: 0; margin-inline: -10px; padding: 3px 10px; border-radius: 9px; outline: 0; box-shadow: inset 0 0 0 1px var(--blog-line); transition: box-shadow .15s, background .15s; }
+.write-field:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--member-a) 45%, var(--blog-line)); }
+.write-field:focus { background: var(--raised); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--member-a) 70%, transparent); }
+.write-field:empty::before { content: attr(data-hint); color: var(--blog-soft); opacity: .7; }
+.write-title { display: grid; gap: 10px; min-width: min(100%, 560px); }
+.write-title [lang="ja"] { color: var(--blog-soft); font: 500 16px/1.6 var(--font-ja); }
+.write-title .write-field { color: var(--member-ink, var(--member-a)); font-family: Georgia, "Times New Roman", "Noto Serif SC", serif; font-size: 28px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.news .write-title .write-field { color: var(--ink); font: 700 22px/1.5 var(--font-ui); }
+.writing .blog-photo img { max-height: 200px; }
+.write-note { color: var(--muted); font-size: 13px; }
+.write-note b { color: var(--danger); font-weight: 500; }
+
 /* ---------- news ---------- */
 
 .page-news .reader { --member-a: var(--accent); --member-b: var(--glow); --link: var(--accent-dark); }
@@ -1300,7 +1324,7 @@ body:has(.memory:not([hidden]) .say-bar) .toasts { bottom: 92px; }
 .news-people button { display: flex; align-items: center; gap: 7px; padding: 3px 12px 3px 4px; border-radius: var(--round-l); background: var(--tint); color: var(--accent-dark); font-size: 13px; }
 .news-people button:hover { background: var(--tint-line); }
 .news-people .avatar { width: 26px; height: 26px; }
-.news .blog-body { gap: 22px; font-size: 16px; font-weight: 400; }
+.news .blog-body { --empty: 22px; font-size: 16px; font-weight: 400; }
 .news-dates, .news-links { margin: 0 max(40px, 50% - 326px) 36px; padding: 16px 18px 10px; border-radius: var(--round-m); background: var(--tint); }
 .news-dates h2, .news-links h2 { margin-bottom: 4px; color: var(--accent-dark); font-size: 13px; font-weight: 700; }
 .date-row { display: flex; align-items: center; gap: 8px; }

@@ -240,3 +240,13 @@ class KnownNames:
 BOOK = WordBook(DATA_ROOT / "state" / "dictionary.json")
 NAMES = KnownNames()
 RULES = Wording(BOOK.glossary, NAMES.all)
+
+
+def good_translation(saved: Saved) -> Saved:
+    """The translation of an article as it is shown.
+
+    Earlier versions did not always put it well; what the user has written stays as it is.
+    """
+    if saved.get("edited"):
+        return saved
+    return {name: RULES.proper(text) if isinstance(text, str) else text for name, text in saved.items()}

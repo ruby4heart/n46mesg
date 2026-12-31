@@ -111,21 +111,28 @@ function drawCollecting() {
   strip.querySelector("i").style.width = job?.total ? `${Math.max(2, (job.done / job.total) * 100)}%` : "";
 }
 
-/* Below the last blog of a member. */
+/* Below the last article that is shown. */
 function endOfShelf(shelf) {
-  if (shelf.kind !== "blog" || !shelf.choice || shelf.choice === MINE || shelf.next || shelf.query || shelf.filter) return [];
-  const { choice } = shelf;
-  const { job } = collecting.status || {};
-  if (job && job.service === app.world && plainName(job.name) === plainName(choice)) return [];
-  const kept = blogsKept(app.world, choice);
-  if (!kept?.total) {
-    return [h("div", { class: "shelf-end" }, kept?.trouble ? h("p", {}, kept.trouble) : null,
-      h("button", { type: "button", class: "btn secondary", onclick: () => void collectBlogs([choice]) }, kept?.trouble ? "再试一次" : "收齐全部博客"))];
+  const end = (...content) => [h("div", { class: "shelf-end", role: "status" }, content)];
+  const go = (label) => h("button", { type: "button", class: "link", onclick: () => { shelf.trouble = ""; void moreArticles(shelf, true); } }, label);
+  if (shelf.kind !== "blog") return [];
+  if (shelf.busy && !shelf.next) {
+    return end(h("span", { class: "reading-on" }, shelf.rounds && shelf.since ? `正在往前找，已经看到 ${niceMonth(shelf.since)}…` : "正在从官网读更早的…"));
   }
-  return [h("p", { class: "shelf-end" }, `官网上的 ${number(kept.total)} 篇都收好了`,
-    h("button", { type: "button", class: "link", onclick: () => void collectBlogs([choice]) }, kept.pictures && !kept.failed ? "再检查一次" : "照片也存下来"),
-    h("button", { type: "button", class: "link", onclick: () => void openPack({ kind: "blogs", name: choice }) }, "照片打包成 ZIP"))];
+  if (shelf.trouble) return end(h("span", {}, shelf.trouble), go("再试一次"));
+  if (shelf.older) return shelf.rounds >= MOST_ROUNDS ? end(h("span", {}, `${niceMonth(shelf.since)}以来没有`), go("继续往前找")) : [];
+  if (!shelf.whole || !shelf.items.length) return [];
+  const { choice } = shelf;
+  if (!choice || choice === MINE) return end(h("span", {}, "已经是最早的一篇了"));
+  const kept = blogsKept(app.world, choice);
+  const { job } = collecting.status || {};
+  const busy = job && job.service === app.world && plainName(job.name) === plainName(choice);
+  return end(h("p", {}, `官网上的 ${number(shelf.items.length)} 篇都在这里了`),
+    busy ? null : h("button", { type: "button", class: "link", onclick: () => void collectBlogs([choice]) }, kept?.pictures && !kept.failed ? "再检查一次" : "照片也存下来"),
+    h("button", { type: "button", class: "link", onclick: () => void openPack({ kind: "blogs", name: choice }) }, "照片打包成 ZIP"));
 }
+
+const niceMonth = (day) => (day ? `${Number(day.slice(0, 4))} 年 ${Number(day.slice(5, 7))} 月` : "最近");
 
 const collectMine = () => void collectBlogs(app.members.filter((member) => member.service_id === app.world).map((member) => member.name));
 

@@ -89,7 +89,7 @@
   /* A blog or a piece of news, and the days of the schedule. */
   .reader-head { gap: 4px; padding: 8px 8px 6px 52px; }
   .reader-head > .btn { padding: 0 10px; }
-  .reader-head > .btn svg { display: none; }
+  .reader-head > .btn svg, .reader-head > .roomy { display: none; } /* these are in the menu too */
   .plan-head { padding-left: 54px; }
   .plan-day { grid-template-columns: minmax(0, 1fr); padding: 14px 12px; }
   .plan-day > header { position: static; display: flex; align-items: baseline; gap: 10px; padding: 0 0 4px 4px; }

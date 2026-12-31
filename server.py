@@ -131,7 +131,7 @@ from answering.template import (
     template_context,
     template_payload,
 )
-from articles import ArticleManager, news_line
+from articles import ArticleManager, article_rows, news_line
 from answering.feeds import BlogRssError, fetch_feed as fetch_blog_feed
 from answering.words import members_wanted
 from blog_rss import (
@@ -148,7 +148,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "2.5.0"
+APP_VERSION = "2.6.0"
 MENDED = mending.mend(ROOT)  # before anything below opens its files
 KEEPER = mending.Keeper(ROOT)
 DOWNLOAD_ROOT = ROOT / "downloads"
@@ -2666,6 +2666,18 @@ def blog_telegram_text(entry: dict[str, Any]) -> str:
     return "\n\n".join(part for part in parts if part)
 
 
+def fits_telegram_photo(page: Path) -> bool:
+    """Whether Telegram shows the picture; larger ones it only takes as a file."""
+    if page.stat().st_size > TELEGRAM_PHOTO_LIMIT:
+        return False
+    with page.open("rb") as file:
+        head = file.read(24)
+    if not head.startswith(b"\x89PNG\r\n\x1a\n") or len(head) < 24:
+        return True
+    width, height = int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+    return width + height <= 10000 and max(width, height) <= 20 * max(1, min(width, height))
+
+
 def send_blog_telegram_entry(
     entry: dict[str, Any],
     pages: list[Path],
@@ -2680,8 +2692,7 @@ def send_blog_telegram_entry(
             raise DownloadError(f"Blog 排版图片不存在：{page.name}")
         if page.stat().st_size > TELEGRAM_FILE_LIMIT:
             raise DownloadError(f"Blog 排版图片超过 Telegram 50 MB 限制：{page.name}")
-        if len(pages) > 1 and page.stat().st_size > TELEGRAM_PHOTO_LIMIT:
-            raise DownloadError(f"Blog 多图中的图片超过 Telegram 10 MB 限制：{page.name}")
+    kind = "photo" if all(map(fits_telegram_photo, pages)) else "document"  # one album has only one kind
     completed = 0
     caption = blog_telegram_caption(entry)
     try:
@@ -2695,7 +2706,7 @@ def send_blog_telegram_entry(
             return completed
         if len(pages) == 1:
             page = pages[0]
-            as_document = page.stat().st_size > TELEGRAM_PHOTO_LIMIT
+            as_document = kind == "document"
             method = "sendDocument" if as_document else "sendPhoto"
             field = "document" if as_document else "photo"
             try:
@@ -2732,9 +2743,9 @@ def send_blog_telegram_entry(
             media: list[dict[str, Any]] = []
             files: list[tuple[str, Path]] = []
             for index, page in enumerate(chunk):
-                field_name = f"photo{index}"
+                field_name = f"{kind}{index}"
                 item: dict[str, Any] = {
-                    "type": "photo",
+                    "type": kind,
                     "media": f"attach://{field_name}",
                 }
                 if offset == 0 and index == 0:
@@ -3693,6 +3704,24 @@ def site_articles(params: dict[str, list[str]]) -> dict[str, Any]:
     )
 
 
+def older_articles(body: dict[str, Any]) -> dict[str, Any]:
+    """The list goes on with what the official site has from before."""
+    source = site_source(str(body.get("source") or ""))
+    if kind_of(source) != "blog":
+        raise DownloadError("只有博客可以往前读")
+    if body.get("newest"):
+        added = get_blog_manager().older.newest(service_of(source), str(body.get("member") or ""))
+        return {"added": added}
+    return get_blog_manager().go_back(
+        source,
+        member=str(body.get("member") or ""),
+        only_named=bool(body.get("mine")),
+        names=member_names(service_of(source)),
+        before=str(body.get("before") or ""),
+        limit=int(body.get("limit") or 40),
+    )
+
+
 def site_article(entry_id: str) -> dict[str, Any]:
     manager = get_blog_manager()
     service = service_of(manager.store.get(entry_id)["source"])
@@ -3970,6 +3999,8 @@ def change_article(body: dict[str, Any]) -> dict[str, Any]:
         if body["favorite"]:
             # The site may take an article down one day.
             threading.Thread(target=keep_quietly, args=(entry_id,), daemon=True).start()
+    if words := body.get("words"):
+        manager.edit(entry_id, words if isinstance(words, dict) else None)
     if body.get("keep") in {"small", "original"}:
         manager.keep(entry_id, original=body["keep"] == "original")
     return site_article(entry_id)
@@ -5755,6 +5786,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, try_rss_server(body))
             elif parsed.path == "/api/site/change":
                 self._json(HTTPStatus.OK, change_article(body))
+            elif parsed.path == "/api/site/older":
+                self._json(HTTPStatus.OK, older_articles(body))
             elif parsed.path == "/api/site/translate":
                 entry_id = str(body.get("id") or "")
                 get_blog_manager().translate(entry_id, again=body.get("again") is True)
@@ -5830,7 +5863,9 @@ class Handler(BaseHTTPRequestHandler):
                     own = BlogSettings.load(load_local_config())
                     if own.server_key and "?" not in url and url.startswith(f"{own.server.rstrip('/')}/"):
                         url += f"?{urlencode({'key': own.server_key})}"
-                    self._json(HTTPStatus.OK, fetch_blog_feed(url, max(1, min(limit, 10)), own_server=True))
+                    feed = fetch_blog_feed(url, max(1, min(limit, 30)), own_server=True)
+                    feed["entries"] = [entry | {"rows": article_rows(entry)} for entry in feed["entries"]]
+                    self._json(HTTPStatus.OK, feed)
                 except BlogRssError as exc:
                     raise DownloadError(str(exc)) from exc
             elif parsed.path == "/api/blog/translate":
@@ -5847,14 +5882,17 @@ class Handler(BaseHTTPRequestHandler):
                     api_key,
                     str(body.get("model", "")),
                 )
+                entries = [entry for entry in entries if isinstance(entry, dict)]
                 try:
                     posts = BlogTranslator(settings).translate_entries(
-                        [entry for entry in entries if isinstance(entry, dict)],
+                        entries,
                         str(body.get("targetLanguage", "简体中文")),
                         str(body.get("toneStyle", "自然、亲切、忠实")),
                     )
                 except BlogRssError as exc:
                     raise DownloadError(str(exc)) from exc
+                known = {str(entry.get("id")): entry for entry in entries}
+                posts = [post | {"rows": article_rows(known.get(str(post.get("id"))) or {}, post)} for post in posts]
                 self._json(
                     HTTPStatus.OK,
                     {"provider": settings.provider, "model": settings.model, "posts": posts},

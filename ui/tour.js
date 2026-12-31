@@ -32,7 +32,7 @@ function tourSteps() {
         : "登录以后，订阅的成员会出现在这里，新消息自动保存。在名字上点右键，还能把以前的消息补抓回来。" },
     ...(chats ? chatSteps() : []),
     { icon: "blog", go: () => goTo("blog"), at: () => document.querySelector(".page-blog .side"), title: "博客和新闻，不登录也能看",
-      text: "打开一篇，可以翻译、收藏，也能做成长图。演出和电视的日程，在“新闻”最上面。" },
+      text: "打开一篇，可以翻译成中日对照、改译文，也能做成长图。演出和电视的日程，在“新闻”最上面。" },
     { icon: "search", at: () => $("openFinder"), keys: ["Ctrl", "K"], title: "想找什么，都从这里找",
       text: "成员、日期、消息里的话、每个功能和设置都能找到。名字写中文、拼音或叫法都行，比如“小和”“xxy”“城主”。" },
     translates ? { icon: "translate", go: inPage("translate", "callOpen"), at: () => $("callOpen").closest(".group"), title: "译文里的叫法，可以自己定",

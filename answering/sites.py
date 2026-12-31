@@ -13,6 +13,7 @@ from email.utils import parsedate_to_datetime
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 from .basics import SERVICES, format_timestamp, parse_timestamp, plain_name
+from .people import current
 
 
 DEFAULT_SERVER = "https://rsshub.yuk15n0w.asia"
@@ -112,6 +113,11 @@ def member_number(service: str, name: str) -> str:
         if plain_name(called) == wanted:
             return number
     return ""
+
+
+def members(service: str) -> list[str]:
+    """Who has a blog on the official site now."""
+    return current(re.sub(r"^\d+", "", entry) for entry in _NUMBERS[service].split())
 
 
 def feed_address(server: str, key: str, source: str) -> str:

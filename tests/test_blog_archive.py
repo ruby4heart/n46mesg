@@ -2,6 +2,7 @@ import json
 import sys
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from email.message import Message
 from pathlib import Path
 from unittest.mock import patch
@@ -180,3 +181,154 @@ class CollectingTests(ArticleCase):
         self.wait()
         self.assertEqual(later.status()["waiting"], 0)
         self.assertIsNone(later.status()["job"])
+
+
+def spread_page(numbers, count):
+    """Of everybody: the higher the number, the later it was written, one in each hour."""
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    return "res(" + json.dumps({"count": count, "data": [{
+        "code": str(number), "title": f"その{number}", "text": f"<p>本文{number}</p>",
+        "date": f"{start + timedelta(hours=number + 9):%Y/%m/%d %H:%M:%S}",
+        "name": "井上 和" if number % 7 else "五百城 茉央", "link": f"https://www.nogizaka46.com/s/n46/diary/detail/{number}",
+    } for number in numbers]}) + ");"
+
+
+class OlderTests(ArticleCase):
+    """A list that is scrolled down goes on with the official site."""
+
+    def setUp(self):
+        super().setUp()
+        self.asked, self.offline = [], False
+        self.written = list(range(400, 0, -1))
+        for name in ("PAUSE_SECONDS", "SILENT_SECONDS"):
+            context = patch.object(blog_archive, name, 0)
+            context.start()
+            self.addCleanup(context.stop)
+        self.manager.older.fetcher = self.page
+
+    def page(self, address):
+        self.asked.append(address)
+        if self.offline:
+            raise OSError("offline")
+        query = {name: values[0] for name, values in parse_qs(urlsplit(address).query, keep_blank_values=True).items()}
+        numbers = [number for number in self.written if not query["ct"] or (number % 7 == 0) == (query["ct"] == "55396")]
+        start, size = int(query["st"]), int(query["rw"])
+        return spread_page(numbers[start:start + size], len(numbers)).encode(), Message()
+
+    def feed(self, *numbers):
+        self.feeds["nogizaka:blog"] = read_nogizaka(spread_page(numbers, 0), "x")[0]
+        self.manager.answers.clear()
+        self.check()
+
+    def scroll(self, **shown):
+        """Everything that somebody sees who scrolls to the end."""
+        source = "nogizaka:blog"
+        found = self.manager.page(source, **shown)
+        numbers, rounds = [], 0
+        while rounds < 100:
+            rounds += 1
+            if found.get("again"):
+                numbers, found = [], self.manager.page(source, **shown)
+                continue
+            numbers += [int(item["title"][2:]) for item in found["articles"]]
+            if found["next"]:
+                found = self.manager.page(source, before=found["next"], **shown)
+            elif found["older"]:
+                found = self.manager.go_back(source, before=found["last"], **shown)
+            else:
+                return numbers
+        raise AssertionError("no end")
+
+    def test_down_to_the_first_blog(self):
+        self.feed(*range(400, 380, -1))
+        self.assertEqual(self.scroll(), self.written)
+        self.assertTrue(self.manager.page("nogizaka:blog", limit=1, before="2026-01-01T01:30:00Z")["whole"])
+        self.assertLessEqual(len(self.asked), 10)
+        self.asked.clear()
+        self.assertEqual(self.scroll(), self.written)
+        self.assertEqual(self.asked, [])  # everything is here now
+        self.assertEqual((self.announced, self.sent), ([], []))
+
+    def test_only_one_member(self):
+        self.feed(*range(400, 380, -1))
+        own = [number for number in self.written if not number % 7]
+        self.assertEqual(self.scroll(member="五百城茉央"), own)
+        self.assertEqual(self.scroll(), self.written)  # and what the others wrote is not missing
+
+    def test_only_those_the_user_follows(self):
+        self.feed(*range(400, 380, -1))
+        self.assertEqual(self.scroll(only_named=True, names={1: "五百城茉央"}), [number for number in self.written if not number % 7])
+        self.assertFalse(self.manager.page("nogizaka:blog", only_named=True, names={})["older"])
+
+    def test_without_any_feed(self):
+        self.assertEqual(self.scroll(), self.written)
+
+    def test_what_is_here_from_a_version_that_did_not_count(self):
+        entries = read_nogizaka(spread_page([400, 399, 300, 299, 20], 0), "x")[0]
+        self.manager.store.discover(reversed(entries), "nogizaka:blog")
+        self.assertEqual(self.scroll(), self.written)
+
+    def test_blogs_of_days_without_the_program(self):
+        self.written = list(range(200, 0, -1))
+        self.feed(*range(200, 180, -1))
+        with patch("time.time", return_value=datetime(2026, 1, 9, 9, tzinfo=timezone.utc).timestamp()):
+            self.feed(*range(200, 180, -1))
+        self.manager.store.cover("nogizaka:blog", "", "2026-01-08T00:00:00Z", "2026-01-09T09:00:00Z")
+        with self.manager.store._connect() as db, db:
+            db.execute("UPDATE blog_metadata SET value=? WHERE key='covered:nogizaka:blog'",
+                       ('[["2026-01-08T13:00:00Z", "2026-01-09T09:00:00Z"]]',))
+        self.written = list(range(400, 0, -1))
+        self.feed(*range(400, 380, -1))
+        self.assertEqual(len(self.manager.store.covered("nogizaka:blog")), 1)
+        self.assertGreaterEqual(self.manager.store.count("nogizaka:blog", "", "2026-01-08"), 200)
+        self.assertLessEqual(len(self.asked), 5)
+
+    def test_what_was_written_a_moment_ago(self):
+        self.written = list(range(300, 0, -1))
+        self.feed(*range(300, 280, -1))
+        self.assertEqual(self.manager.older.newest("nogizaka"), 0)
+        self.written = list(range(302, 0, -1))
+        self.assertEqual(self.manager.older.newest("nogizaka"), 2)
+        self.assertEqual(self.manager.older.newest("nogizaka"), 0)
+        self.assertEqual(self.scroll(), self.written)  # and nothing between is missing
+
+    def test_the_newest_without_the_official_site(self):
+        self.offline = True
+        with self.assertRaises(BlogRssError):
+            self.manager.older.newest("nogizaka")
+
+    def test_the_site_takes_a_blog_away(self):
+        self.feed(*range(400, 380, -1))
+        self.written = [number for number in self.written if number not in range(390, 398)]
+        self.assertEqual(self.scroll(), list(range(400, 0, -1)))
+
+    def test_without_the_network_what_is_here_is_shown(self):
+        entries = read_nogizaka(spread_page([50, 49, 20], 0), "x")[0]
+        self.manager.store.discover(reversed(entries), "nogizaka:blog")
+        self.feed(400, 399)
+        self.offline = True
+        first = self.manager.page("nogizaka:blog")
+        self.assertEqual(([item["title"] for item in first["articles"]], first["older"]), (["その400", "その399"], True))
+        more = self.manager.go_back("nogizaka:blog", before=first["last"])
+        self.assertEqual([item["title"] for item in more["articles"]], ["その50", "その49", "その20"])
+        self.assertIn("读不到", more["trouble"])
+        self.offline = False
+        self.assertEqual(self.scroll(), self.written)
+
+    def test_a_search_only_looks_here(self):
+        self.feed(*range(400, 380, -1))
+        for shown in ({"query": "本文"}, {"favorite": True}, {"unread": True}):
+            self.assertFalse(self.manager.page("nogizaka:blog", **shown)["older"])
+        self.assertFalse(self.manager.page("nogizaka:news")["older"])
+
+    def test_who_has_been_collected_is_complete(self):
+        self.manager.archive.fetcher = self.page
+        self.addCleanup(self.manager.archive.stop)
+        self.manager.archive.order("nogizaka", ["五百城茉央"], "")
+        until = time.monotonic() + 8
+        while self.manager.archive.status()["job"] or self.manager.archive.status()["waiting"]:
+            self.assertLess(time.monotonic(), until)
+            time.sleep(0.01)
+        self.asked.clear()
+        self.assertEqual(len(self.scroll(member="五百城 茉央")), 57)
+        self.assertEqual(self.asked, [])

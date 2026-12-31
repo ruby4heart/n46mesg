@@ -25,9 +25,10 @@ from urllib.parse import quote
 
 import wording
 from app_paths import RESOURCE_ROOT
-from blog_archive import BlogArchive
+from blog_archive import FIRST, BlogArchive, OlderBlogs
 from answering.feeds import BlogRssError, entry_text, fetch_feed, text_version
 from answering.official import OldBlogs
+from answering.pairing import composed, is_picture, lines_of, matched, pieces
 from answering.people import called, service_of_member
 from blog_rss import (
     BlogDeliveryUncertainError,
@@ -53,6 +54,7 @@ from answering.sites import (
     article_key,
     kind_of,
     member_number,
+    members,
     news_category,
     service_of,
     source_name,
@@ -66,6 +68,7 @@ REPORT_SERVICE = "blog"
 # An article that turns up later than this is an old one that was edited or moved.
 LATE_DAYS = 3
 MOST_GIVEN = 100
+MOST_LETTERS = 5000  # that the user writes for one line
 FRESH_DAYS = 2  # unread when a source is read for the first time
 PAGE_SIZE = 40
 THUMB_EDGE = 300
@@ -132,8 +135,37 @@ def _json(text: Any, kind: type) -> Any:
 
 
 def _translation(row: Any) -> dict[str, Any]:
-    """What has been translated; earlier versions did not always put it well."""
-    return {name: wording.RULES.proper(text) if isinstance(text, str) else text for name, text in _json(row["translation_json"], dict).items()}
+    return wording.good_translation(_json(row["translation_json"], dict))
+
+
+def _lines(entry: dict[str, Any], translation: dict[str, Any]) -> tuple[str, ...]:
+    """The translation of every line of the article."""
+    text = entry_text(entry)
+    lines = translation.get("lines")
+    if isinstance(lines, list) and len(lines) == len(lines_of(text)) and not _outdated(entry, translation):
+        return tuple(map(str, lines))
+    return matched(text, str(translation.get("bodyZh") or ""))
+
+
+def article_rows(entry: dict[str, Any], translation: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """The article as it is shown: line by line with the translation, and the pictures between them.
+
+    "gap" says how many lines are empty before it.
+    """
+    lines, spaces = iter(_lines(entry, translation or {})), _spaces(entry)
+    paragraphs = [found for part in re.split(r"\n{2,}", entry_text(entry).replace("\r", "")) if (found := pieces(part))]
+    rows: list[dict[str, Any]] = []
+    for place, paragraph in enumerate(paragraphs):
+        gap = spaces[place] if len(spaces) == len(paragraphs) else 1
+        for piece in paragraph:
+            what = {"photo": int(piece[7:-1])} if is_picture(piece) else {"ja": piece, "zh": next(lines, "")}
+            rows.append(what | {"gap": gap if rows else 0})
+            gap = 0
+    return rows
+
+
+def _covered_key(source: str, name: str) -> str:
+    return f"covered:{source}:{plain_name(name)}" if name else f"covered:{source}"
 
 
 def _spaces(entry: dict[str, Any]) -> list[int]:
@@ -212,6 +244,41 @@ class ArticleStore:
     def set_checked(self, source: str, moment: float) -> None:
         with self.lock, self._connect() as db, db:
             db.execute("INSERT OR REPLACE INTO blog_metadata VALUES (?, ?)", (f"checked:{source}", str(moment)))
+
+    def covered(self, source: str, name: str = "") -> list[tuple[str, str]]:
+        """The times for which every blog is here, of one member or of everybody."""
+        with self.lock, self._connect() as db:
+            row = db.execute("SELECT value FROM blog_metadata WHERE key=?", (_covered_key(source, name),)).fetchone()
+        return [(str(first), str(last)) for first, last in _json(row["value"], list)] if row else []
+
+    def cover(self, source: str, name: str, first: str, last: str) -> None:
+        with self.lock:
+            spans: list[tuple[str, str]] = []
+            for start, end in sorted([*self.covered(source, name), (first, last)]):
+                if spans and start[:16] <= spans[-1][1][:16]:
+                    spans[-1] = (spans[-1][0], max(spans[-1][1], end))
+                else:
+                    spans.append((start, end))
+            with self._connect() as db, db:
+                db.execute(
+                    "INSERT OR REPLACE INTO blog_metadata VALUES (?, ?)", (_covered_key(source, name), json.dumps(spans[-20:]))
+                )
+
+    def count(self, source: str, name: str, since: str) -> int:
+        """How many blogs there are from that moment on."""
+        names = [known for known, _ in self.authors(source) if plain_name(known) == plain_name(name)] if name else []
+        if name and not names:
+            return 0
+        where = f" AND member_name IN ({', '.join('?' * len(names))})" if name else ""
+        with self.lock, self._connect() as db:
+            return db.execute(
+                f"SELECT COUNT(*) FROM blog_entries WHERE source=? AND published_at >= ?{where}", (source, since, *names)
+            ).fetchone()[0]
+
+    def latest(self, source: str) -> str:
+        """When the last of the articles here was written."""
+        with self.lock, self._connect() as db:
+            return db.execute("SELECT MAX(published_at) FROM blog_entries WHERE source=?", (source,)).fetchone()[0] or ""
 
     def discover(
         self, entries: Iterable[dict[str, Any]], source: str, last_checked: float = 0.0, *, only_new: bool = False
@@ -556,6 +623,7 @@ class ArticleManager:
         self.archive_root = root / "downloads" / "blog"
         self.thumb_root = root / "state" / "article-thumbs"
         self.archive = BlogArchive(self, root / "state" / "blog-archive.json", page_fetcher, self.member_number)
+        self.older = OlderBlogs(self, page_fetcher, self.member_number)
         self.old_blogs = OldBlogs(
             lambda service, entries: self.store.discover(reversed(entries), f"{service}:blog", only_new=True),
             lambda address: page_fetcher(address)[0].decode("utf-8", "replace"), self.member_number,
@@ -687,6 +755,9 @@ class ArticleManager:
             # From the last to the first, so that a later row is a newer article.
             self.store.discover(reversed(entries), source, last_checked)
             self._note(source, error="", count=len(entries))
+            days = [entry["publishedAt"] for entry in entries if entry.get("publishedAt")]
+            if days and kind_of(source) == "blog":
+                self.older.fill(source, min(days), format_timestamp(datetime.fromtimestamp(started, UTC)))
         else:
             self._note(source, error="")
         # Written down once in a while is enough to know where to go on.
@@ -846,6 +917,29 @@ class ArticleManager:
             entry, translation = _json(row["entry_json"], dict), _translation(row)
             if again or not translation.get("bodyZh") or _outdated(entry, translation):
                 self._translate(entry_id, entry, self.settings())
+
+    def edit(self, entry_id: str, words: dict[str, Any] | None) -> None:
+        """What the user has written instead of the translation; None brings the automatic one back."""
+        with self._alone(entry_id):
+            row = self.store.get(entry_id)
+            entry, translation = _json(row["entry_json"], dict), _translation(row)
+            if words is None:
+                self.store.set_translation(entry_id, translation.get("auto") or {})
+                return
+            text, lines = entry_text(entry), words.get("lines")
+            if words.get("of") != _version(entry) or not isinstance(lines, list) or len(lines) != len(lines_of(text)):
+                raise BlogRssError("这篇的原文刚刚更新过，请重新打开再改")
+            lines = [re.sub(r"\n{2,}", "\n", str(line).replace("\r", "").strip())[:MOST_LETTERS] for line in lines]
+            title = " ".join(str(words.get("title") or "").split())[:300]
+            if title == str(translation.get("titleZh") or "") and tuple(lines) == _lines(entry, translation):
+                return
+            auto = translation.get("auto") if translation.get("edited") else {
+                name: translation[name] for name in ("titleZh", "bodyZh", "of") if translation.get(name)
+            }
+            self.store.set_translation(entry_id, {
+                "titleZh": title, "bodyZh": composed(text, lines) if any(lines) else "", "of": _version(entry),
+                "lines": lines, "edited": int(time.time()), "auto": auto or {},
+            })
 
     def _alone(self, name: str) -> threading.Lock:
         with self.lock:
@@ -1079,8 +1173,16 @@ class ArticleManager:
             for index, picture in enumerate(entry.get("images") or [], 1)
         ]
         return entry | {
-            "id": entry_id, "images": images, "feedTitle": source_name(row["source"]),
+            "id": entry_id, "images": images, "feedTitle": source_name(row["source"]), "stored": True,
             "translation": {"member": row["member_name"], **translation} if translation.get("bodyZh") else None,
+        } | self._written(entry, translation)
+
+    @staticmethod
+    def _written(entry: dict[str, Any], translation: dict[str, Any]) -> dict[str, Any]:
+        """What is needed to show the article line by line, and to change it."""
+        return {
+            "rows": article_rows(entry, translation), "version": _version(entry),
+            "edited": bool(translation.get("edited")), "had_translation": bool((translation.get("auto") or {}).get("bodyZh")),
         }
 
     def detail(self, entry_id: str, names: dict[int, str] | None = None) -> dict[str, Any]:
@@ -1109,12 +1211,11 @@ class ArticleManager:
             "outdated": _outdated(entry, translation),
             "images": images,
             "kept": len(kept),
-            "gaps": _spaces(entry) if kind_of(row["source"]) == "blog" else [],
             "links": entry.get("links") or [],
             "dates": _json(row["dates_json"], list),
             "given_category": str(entry.get("category") or ""),
             "pages": [local(path) for path in pages],
-        }
+        } | self._written(entry, translation)
 
     def page(
         self,
@@ -1129,12 +1230,21 @@ class ArticleManager:
         only_named: bool = False,
         before: str = "",
         limit: int = PAGE_SIZE,
+        loose: bool = False,
     ) -> dict[str, Any]:
-        """A part of the list on the left of the pages for blogs and news."""
+        """A part of the list on the left of the pages for blogs and news.
+
+        "older" says that the official site has more.  The list ends where something would be
+        missing in between, unless it is to be "loose".
+        """
+        whole = kind_of(source) == "blog" and not (category or favorite or unread or plain_name(query))
+        reached = self.older.reached(service_of(source), member) if whole else ""
         where, values = ["source=?"], [source]
         names = {group: plain_name(name) for group, name in (names or {}).items()}
         if member:
-            where, values = [*where, "member_name=?"], [*values, member]
+            # The site and a feed do not always write a name in the same way.
+            spelled = [name for name, _ in self.store.authors(source) if plain_name(name) == plain_name(member)] or [member]
+            where, values = [*where, f"member_name IN ({', '.join('?' * len(spelled))})"], [*values, *spelled]
         if category:
             where, values = [*where, "category=?"], [*values, category]
         if favorite:
@@ -1150,6 +1260,9 @@ class ArticleManager:
             # The first line for a blog is its author.
             fits = "instr(search, ? || char(10)) = 1" if kind_of(source) == "blog" else "instr(search, ?)"
             where, values = [*where, f"({' OR '.join([fits] * len(wanted)) or '0'})"], [*values, *wanted]
+            whole = whole and bool(wanted)
+        if reached not in {"", FIRST} and not loose:
+            where, values = [*where, "published_at >= ?"], [*values, reached[:16]]
         limit = max(1, min(limit, 200))
         rows = self.store.select(where, values, limit=limit + 1, before=before)
         more = len(rows) > limit
@@ -1157,12 +1270,31 @@ class ArticleManager:
         return {
             "articles": [self._card(row, names) for row in rows],
             "next": f"{rows[-1]['published_at']}|{rows[-1]['position']}" if more else "",
+            "last": f"{rows[-1]['published_at']}|{rows[-1]['position']}" if rows else before,
+            "older": whole and not more and reached != FIRST,
+            "whole": whole and not more and reached == FIRST,
+            "since": japan_day(reached) if reached not in {"", FIRST} else "",
         }
 
+    def go_back(self, source: str, *, member: str = "", before: str = "", **shown: Any) -> dict[str, Any]:
+        """The next part of the list, for which the official site may have to be read first."""
+        def found(**more: Any) -> dict[str, Any]:
+            return self.page(source, **{"member": member, "before": before, **shown, **more})
+
+        known = self.older.reached(service_of(source), member)
+        try:
+            added = self.older.read(service_of(source), member, lambda _reached: bool(found(limit=1)["articles"]))
+        except BlogRssError as exc:
+            return found(loose=True) | {"trouble": str(exc)}
+        # Without knowing what is complete, something may have been missing further up.
+        return found() | {"again": bool(added and before and not known)}
+
     def authors(self, source: str) -> list[dict[str, Any]]:
-        return [
-            {"name": name, "count": count, "roman": roman_name(name)} for name, count in self.store.authors(source)
-        ]
+        """Who has written the blogs, and the present members of whom there is none here yet."""
+        found = self.store.authors(source)
+        known = {plain_name(name) for name, _ in found}
+        found += [(name, 0) for name in members(service_of(source)) if plain_name(name) not in known]
+        return [{"name": name, "count": count, "roman": roman_name(name)} for name, count in found]
 
     def neighbours(self, entry_id: str) -> dict[str, dict[str, Any] | None]:
         """The next newer and older article of the same member, or of the same news."""

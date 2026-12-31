@@ -3,6 +3,8 @@
 
 const SITE_PAGE = 40;
 const SITE_REFRESH_SECONDS = 30;
+const ARTICLE_LANGUAGE_STORAGE = "sakamichi-article-language";
+const MOST_ROUNDS = 3; /* without finding anything, before the user is asked */
 const SOURCE_NAMES = {
   "nogizaka:blog": "乃木坂46 博客", "hinatazaka:blog": "日向坂46 博客",
   "nogizaka:news": "乃木坂46 新闻", "hinatazaka:news": "日向坂46 新闻"
@@ -10,9 +12,10 @@ const SOURCE_NAMES = {
 const SOURCE_FLAGS = { receive: "接收", notify: "通知", translate: "翻译", telegram: "Telegram", qq: "QQ" };
 const NEWS_CATEGORIES = { media: "媒体出演", live: "演出活动", release: "发行", goods: "周边", other: "其他" };
 
+/* "next" is where this computer has more, and "older" says that the official site has. */
 const newShelf = (kind) => ({
-  kind, items: [], next: "", busy: false, asked: 0, article: null, language: "",
-  query: "", filter: "", choice: "", place: ""
+  kind, items: [], next: "", last: "", older: false, whole: false, since: "", trouble: "", rounds: 0, stale: false,
+  busy: false, asked: 0, article: null, language: "", query: "", filter: "", choice: "", place: ""
 });
 const site = {
   blog: newShelf("blog"), news: newShelf("news"), overview: null, loaded: 0,
@@ -136,8 +139,9 @@ async function refreshSite(force = false) {
     const shelf = site[app.page];
     drawShelfTools(shelf);
     drawFront(shelf);
-    /* Somebody reading further down is not disturbed. */
-    if (changed && shelfList(shelf).scrollTop < 40) await loadShelf(shelf, true);
+    /* Somebody reading further down is not disturbed, and sees it when back at the top. */
+    if (changed) shelf.stale = true;
+    if (shelf.stale && shelfList(shelf).scrollTop < 40) await loadShelf(shelf, true);
   }
 }
 
@@ -198,7 +202,7 @@ function drawShelfTools(shelf) {
   }, filter === "unread" && unread ? `${label} ${unread}` : label)));
   const select = $(`${kind}Choice`);
   const options = kind === "blog"
-    ? (site.overview?.authors || []).map((author) => [author.name, `${author.name}（${author.count}）`])
+    ? (site.overview?.authors || []).map((author) => [author.name, author.count ? `${author.name}（${author.count}）` : author.name])
     : Object.entries(NEWS_CATEGORIES);
   if (shelf.choice && shelf.choice !== MINE && !options.some(([value]) => value === shelf.choice)) options.unshift([shelf.choice, shelf.choice]);
   options.unshift(["", kind === "blog" ? "所有成员" : "所有类别"], [MINE, "我的成员"]);
@@ -242,11 +246,15 @@ async function loadShelf(shelf, quietly = false) {
   shelf.busy = false;
   if (!quietly) shelfList(shelf).scrollTop = 0;
   try {
-    const data = await localApi(siteUrl("articles", shelfQuery(shelf)));
+    const shown = quietly && shelfList(shelf).scrollTop > 40 ? Math.min(200, shelf.items.length) : 0;
+    const data = await localApi(siteUrl("articles", shelfQuery(shelf, shown > SITE_PAGE ? { limit: shown } : {})));
     if (asked !== shelf.asked || shelf !== site[kind]) return;
-    shelf.items = data.articles;
-    shelf.next = data.next;
+    shelf.items = [];
+    shelf.rounds = 0;
+    shelf.stale = false;
+    takeArticles(shelf, data);
     drawArticles(shelf);
+    void moreArticles(shelf); /* a short list does not scroll */
   } catch (error) {
     toast(error.message, "error");
   }
@@ -260,29 +268,64 @@ const shelfQuery = (shelf, more = {}) => ({
   ...more
 });
 
-async function moreArticles(shelf) {
-  if (!shelf.next || shelf.busy || isSchedule(shelf)) return;
+function takeArticles(shelf, { articles, next, last, older, whole, since, trouble = "" }) {
+  shelf.items.push(...articles);
+  shelf.rounds = articles.length ? 0 : shelf.rounds + 1;
+  Object.assign(shelf, { next, last, older, whole, since, trouble });
+}
+
+/* When the end of the list comes near.  What this computer does not have is read from the
+   official site, so that no blog is missing in between and the first one can be reached. */
+async function moreArticles(shelf, wanted = false) {
+  const list = shelfList(shelf);
+  const near = list.clientHeight && list.scrollHeight - list.scrollTop - list.clientHeight < 600;
+  if (shelf.busy || isSchedule(shelf) || (!wanted && !near) || (!shelf.next && !shelf.older)) return;
+  if (!shelf.next && !wanted && (shelf.trouble || shelf.rounds >= MOST_ROUNDS || (!shelf.items.length && !site.overview?.enabled))) return;
   shelf.busy = true;
   const { asked } = shelf;
+  let again = false;
   try {
-    const data = await localApi(siteUrl("articles", shelfQuery(shelf, { before: shelf.next })));
+    const reading = shelf.next ? localApi(siteUrl("articles", shelfQuery(shelf, { before: shelf.next }))) : post("/api/site/older", {
+      source: siteSource("blog"), limit: SITE_PAGE, before: shelf.last,
+      ...(shelf.choice === MINE ? { mine: true } : { member: shelf.choice })
+    });
+    drawEnd(shelf);
+    const data = await reading;
     if (asked !== shelf.asked || shelf !== site[shelf.kind]) return;
-    shelf.items.push(...data.articles);
-    shelf.next = data.next;
-    shelfList(shelf).append(...data.articles.map((article) => articleNode(shelf, article)), ...endOfShelf(shelf));
+    if (wanted) shelf.rounds = 0;
+    ({ again } = data);
+    takeArticles(shelf, data);
+    list.querySelector(".empty-note")?.remove();
+    list.append(...data.articles.map((article) => articleNode(shelf, article)));
   } catch (error) {
-    toast(error.message, "error");
+    if (asked === shelf.asked) shelf.trouble = error.message;
   } finally {
-    if (asked === shelf.asked) shelf.busy = false;
+    if (asked === shelf.asked) {
+      shelf.busy = false;
+      drawEnd(shelf);
+    }
   }
+  if (asked !== shelf.asked) return;
+  if (again) await loadShelf(shelf, true);
+  else if (!shelf.trouble) await moreArticles(shelf);
+}
+
+function drawEnd(shelf) {
+  const list = shelfList(shelf);
+  list.querySelectorAll(".shelf-end").forEach((end) => end.remove());
+  if (!shelf.items.length && !shelf.busy) {
+    if (!list.querySelector(".empty-note")) list.append(emptyShelf(shelf));
+    if (!shelf.older || !site.overview?.enabled) return;
+  }
+  list.append(...endOfShelf(shelf));
 }
 
 function drawArticles(shelf) {
   const list = shelfList(shelf);
   if (isSchedule(shelf)) return;
   const place = list.scrollTop;
-  list.replaceChildren(...(shelf.items.length
-    ? shelf.items.map((article) => articleNode(shelf, article)) : [emptyShelf(shelf)]), ...endOfShelf(shelf));
+  list.replaceChildren(...shelf.items.map((article) => articleNode(shelf, article)));
+  drawEnd(shelf);
   list.scrollTop = place;
   drawFront(shelf);
 }
@@ -375,6 +418,7 @@ async function checkSite() {
 /* ---------- one article ---------- */
 
 function closeArticle(shelf) {
+  void finishWriting();
   shelf.article = null;
   shelf.opening = (shelf.opening || 0) + 1; /* one that is still on its way does not open any more */
   noteWay();
@@ -393,7 +437,28 @@ function visitArticle(article) {
   void openArticle(article.entry_id, article.kind);
 }
 
+/* How translated articles are read, as it was chosen the last time. */
+const ARTICLE_LANGUAGES = { both: "双语", translation: "译文", original: "原文" };
+const articleLanguage = () => {
+  const chosen = localStorage.getItem(ARTICLE_LANGUAGE_STORAGE);
+  return chosen in ARTICLE_LANGUAGES ? chosen : "translation";
+};
+
+function readArticleIn(shelf, language) {
+  localStorage.setItem(ARTICLE_LANGUAGE_STORAGE, language);
+  const box = shelfReader(shelf).querySelector(".scroll");
+  const top = box.getBoundingClientRect().top;
+  /* The line that is read stays where it is. */
+  const line = box.scrollTop > 120 && [...box.querySelectorAll("[data-row]")].find((item) => item.getBoundingClientRect().bottom > top + 8);
+  const above = line && line.getBoundingClientRect().top;
+  shelf.language = language;
+  drawArticle(shelf);
+  const after = line && shelfReader(shelf).querySelector(`[data-row="${line.dataset.row}"]`);
+  if (after) shelfReader(shelf).querySelector(".scroll").scrollTop += after.getBoundingClientRect().top - above;
+}
+
 async function openArticle(entryId, kind) {
+  await finishWriting();
   const shelf = site[kind];
   const asked = shelf.opening = (shelf.opening || 0) + 1;
   markOpen(shelf, entryId);
@@ -403,7 +468,7 @@ async function openArticle(entryId, kind) {
     if (asked !== shelf.opening || shelf !== site[kind]) return;
     shelf.article = article;
     noteWay();
-    shelf.language = article.translation ? "translation" : "original";
+    shelf.language = article.translation ? articleLanguage() : "original";
     keepCard(article);
     drawArticle(shelf);
     shelfReader(shelf).querySelector(".scroll").scrollTop = 0;
@@ -446,6 +511,7 @@ async function changeArticle(article, values, path = "/api/site/change") {
   keepCard(changed);
   if (shelf.article?.entry_id === article.entry_id) {
     shelf.article = changed;
+    if (writing.shelf === shelf) return changed; /* what is being written stays */
     const box = shelfReader(shelf).querySelector(".scroll");
     const place = box?.scrollTop || 0;
     drawArticle(shelf);
@@ -470,18 +536,19 @@ async function loveArticle(article) {
 }
 
 async function translateArticle(article, button) {
+  if (article.edited && !await appConfirm("重新翻译会换掉改过的译文。")) return;
   if (button) {
     button.disabled = true;
     button.lastChild.textContent = "正在翻译…";
   } else toast("正在重新翻译…");
   const shelf = site[article.kind];
   try {
-    if (shelf.article?.entry_id === article.entry_id) shelf.language = "translation";
+    if (shelf.article?.entry_id === article.entry_id) shelf.language = articleLanguage();
     await changeArticle(article, button ? {} : { again: true }, "/api/site/translate");
     if (!button) toast("换成了新的译文");
   } catch (error) {
     if (shelf.article?.entry_id === article.entry_id) {
-      shelf.language = article.translation ? "translation" : "original";
+      shelf.language = article.translation ? articleLanguage() : "original";
       drawArticle(shelf);
     }
     toast(error.message, "error", /API Key/.test(error.message) ? { label: "去填写", run: () => goTo("settings", "translate") } : null);
@@ -499,7 +566,7 @@ async function keepArticle(article, size) {
 }
 
 /* For the menu of an open article and of the lists. */
-function articleMenu(article) {
+function articleMenu(article, row = "") {
   const member = article.kind === "blog" && memberCalled(article.member_name, article.service);
   const details = article.body !== undefined;
   const more = [
@@ -518,7 +585,12 @@ function articleMenu(article) {
     article.link && { label: "在官网打开", run: () => openOutside(article.link) },
     article.kind === "blog" && { label: "做成长图", run: () => toStudio(article) },
     article.kind === "blog" && article.pictures > 0 && { label: `照片打包成 ZIP（${article.pictures} 张原图）`, run: () => void packArticle(article) },
+    details && article.body && {
+      label: row ? (article.translation ? "改这句译文" : "写这句的译文") : article.translation ? "改译文" : "自己写译文",
+      run: () => writeArticle(site[article.kind], row)
+    },
     details && article.translation && { label: "重新翻译", run: () => void translateArticle(article) },
+    details && article.edited && { label: article.had_translation ? "恢复自动译文" : "删掉自己写的译文", run: () => void unwriteArticle(article) },
     "-", more.some((item) => item && item !== "-") && { label: "更多", more }
   ];
 }
@@ -527,7 +599,20 @@ function articleMenu(article) {
 function toStudio(article) {
   site.forStudio = article.entry_id;
   goTo("studio", "blog");
-  void $("blogStudioFrame").contentWindow.openWanted?.();
+}
+
+function articleWaits() {
+  return Boolean(site.forStudio);
+}
+
+/* The words of an article were changed there. */
+function articleWritten(article) {
+  const shelf = site[article.kind];
+  keepCard(article);
+  if (shelf.article?.entry_id !== article.entry_id || writing.shelf === shelf) return;
+  shelf.article = article;
+  shelf.language = article.translation ? articleLanguage() : "original";
+  drawArticle(shelf);
 }
 
 function articleForStudio() {
@@ -556,29 +641,43 @@ function openBlogOf(name, world = app.world) {
 const withLinks = (text) => text.split(/(https?:\/\/[^\s、。，）)」』】〉>]+)/).map((part, index) =>
   (index % 2 ? h("a", { href: part, target: "_blank", rel: "noopener" }, part) : part));
 
-/* The body in one language, with the pictures where they belong. */
+const articlePhotos = (article) => Object.entries(article.images).map(([number, url]) => ({
+  type: "photo", article: article.entry_id, number: Number(number), id: `${article.entry_id}-${number}`,
+  service_id: article.service, group_id: 0, author: article.member_name, text: articleTitle(article),
+  file_url: url, favorite: article.favorite, published_at: article.published_at
+}));
+
+/* The body line by line, with the pictures where they belong.  The empty lines are where
+   the author has left them, as on the official site.  "both" has each line in Japanese
+   with its translation below it. */
 function articleBody(article, language) {
-  const japanese = language === "original";
-  const text = japanese ? article.body : article.translation;
-  const photos = Object.entries(article.images).map(([number, url]) => ({
-    type: "photo", article: article.entry_id, number: Number(number), id: `${article.entry_id}-${number}`,
-    service_id: article.service, group_id: 0, author: article.member_name, text: articleTitle(article),
-    file_url: url, favorite: article.favorite, published_at: article.published_at
-  }));
-  const parts = text.split(/\[IMAGE_(\d+)\]/).flatMap((part, index) => {
-    if (index % 2) {
-      const position = photos.findIndex((photo) => photo.number === Number(part));
-      return [position < 0 ? h("span") : blogPhoto(photos, position)];
+  const photos = articlePhotos(article);
+  const body = h("div", { class: `blog-body ${language}` });
+  let paragraph = null;
+  let gap = 0;
+  const add = (node) => {
+    node.style.setProperty("--gap", body.firstChild ? gap : 0);
+    body.append(node);
+    gap = 0;
+  };
+  article.rows.forEach((row, index) => {
+    gap = Math.max(gap, row.gap);
+    if (row.photo) {
+      const position = photos.findIndex((photo) => photo.number === row.photo);
+      if (position >= 0) add(blogPhoto(photos, position));
+      paragraph = null;
+    } else if (language === "both") {
+      add(h("div", { class: "blog-pair", "data-row": index }, h("p", { lang: "ja" }, withLinks(row.ja)),
+        row.zh ? h("p", { lang: "zh-CN" }, withLinks(row.zh)) : null));
+    } else {
+      const text = language === "original" ? row.ja : row.zh;
+      if (!text) return;
+      const line = h("span", { "data-row": index }, withLinks(text));
+      if (paragraph && !gap) { paragraph.append("\n", line); return; }
+      paragraph = h("p", { lang: language === "original" ? "ja" : "zh-CN" }, line);
+      add(paragraph);
     }
-    return part.split(/\n{2,}/).map((item) => item.trim()).filter(Boolean)
-      .map((item) => h("p", { lang: japanese ? "ja" : "zh-CN" }, withLinks(item)));
   });
-  /* The empty lines are where the author has left them, as on the official site. */
-  const body = h("div", { class: "blog-body" }, parts);
-  if (article.gaps.length === parts.length) {
-    body.classList.add("spaced");
-    parts.forEach((part, index) => part.style.setProperty("--gap", index ? article.gaps[index] : 0));
-  }
   return body;
 }
 
@@ -610,15 +709,15 @@ function drawArticle(shelf) {
   reader.classList.add("open");
   const japanese = shelf.language === "original";
   const mode = h("div", { class: "segmented", role: "group", "aria-label": "显示的语言" },
-    [["translation", "译文"], ["original", "原文"]].map(([language, label]) => h("button", {
-      type: "button", "aria-pressed": String(shelf.language === language),
-      onclick: () => { shelf.language = language; drawArticle(shelf); }
+    Object.entries(ARTICLE_LANGUAGES).map(([language, label]) => h("button", {
+      type: "button", "aria-pressed": String(shelf.language === language), onclick: () => readArticleIn(shelf, language)
     }, label)));
   const heart = h("button", { type: "button", class: "icon-button heart-button", "aria-label": "收藏", onclick: () => void loveArticle(article) }, icon("heart"));
   drawHeart(heart, article.favorite);
   const place = reader.querySelector(".scroll")?.scrollTop || 0;
-  const title = h("h1", { class: "blog-title", lang: !japanese && article.title_zh ? "zh-CN" : "ja" },
-    (!japanese && article.title_zh) || article.title || "无题");
+  const translated = !japanese && article.title_zh;
+  const title = h("h1", { class: "blog-title", lang: translated ? "zh-CN" : "ja" }, translated || article.title || "无题",
+    shelf.language === "both" && translated && article.title !== translated ? h("small", { lang: "ja" }, article.title) : null);
   const content = article.body
     ? articleBody(article, shelf.language)
     : h("div", { class: "empty-note" }, "RSS 里没有这篇的正文，可以在官网看。");
@@ -628,12 +727,15 @@ function drawArticle(shelf) {
       article.body && (!article.translation || article.outdated) ? h("button", {
         type: "button", class: "btn secondary", onclick: (event) => void translateArticle(article, event.currentTarget)
       }, icon("translate"), article.translation ? "原文改过了，重新翻译" : "翻译成中文") : null,
+      article.body ? h("button", {
+        type: "button", class: "btn secondary write", title: article.translation ? "改译文" : "自己写译文", onclick: () => writeArticle(shelf)
+      }, icon("pen"), "编辑") : null,
       h("span", { class: "reader-gap" }),
       isBlog && article.body ? h("button", {
-        type: "button", class: "icon-button", title: "做成长图", "aria-label": "做成长图", onclick: () => toStudio(article)
-      }, icon("studio")) : null,
+        type: "button", class: "btn secondary roomy", title: "做成长图", "aria-label": "做成长图", onclick: () => toStudio(article)
+      }, icon("photo"), "长图") : null,
       heart,
-      article.link ? h("a", { class: "btn secondary icon", href: article.link, target: "_blank", rel: "noopener" }, "在官网打开") : null,
+      article.link ? h("a", { class: "btn secondary icon roomy", href: article.link, target: "_blank", rel: "noopener" }, "在官网打开") : null,
       h("button", {
         type: "button", class: "icon-button", title: "更多", "aria-label": "更多",
         onclick: (event) => menuBelow(event.currentTarget, articleMenu(article))
@@ -889,7 +991,8 @@ function connectSite() {
     $(`${kind}More`).addEventListener("click", (event) => menuBelow(event.currentTarget, shelfMenu(site[kind])));
     const list = shelfList(site[kind]);
     list.addEventListener("scroll", () => {
-      if (list.scrollHeight - list.scrollTop - list.clientHeight < 600) void moreArticles(site[kind]);
+      void moreArticles(site[kind]);
+      if (site[kind].stale && list.scrollTop < 40) void loadShelf(site[kind], true);
     }, { passive: true });
   }
   $("newsView").addEventListener("click", (event) => {

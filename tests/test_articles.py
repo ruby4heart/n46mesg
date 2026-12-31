@@ -200,12 +200,13 @@ class CheckTests(ArticleCase):
         self.feeds["nogizaka:blog"] = [article(1, text="一\u00a0二")]
         self.check()
         self.manager.translate("blog-1")
-        self.assertEqual(self.manager.detail("blog-1")["gaps"], [])
+        self.assertEqual([row["gap"] for row in self.manager.detail("blog-1")["rows"]], [0])
         blocks = [{"type": "text", "text": "一", "gap": 0}, {"type": "text", "text": "二", "gap": 4}]
         self.feeds["nogizaka:blog"] = [article(1, text="一\n\n二") | {"contentBlocks": blocks}]
         self.check()
         found = self.manager.detail("blog-1")
-        self.assertEqual((found["gaps"], found["outdated"], found["title_zh"]), ([0, 4], False, "中文标题"))
+        self.assertEqual([row["gap"] for row in found["rows"]], [0, 4])
+        self.assertEqual((found["outdated"], found["title_zh"]), (False, "中文标题"))
 
     def test_a_changed_article_can_be_translated_again(self):
         self.feeds["nogizaka:blog"] = [article(1)]
@@ -238,6 +239,76 @@ class CheckTests(ArticleCase):
         self.assertEqual(self.manager.detail("blog-1")["title_zh"], "中文标题")  # the old one is still there
         self.manager.translate("blog-1", again=True)
         self.assertEqual(self.manager.detail("blog-1")["title_zh"], "新")
+
+
+class EditingTests(ArticleCase):
+    TEXT = "こんにちは\n\n今日は雨です\n寒いね\n\n[IMAGE_1]\n\nまたね"
+
+    def setUp(self):
+        super().setUp()
+        self.feeds["nogizaka:blog"] = [article(1, text=self.TEXT) | {"images": [{"url": "https://img.example.test/1/0.jpg"}]}]
+        self.check()
+        self.manager.store.set_translation("blog-1", {
+            "titleZh": "标题", "bodyZh": "大家好\n\n今天下雨\n好冷\n\n[IMAGE_1]\n\n下次见", "of": self.shown()["version"],
+        })
+
+    def shown(self):
+        return self.manager.detail("blog-1")
+
+    def edit(self, lines, title="标题"):
+        self.manager.edit("blog-1", {"lines": lines, "title": title, "of": self.shown()["version"]})
+        return self.shown()
+
+    def test_line_by_line(self):
+        self.assertEqual(self.shown()["rows"], [
+            {"ja": "こんにちは", "zh": "大家好", "gap": 0},
+            {"ja": "今日は雨です", "zh": "今天下雨", "gap": 1}, {"ja": "寒いね", "zh": "好冷", "gap": 0},
+            {"photo": 1, "gap": 1}, {"ja": "またね", "zh": "下次见", "gap": 1},
+        ])
+        self.assertEqual(self.manager.for_studio("blog-1")["rows"], self.shown()["rows"])
+
+    def test_the_words_of_the_user_are_used_everywhere(self):
+        found = self.edit(["大家好呀", "今天下雨呢", "", "下次见\n\n拜拜～"], " 新 标题 ")
+        self.assertEqual(found["translation"], "大家好呀\n\n今天下雨呢\n\n[IMAGE_1]\n\n下次见\n拜拜～")
+        self.assertEqual((found["title_zh"], found["edited"], found["outdated"]), ("新 标题", True, False))
+        self.assertEqual([row.get("zh") for row in found["rows"]], ["大家好呀", "今天下雨呢", "", None, "下次见\n拜拜～"])
+        self.assertEqual(self.manager.for_studio("blog-1")["translation"]["titleZh"], "新 标题")
+        self.assertEqual(len(self.manager.page("nogizaka:blog", query="拜拜")["articles"]), 1)
+        self.manager.translate("blog-1")  # is there already
+        self.assertEqual(self.shown()["title_zh"], "新 标题")
+
+    def test_words_of_the_user_are_not_corrected(self):
+        self.assertEqual(self.edit(["大家好", "站在C位", "好冷", "下次见"])["rows"][1]["zh"], "站在C位")
+
+    def test_the_automatic_translation_can_come_back(self):
+        before = self.shown()
+        self.edit(["一", "二", "三", "四"])
+        self.assertTrue(self.edit(["一", "二", "三", "五"])["had_translation"])
+        self.manager.edit("blog-1", None)
+        self.assertEqual(self.shown(), before)
+
+    def test_nothing_was_changed(self):
+        before = self.shown()
+        self.assertEqual(self.edit([row["zh"] for row in before["rows"] if "zh" in row]), before)
+
+    def test_without_a_translation_it_can_be_written_by_hand(self):
+        self.manager.store.set_translation("blog-1", {})
+        self.assertEqual([row.get("zh") for row in self.shown()["rows"]], ["", "", "", None, ""])
+        found = self.edit(["", "今天下雨", "", ""], "")
+        self.assertEqual((found["translation"], found["had_translation"]), ("今天下雨\n\n[IMAGE_1]", False))
+        self.manager.edit("blog-1", None)
+        self.assertEqual((self.shown()["translation"], self.shown()["edited"]), ("", False))
+
+    def test_an_article_that_was_changed_in_the_meantime(self):
+        old = self.shown()["version"]
+        self.edit(["一", "二", "三", "四"])
+        self.feeds["nogizaka:blog"] = [article(1, text=self.TEXT + "\n追記です")]
+        self.check()
+        with self.assertRaisesRegex(BlogRssError, "重新打开"):
+            self.manager.edit("blog-1", {"lines": ["", "", "", ""], "title": "", "of": old})
+        found = self.shown()
+        self.assertEqual([row["zh"] for row in found["rows"] if "zh" in row], ["一", "二", "三", "四", ""])
+        self.assertTrue(found["outdated"])
 
 
 class PictureTests(ArticleCase):

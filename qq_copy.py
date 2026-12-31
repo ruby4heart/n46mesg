@@ -311,14 +311,14 @@ class QqCopy:
             " ORDER BY published_at, rowid", (source, f"{period}%"),
         )
         for row in rows:
-            entry, translation = _json(row["entry_json"]), _json(row["translation_json"])
+            entry, translation = _json(row["entry_json"]), wording.good_translation(_json(row["translation_json"]))
             name = stable_entry_id(row["article_key"])  # what the plugin will call it
             yield {
                 "id": row["entry_id"], "also": name if name != row["entry_id"] else "", "number": row["number"],
                 "published_at": row["published_at"], "member_name": row["member_name"],
-                "title": row["title"], "title_zh": wording.RULES.proper(str(translation.get("titleZh") or "")),
+                "title": row["title"], "title_zh": str(translation.get("titleZh") or ""),
                 "category_name": CATEGORY_NAMES.get(row["category"], ""),
-                "body": entry_text(entry), "translation": wording.RULES.proper(str(translation.get("bodyZh") or "")),
+                "body": entry_text(entry), "translation": str(translation.get("bodyZh") or ""),
                 "pictures": [picture_address(picture) for picture in entry.get("images") or []],
             }
 

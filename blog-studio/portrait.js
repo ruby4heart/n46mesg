@@ -1,6 +1,6 @@
 /* The official photo (公式照) beside a post: the one from the time of the post
-   is taken by itself, and another one can be chosen.  Uses state, els and the
-   drawing helpers of app.js. */
+   is taken by itself, and another one can be chosen.  Uses state and els of app.js,
+   and drawing.js. */
 
 const portraits = {
   of: new Map(), // entry id → { found, choice, own, loading }
@@ -131,7 +131,7 @@ portraits.file.addEventListener("change", async () => {
     reader.onerror = () => resolve("");
     reader.readAsDataURL(file);
   });
-  const usable = address && await loadCanvasImage({ url: address });
+  const usable = address && await loadPhoto(address);
   if (!usable) {
     setStatus("这个文件打不开，请换一张 JPG 或 PNG 图片", true);
     return;
@@ -143,15 +143,12 @@ portraits.file.addEventListener("change", async () => {
 });
 
 /* What the drawing needs: the picture, the name as the site writes it, and its reading. */
-async function portraitForCanvas(post) {
-  const entry = state.entries.find((item) => item.id === post.id);
-  if (!entry) return { name: post.member, kana: "", element: null };
+async function portraitForCanvas(entry, post) {
   if (!portraits.of.get(entry.id)?.found) setStatus("正在找当时的公式照…");
   await findPortrait(entry);
   const source = portraitSource(entry);
-  const loaded = source ? await loadCanvasImage({ url: source }) : null;
   const found = portraits.of.get(entry.id)?.found;
-  return { name: found?.name || post.member, kana: found?.kana || "", element: loaded?.element || null };
+  return { name: found?.name || post.member, kana: found?.kana || "", element: source ? await loadPhoto(source) : null };
 }
 
 /* Fills the frame from the top, where the face is, as both sites do. */

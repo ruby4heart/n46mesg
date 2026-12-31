@@ -601,13 +601,37 @@ class BlogRssUiTests(unittest.TestCase):
         official = (BLOG_STUDIO / "styles.css").read_text(encoding="utf-8")
         for name in ("blog-kicker", "blog-title-row", "blog-title", "blog-date", "blog-share", "blog-body"):
             self.assertIn(f".{name}", official)
+            self.assertRegex(SITE, rf'["`]{name}["` ]')
+
+    def test_nothing_of_a_blog_is_cut_off_in_the_studio(self):
+        """The preview once ended after 840 pixels, and the picture after twelve photos."""
+        styles = (BLOG_STUDIO / "styles.css").read_text(encoding="utf-8")
+        card = styles[styles.index("\n.blog-card {"):]
+        card = card[:card.index("}")]
+        for name in ("max-height", "overflow", " height:"):
+            self.assertNotIn(name, card)
+        app = (BLOG_STUDIO / "app.js").read_text(encoding="utf-8")
+        for page in (app, (BLOG_STUDIO / "drawing.js").read_text(encoding="utf-8")):
+            self.assertIsNone(re.search(r"(images|photos|rows)\.slice\(0, \d", page))
+        self.assertIn('request("/api/site/older"', app)  # the list goes on to the first blog
+        self.assertIn('"/api/site/older"', SITE)
+
+    def test_a_blog_is_shown_line_by_line_and_can_be_changed_in_both_places(self):
+        index = (BLOG_STUDIO / "index.html").read_text(encoding="utf-8")
+        for name in ("双语", "译文", "原文"):
+            self.assertIn(name, index)
             self.assertIn(f'"{name}"', SITE)
+        app = (BLOG_STUDIO / "app.js").read_text(encoding="utf-8")
+        editing = (ROOT / "ui" / "editing.js").read_text(encoding="utf-8")
+        for page in (app, editing):
+            self.assertIn("/api/site/change", page)
+            self.assertIn("contentEditable", page)
 
     def test_integrated_blog_studio_keeps_current_and_batch_png_export(self):
         index = (BLOG_STUDIO / "index.html").read_text(encoding="utf-8")
         app = (BLOG_STUDIO / "app.js").read_text(encoding="utf-8")
         self.assertIn('id="downloadButton"', index)
-        self.assertIn('id="downloadAllButton"', index)
+        self.assertIn('id="pickButton"', index)
         # A member is chosen by name; addresses and keys are folded away.
         self.assertLess(index.index('id="memberChoice"'), index.index("<details"))
         for name in ("rssUrls", "apiKey", "model", "rubySize"):
@@ -625,7 +649,7 @@ class BlogRssUiTests(unittest.TestCase):
         self.assertIn("/api/blog/portraits?", photo)
         self.assertIn("没找到当时的", photo)  # never passed off as the one of that time
         for name in ("乃木坂46", "日向坂46"):
-            self.assertIn(f'<optgroup label="{name}">', index)
+            self.assertIn(f'<optgroup label="{name}"', index)
         self.assertIn('"做成长图"', SITE)
 
     def test_blog_studio_has_secure_key_and_manual_telegram_actions(self):
@@ -639,9 +663,7 @@ class BlogRssUiTests(unittest.TestCase):
         self.assertIn('/api/blog/manual-upload?', app)
         self.assertIn('request("/api/blog/manual-send"', app)
         self.assertNotIn("apiKey: els.apiKey.value", app)
-        compatibility = (BLOG_STUDIO / "cloudflare-patch.js").read_text(encoding="utf-8")
-        self.assertNotIn("apiKey: apiKey.value", compatibility)
-        self.assertNotIn('apiKey.addEventListener("input", save)', compatibility)
+        self.assertNotIn('els.apiKey.addEventListener("input"', app)
 
 
 if __name__ == "__main__":

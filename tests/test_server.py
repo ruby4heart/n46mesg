@@ -346,6 +346,40 @@ class TelegramTests(unittest.TestCase):
         self.assertIn("日文原文\n日本語の本文です。", events[0][1])
         self.assertIn("原文链接\nhttps://example.test/blog/1", events[0][1])
 
+    def test_a_picture_too_long_for_a_photo_goes_as_a_file(self):
+        def page(name, width, height):
+            path = self.test_root / name
+            path.write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + width.to_bytes(4, "big") + height.to_bytes(4, "big"))
+            return path
+
+        short, long = page("short.png", 1440, 1800), page("long.png", 1440, 14000)
+        self.assertTrue(server.fits_telegram_photo(short))
+        self.assertFalse(server.fits_telegram_photo(long))
+        self.assertFalse(server.fits_telegram_photo(page("thin.png", 100, 2100)))
+        with patch.object(server, "TELEGRAM_PHOTO_LIMIT", 10):
+            self.assertFalse(server.fits_telegram_photo(short))
+
+        for pages, method, kind in (([short], "sendPhoto", None), ([long], "sendDocument", None),
+                                    ([short, short], "sendMediaGroup", "photo"), ([short, long], "sendMediaGroup", "document")):
+            asked = []
+
+            def send_api(_token, method, *args, asked=asked, **kwargs):
+                asked.append((method, repr((args, kwargs))))
+                return {"message_id": 1}
+
+            with (
+                self.subTest(pages=[path.name for path in pages]),
+                patch.object(server, "local_telegram_config", return_value={}),
+                patch.object(server, "resolve_telegram_token", return_value=self.bot_token),
+                patch.object(server, "send_telegram_text", return_value=1),
+                patch.object(server, "telegram_api_request", side_effect=send_api),
+            ):
+                server.send_blog_telegram_entry({"member": "a", "title": "b", "contentText": "c"}, pages, "@example_channel")
+                self.assertEqual([name for name, _ in asked], [method])
+                if kind:
+                    self.assertEqual(asked[0][1].count(f'"type": "{kind}"') + asked[0][1].count(f"'type': '{kind}'")
+                                     + asked[0][1].count(f'"type":"{kind}"'), 2)
+
     def test_plaintext_translation_key_is_migrated_to_windows_dpapi(self):
         with tempfile.TemporaryDirectory() as directory:
             config_path = Path(directory) / "config.local.json"
@@ -1204,7 +1238,8 @@ class HttpEndpointTests(unittest.TestCase):
             )
             with urlopen(request, timeout=5) as response:
                 payload = json.loads(response.read())
-        self.assertEqual(payload["posts"], translated)
+        self.assertEqual([{name: post[name] for name in translated[0]} for post in payload["posts"]], translated)
+        self.assertTrue(all(post["rows"] for post in payload["posts"]))
         self.assertNotIn("private-key", json.dumps(payload))
 
     def test_blog_credentials_endpoints_return_status_only(self):

@@ -189,9 +189,15 @@ function showTab(group, name) {
   document.querySelectorAll(`[data-tab-of="${group}"]`).forEach((panel) => {
     panel.hidden = panel.dataset.tab !== name;
   });
-  if (group === "studio" && name === "blog" && !$("blogStudioFrame").src) {
-    $("blogStudioFrame").src = $("blogStudioFrame").dataset.src;
-  }
+  if (group === "studio") lookAtStudio();
+}
+
+/* The page for long pictures is loaded when it is first looked at, and later asks what has changed. */
+function lookAtStudio() {
+  const frame = $("blogStudioFrame");
+  if (frame.closest("[data-tab-of]").hidden) return;
+  if (!frame.src) frame.src = frame.dataset.src;
+  else void frame.contentWindow.openWanted?.();
 }
 
 function goTo(wanted, tab = "") {
@@ -214,6 +220,7 @@ function goTo(wanted, tab = "") {
     drawMemberChoice();
     showTab("memories", place);
   } else if (tab) showTab(page, tab);
+  else if (page === "studio") lookAtStudio();
   shadeButtons();
   showPart(Boolean(INSIDE[wanted] || (tab && page === "settings"))); /* any other page begins with its list */
   if (page === "home") void renderHome();
@@ -1543,7 +1550,10 @@ function describeTarget(target) {
     return article ? articleMenu(article) : [];
   }
   const shelf = target.closest(".page-blog, .page-news")?.dataset.page;
-  if (shelf) return target.closest(".reader.open") ? articleMenu(site[shelf].article) : shelfMenu(site[shelf]);
+  if (shelf) {
+    if (writing.shelf === site[shelf] && target.closest(".reader")) return [];
+    return target.closest(".reader.open") ? articleMenu(site[shelf].article, target.closest("[data-row]")?.dataset.row) : shelfMenu(site[shelf]);
+  }
   /* While a page is being read, what it showed before may still be seen there: that has no menu any more. */
   const sent = target.closest("[data-mail]");
   if (sent && !app.picking) return app.chat?.mail?.some((mail) => String(mail.id) === sent.dataset.mail) ? mailMenu(sent.dataset.mail) : [];

@@ -8,96 +8,121 @@
     <link rel="stylesheet" href="/ui/widgets.css">
     <link rel="stylesheet" href="./styles.css">
   </head>
-  <body spellcheck="false">
+  <body spellcheck="false" data-view="list">
     <main class="app-shell">
-      <aside class="control-panel" aria-label="博客长图">
-        <section class="panel-section">
-          <div class="inline-controls wide-first">
-            <label>
-              成员
-              <select id="memberChoice">
-              <optgroup label="乃木坂46">
-                <option value="">所有成员</option>
-                <option value="36749">伊藤 理々杏</option>
-                <option value="36750">岩本 蓮加</option>
-                <option value="48006">遠藤 さくら</option>
-                <option value="48008">賀喜 遥香</option>
-                <option value="48010">金川 紗耶</option>
-                <option value="48013">柴田 柚菜</option>
-                <option value="48015">田村 真佑</option>
-                <option value="48017">筒井 あやめ</option>
-                <option value="55383">黒見 明香</option>
-                <option value="55385">林 瑠奈</option>
-                <option value="55387">弓木 奈於</option>
-                <option value="55389">井上 和</option>
-                <option value="55390">一ノ瀬 美空</option>
-                <option value="55391">菅原 咲月</option>
-                <option value="55392">小川 彩</option>
-                <option value="55393">冨里 奈央</option>
-                <option value="55394">奥田 いろは</option>
-                <option value="55395">中西 アルノ</option>
-                <option value="55396">五百城 茉央</option>
-                <option value="55397">池田 瑛紗</option>
-                <option value="55400">川﨑 桜</option>
-                <option value="55401">岡本 姫奈</option>
-                <option value="63101">愛宕 心響</option>
-                <option value="63102">大越 ひなの</option>
-                <option value="63103">小津 玲奈</option>
-                <option value="63104">海邉 朱莉</option>
-                <option value="63105">川端 晃菜</option>
-                <option value="63106">鈴木 佑捺</option>
-                <option value="63107">瀬戸口 心月</option>
-                <option value="63108">長嶋 凛桜</option>
-                <option value="63109">増田 三莉音</option>
-                <option value="63110">森平 麗心</option>
-                <option value="63111">矢田 萌華</option>
-              </optgroup>
-              <optgroup label="日向坂46">
-                <option value="hinatazaka">所有成员</option>
-                <option value="hinatazaka/12">金村 美玖</option>
-                <option value="hinatazaka/14">小坂 菜緒</option>
-                <option value="hinatazaka/21">上村 ひなの</option>
-                <option value="hinatazaka/22">髙橋 未来虹</option>
-                <option value="hinatazaka/23">森本 茉莉</option>
-                <option value="hinatazaka/25">石塚 瑶季</option>
-                <option value="hinatazaka/27">小西 夏菜実</option>
-                <option value="hinatazaka/28">清水 理央</option>
-                <option value="hinatazaka/29">正源司 陽子</option>
-                <option value="hinatazaka/30">竹内 希来里</option>
-                <option value="hinatazaka/31">平尾 帆夏</option>
-                <option value="hinatazaka/32">平岡 海月</option>
-                <option value="hinatazaka/33">藤嶌 果歩</option>
-                <option value="hinatazaka/34">宮地 すみれ</option>
-                <option value="hinatazaka/35">山下 葉留花</option>
-                <option value="hinatazaka/36">渡辺 莉奈</option>
-                <option value="hinatazaka/37">大田 美月</option>
-                <option value="hinatazaka/38">大野 愛実</option>
-                <option value="hinatazaka/39">片山 紗希</option>
-                <option value="hinatazaka/40">蔵盛 妃那乃</option>
-                <option value="hinatazaka/41">坂井 新奈</option>
-                <option value="hinatazaka/42">佐藤 優羽</option>
-                <option value="hinatazaka/43">下田 衣珠季</option>
-                <option value="hinatazaka/44">高井 俐香</option>
-                <option value="hinatazaka/45">鶴崎 仁香</option>
-                <option value="hinatazaka/46">松尾 桜</option>
-              </optgroup>
+      <section id="listPane" class="list-pane" aria-label="选一篇博客">
+        <div class="list-head">
+          <div class="list-choice">
+            <select id="memberChoice" aria-label="成员">
+              <optgroup label="乃木坂46" data-service="nogizaka" id="nogizakaMembers"><option value="nogizaka:">乃木坂46 全部</option></optgroup>
+              <optgroup label="日向坂46" data-service="hinatazaka" id="hinatazakaMembers"><option value="hinatazaka:">日向坂46 全部</option></optgroup>
               <option value="own" hidden>自己填的链接</option>
+            </select>
+            <button id="fetchButton" class="tool" type="button" aria-label="看看有没有新的" data-hint="看看有没有新的">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15.8 8.2A6.2 6.2 0 1 0 16 12M16 4.5v4h-4"/></svg>
+            </button>
+          </div>
+          <div class="pane-heading">
+            <span id="entryCount">博客</span>
+            <button id="pickButton" class="text-button" type="button" hidden>多选</button>
+          </div>
+        </div>
+        <div id="entryList" class="entry-list" role="listbox" aria-label="博客"></div>
+        <div id="listEnd" class="list-end" role="status"></div>
+      </section>
+
+      <section id="previewPane" class="preview-pane" aria-label="预览">
+        <div class="preview-toolbar">
+          <button id="backButton" class="tool" type="button" aria-label="换一篇"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 4.5-5.5 5.5 5.5 5.5"/></svg></button>
+          <div id="languages" class="segmented" role="group" aria-label="图里的文字" hidden>
+            <button type="button" data-language="both" data-hint="每句日文下面是中文">双语</button>
+            <button type="button" data-language="translation">译文</button>
+            <button type="button" data-language="original">原文</button>
+          </div>
+          <button id="translateButton" class="button" type="button" hidden>翻译</button>
+          <span id="previewNote" class="preview-note" role="status"></span>
+          <button id="bringBack" class="text-button" type="button" hidden></button>
+          <button id="moreButton" class="tool" type="button" aria-label="更多" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10h.01M10 10h.01M15.5 10h.01" class="dots"/></svg></button>
+        </div>
+        <div id="previewSheet" class="preview-sheet">
+          <article id="previewCard" class="blog-card theme-official">
+            <div class="empty-state">
+              <strong>选一篇博客</strong>
+              <span>在这里改好，再存成图片。</span>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <aside class="control-panel" aria-label="图片">
+        <section class="panel-section">
+          <div class="inline-controls">
+            <label>
+              样式
+              <select id="theme">
+                <option value="official">官网</option>
+                <option value="violet">紫色</option>
+                <option value="sakura">樱花</option>
+                <option value="ink">水墨</option>
               </select>
             </label>
             <label>
-              篇数
-              <input id="entryLimit" type="number" min="1" max="10" value="3">
+              形状
+              <select id="imageSize">
+                <option value="long">长图</option>
+                <option value="portrait">竖版</option>
+                <option value="square">方图</option>
+              </select>
             </label>
           </div>
-          <button id="fetchButton" class="button" type="button">重新读取</button>
+          <p class="local-note">一张放不下时自动接着存下一张，不会少字少照片。</p>
+          <div id="portraitRow" class="portrait-row" role="group" aria-labelledby="portraitTitle" hidden>
+            <div class="portrait-title"><b id="portraitTitle">公式照</b><span id="portraitNote" role="status"></span></div>
+            <div id="portraitChoices" class="portrait-choices"></div>
+            <input id="portraitFile" type="file" accept="image/jpeg,image/png,image/webp" aria-label="自己选照片" hidden>
+          </div>
         </section>
-
+        <details class="fold">
+          <summary>文字大小和注音</summary>
+          <div class="panel-section">
+            <label class="range-row">
+              字号 <span id="bodyFontSizeValue" class="slider-value">20</span>
+              <input id="bodyFontSize" type="range" min="16" max="28" step="1" value="20">
+            </label>
+            <label class="range-row">
+              行距 <span id="bodyLineHeightValue" class="slider-value">1.85</span>
+              <input id="bodyLineHeight" type="range" min="1.35" max="2.4" step="0.05" value="1.85">
+            </label>
+            <label class="range-row">
+              段距 <span id="paragraphGapValue" class="slider-value">34</span>
+              <input id="paragraphGap" type="range" min="0" max="72" step="2" value="34">
+            </label>
+            <label>
+              罗马音注音
+              <select id="rubyMode">
+                <option value="auto">显示</option>
+                <option value="off">不显示</option>
+              </select>
+            </label>
+            <label class="range-row">
+              注音大小 <span id="rubySizeValue" class="slider-value">10</span>
+              <input id="rubySize" type="range" min="8" max="16" step="1" value="10">
+            </label>
+            <label class="range-row">
+              注音深浅 <span id="rubyOpacityValue" class="slider-value">0.60</span>
+              <input id="rubyOpacity" type="range" min="0.25" max="1" step="0.05" value="0.60">
+            </label>
+          </div>
+        </details>
         <section class="panel-section">
-          <button id="translateButton" class="button primary" type="button">翻译并排版</button>
-          <div id="apiKeyStatus" class="key-status" role="status">正在检查翻译服务…</div>
-          <details class="fold" id="translationOptions">
-            <summary>翻译选项</summary>
+          <button id="downloadButton" class="button primary" type="button">保存图片</button>
+          <button id="sendTelegramButton" class="button" type="button" data-hint="发到“设置 → 转发”里的 Telegram">发到 Telegram</button>
+          <div id="status" class="status" role="status"></div>
+        </section>
+        <details class="fold" id="translationOptions">
+          <summary>翻译选项</summary>
             <div class="panel-section">
+              <div id="apiKeyStatus" class="key-status" role="status">正在检查翻译服务…</div>
               <div class="inline-controls">
                 <label>
                   译成
@@ -131,124 +156,32 @@
                 长图专用的 API Key
                 <input id="apiKey" type="password" autocomplete="off" placeholder="API Key">
               </label>
-              <p class="local-note">不填就用“设置 → 翻译”里的。填在这里的会加密保存，不会再显示出来。</p>
+              <p class="local-note">不填就用“设置 → 翻译”里的。填在这里的会加密保存，不会再显示出来。改了语言或语气后翻译的，只用在这张图里。</p>
               <div class="button-row">
                 <button id="saveApiKeyButton" class="button" type="button">保存</button>
                 <button id="deleteApiKeyButton" class="button subtle" type="button">删除</button>
               </div>
             </div>
           </details>
-        </section>
-
-        <section class="panel-section">
-          <div class="inline-controls">
-            <label>
-              样式
-              <select id="theme">
-                <option value="official">官网</option>
-                <option value="violet">紫色</option>
-                <option value="sakura">樱花</option>
-                <option value="ink">水墨</option>
-              </select>
-            </label>
-            <label>
-              形状
-              <select id="imageSize">
-                <option value="long">长图</option>
-                <option value="portrait">竖版</option>
-                <option value="square">方图</option>
-              </select>
-            </label>
-          </div>
-          <div id="portraitRow" class="portrait-row" role="group" aria-labelledby="portraitTitle" hidden>
-            <div class="portrait-title"><b id="portraitTitle">公式照</b><span id="portraitNote" role="status"></span></div>
-            <div id="portraitChoices" class="portrait-choices"></div>
-            <input id="portraitFile" type="file" accept="image/jpeg,image/png,image/webp" aria-label="自己选照片" hidden>
-          </div>
-          <button id="downloadButton" class="button primary" type="button">保存图片</button>
-          <div class="button-row">
-            <button id="downloadAllButton" class="button" type="button">全部保存</button>
-            <button id="sendTelegramButton" class="button" type="button" data-hint="发到“设置 → 转发”里的 Telegram">发到 Telegram</button>
-          </div>
-        </section>
-
-        <details class="fold">
-          <summary>文字大小和注音</summary>
-          <div class="panel-section">
-            <label class="range-row">
-              字号 <span id="bodyFontSizeValue" class="slider-value">20</span>
-              <input id="bodyFontSize" type="range" min="16" max="28" step="1" value="20">
-            </label>
-            <label class="range-row">
-              行距 <span id="bodyLineHeightValue" class="slider-value">1.85</span>
-              <input id="bodyLineHeight" type="range" min="1.35" max="2.4" step="0.05" value="1.85">
-            </label>
-            <label class="range-row">
-              段距 <span id="paragraphGapValue" class="slider-value">34</span>
-              <input id="paragraphGap" type="range" min="0" max="72" step="2" value="34">
-            </label>
-            <label>
-              罗马音注音
-              <select id="rubyMode">
-                <option value="auto">显示</option>
-                <option value="off">不显示</option>
-              </select>
-            </label>
-            <label class="range-row">
-              注音大小 <span id="rubySizeValue" class="slider-value">10</span>
-              <input id="rubySize" type="range" min="8" max="16" step="1" value="10">
-            </label>
-            <label class="range-row">
-              注音深浅 <span id="rubyOpacityValue" class="slider-value">0.60</span>
-              <input id="rubyOpacity" type="range" min="0.25" max="1" step="0.05" value="0.60">
-            </label>
-          </div>
-        </details>
-
         <details class="fold" id="linkOptions">
           <summary>自己填 RSS 链接</summary>
           <div class="panel-section">
             <textarea id="rssUrls" spellcheck="false" rows="3" aria-label="RSS 链接" placeholder="每行一个链接">https://rsshub.yuk15n0w.asia/nogizaka46/blog</textarea>
-            <button id="clearLocalButton" class="button subtle" type="button">恢复默认</button>
+            <div class="button-row">
+              <button id="readLinksButton" class="button" type="button">读取</button>
+              <button id="clearLocalButton" class="button subtle" type="button">恢复默认</button>
+            </div>
           </div>
         </details>
-
-        <div id="status" class="status" role="status"></div>
       </aside>
-
-      <section class="workspace">
-        <div class="list-pane" aria-label="文章列表">
-          <div class="pane-heading">
-            <span>文章</span>
-            <strong id="entryCount">0</strong>
-          </div>
-          <div id="feedChips" class="feed-chips"></div>
-          <div id="entryList" class="entry-list"></div>
-        </div>
-
-        <section class="preview-pane" aria-label="排版预览">
-          <div class="preview-toolbar">
-            <div>
-              <span class="eyebrow">预览</span>
-              <h2 id="previewTitle">还没有文章</h2>
-            </div>
-            <a id="sourceLink" href="#" target="_blank" rel="noreferrer">原文</a>
-          </div>
-          <article id="previewCard" class="blog-card theme-official">
-            <div class="empty-state">
-              <strong>选一位成员</strong>
-              <span>读到的博客会显示在这里，可以翻译，再保存成图片。</span>
-            </div>
-          </article>
-        </section>
-      </section>
     </main>
 
     <script src="/ui/widgets.js"></script>
     <script>connectMenus(); leaveBrowserBehind();</script>
     <script>if (parent.countWork) window.fetch = parent.countWork(window.fetch.bind(window));</script>
+    <script src="./looks.js" defer></script>
+    <script src="./drawing.js" defer></script>
     <script src="./portrait.js" defer></script>
     <script src="./app.js" defer></script>
-    <script src="./cloudflare-patch.js" defer></script>
   </body>
 </html>
