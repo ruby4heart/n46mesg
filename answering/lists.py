@@ -89,8 +89,9 @@ def read(answer: Any) -> Lists:
     if answer["format"] > FORMAT:
         raise NotALists("词库服务器比这个软件新，请先更新软件")
     version = answer.get("version")
-    if not isinstance(version, int) or version < 1:
+    if not isinstance(version, int) or not 1 <= version < 10**9:
         raise NotALists("词库没有版本号")
+    text(answer.get("updated", ""), "词库的日期", needed=False)
     glossary, people = _glossary(answer.get("glossary")), _people(answer.get("people"))
     mine = built_in()
     if glossary["edition"] < mine.edition:

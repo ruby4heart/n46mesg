@@ -352,11 +352,39 @@ class OnlineTests(DoorCase):
         for typed, address in {
             "": "", " 1.2.3.4 ": "http://1.2.3.4:5248", "1.2.3.4:80": "http://1.2.3.4:80", "words.example.com/": "http://words.example.com:5248",
             "https://words.example.com": "https://words.example.com", "http://1.2.3.4:5248/words.json": "http://1.2.3.4:5248", "https://a.example/w/": "https://a.example/w",
+            "词库.example": "http://xn--dxtr02h.example:5248", "https://a.example/词库": "https://a.example/%E8%AF%8D%E5%BA%93", "[::1]:80": "http://[::1]:80",
         }.items():
             self.assertEqual(online.where(typed), address)
-        for wrong in ("ftp://a", "a b", "http://user:word@host", "http://host:port", "https://"):
+        for wrong in ("ftp://a", "a b", "http://user:word@host", "http://host:port", "https://", "http://a..b", "a" * 80 + ".com"):
             with self.assertRaises(DownloadError):
                 online.where(wrong)
+
+    def test_whatever_a_server_says(self):
+        """The last lists stay, there is a reason to read, and it goes on asking."""
+        self.online.check()
+        glossary, members = lists.files()
+        good = {"format": 1, "version": 3, "updated": "", "glossary": glossary, "people": members, "changes": {}}
+        whole = json.dumps(good).encode()
+        for said in (b"[" * 200_000, whole[:-1] + b',"x":' + b'{"a":' * 100_000 + b"1" + b"}" * 100_001, b"\xff\xfe", b"null", whole.replace(b'"version": 3', b'"version": ' + b"9" * 4000),
+                     json.dumps(good | {"updated": [1]}).encode(), json.dumps(good | {"updated": "\ud800"}).encode(), json.dumps(good | {"people": [{"name": 5}]}).encode()):
+            with self.subTest(said[:40]), patch.object(online, "unpacked", return_value=said), self.assertRaises(DownloadError):
+                self.online.known.pop("etag", None)
+                self.online.check()
+            self.assertTrue(self.online.status()["trouble"])
+            self.assertEqual(lists.now().version, 1)
+        with patch.object(online, "unpacked", return_value=json.dumps(good | {"other": "\ud800"}).encode()):  # nobody looks at that
+            self.assertTrue(self.online.check())
+        self.online.load()
+        self.assertEqual(lists.now().version, 3)
+
+    def test_nothing_ends_the_asking(self):
+        asked = threading.Semaphore(0)
+        with patch.object(online, "FIRST", 0), patch.object(online, "AFTER_TROUBLE", 0.01), patch("builtins.print"), \
+                patch.object(self.online, "check", side_effect=lambda: asked.release() or 1 / 0):
+            self.online.start()
+            self.assertTrue(asked.acquire(timeout=5) and asked.acquire(timeout=5))
+            self.online.stop()
+            self.online.thread.join(5)
 
     def test_the_newest_ones_are_fetched(self):
         self.book.change({"do": "word", "ja": "別の", "zh": "别的"})

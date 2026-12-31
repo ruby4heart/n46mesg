@@ -201,7 +201,7 @@ class Owner(Visitor):
             body = json.loads(self.rfile.read(int(length)))
             if not isinstance(body, dict):
                 raise ValueError
-        except ValueError:
+        except (ValueError, RecursionError):
             self._say(HTTPStatus.BAD_REQUEST, {"error": "请求无效"})
             return
         try:

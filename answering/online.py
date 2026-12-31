@@ -16,7 +16,7 @@ from http.client import HTTPException
 from pathlib import Path
 from typing import Any, Callable
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
 from . import lists
@@ -40,13 +40,19 @@ def where(typed: Any) -> str:
     try:
         parts = urlsplit(f"http://{address}" if plain else address)
         port, host = parts.port, parts.hostname
+        if host and not host.isascii():  # a name in another script, the way it is asked for
+            host = host.encode("idna").decode("ascii")
+            parts = parts._replace(netloc=f"{host}:{port}" if port else host)
+        elif host and ":" not in host:
+            host.encode("idna")  # raises if a part of the name is missing or too long
     except ValueError:
         raise DownloadError("这个地址写得不对") from None
     if parts.scheme not in {"http", "https"} or not host or parts.username or any(letter.isspace() for letter in address):
         raise DownloadError("地址像这样：123.45.67.89 或 https://words.example.com")
     if plain and not port:
         parts = parts._replace(netloc=f"{parts.netloc.rstrip(':')}:{PORT}")
-    return parts._replace(path=parts.path.removesuffix(f"/{FILE}").rstrip("/"), query="", fragment="").geturl()
+    path = quote(parts.path.removesuffix(f"/{FILE}").rstrip("/"), safe="/%~")
+    return parts._replace(path=path, query="", fragment="").geturl()
 
 
 class OnlineWords:
@@ -70,7 +76,7 @@ class OnlineWords:
             try:
                 known = json.loads(self.path.read_text(encoding="utf-8"))
                 self.known = known if isinstance(known, dict) else {}
-            except (OSError, ValueError):
+            except (OSError, ValueError, RecursionError):
                 self.known = {}
             self._use()
 
@@ -86,7 +92,7 @@ class OnlineWords:
     def _keep(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         part = self.path.with_suffix(".part")
-        part.write_text(json.dumps(self.known, ensure_ascii=False), encoding="utf-8")
+        part.write_text(json.dumps(self.known), encoding="utf-8")  # plain letters: there may be broken ones in it
         for left in range(5, -1, -1):
             try:
                 os.replace(part, self.path)
@@ -186,7 +192,7 @@ class OnlineWords:
             raise lists.NotALists("这个地址上不是词库服务器" if exc.code < 500 else f"词库服务器出了问题（{exc.code}）") from exc
         try:
             return json.loads(data), etag
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise lists.NotALists("这个地址上不是词库服务器") from exc
 
     # -- by itself ---------------------------------------------------------------
@@ -213,4 +219,7 @@ class OnlineWords:
                 self.check()
                 wait = EVERY * random.uniform(0.9, 1.1)  # so that not everybody asks in the same moment
             except (DownloadError, OSError):
+                wait = AFTER_TROUBLE
+            except Exception as exc:  # whatever a server says, there is a next time
+                print(f"词库没有更新：{type(exc).__name__}: {exc}")
                 wait = AFTER_TROUBLE
