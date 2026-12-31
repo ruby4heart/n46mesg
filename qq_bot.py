@@ -23,6 +23,7 @@ from typing import Any, Callable
 
 from answering.answers import ask_again
 from answering.basics import COMMAND, DownloadError, is_private, night_end
+from answering.packing import why_not_sent
 from answering.people import concerns
 from qq_menu import OLD_COMMAND
 
@@ -34,6 +35,7 @@ MOST_CHOSEN = 100
 STALE_SECONDS = 24 * 60 * 60
 KEEP_SECONDS = 30 * 24 * 60 * 60
 RETRY_SECONDS = (60, 300, 1800, 7200)
+FILE_TRIES = 2  # each one sends the whole of it
 PERMISSION_RETRY_SECONDS = 30 * 60
 CONNECTED_SECONDS = 60
 MAX_WAIT_SECONDS = 25
@@ -138,6 +140,7 @@ class QqBotQueue:
     def __init__(self, path: Path, clock: Callable[[], float] = time.time) -> None:
         self.path = path
         self.clock = clock
+        self.busy: set[int] = set()  # files that are still being sent, while there is more to do
         self.changed = threading.Condition(threading.RLock())
         self.seen = 0.0
         self.waiting = 0
@@ -287,6 +290,40 @@ class QqBotQueue:
         with self.changed, self._connect() as db:
             return dict(db.execute("SELECT umo, scene FROM chats WHERE state = 'on' ORDER BY umo").fetchall())
 
+    def private_chats(self) -> list[dict[str, Any]]:
+        """Those that may get something which is meant for the user alone."""
+        if not self.path.exists():
+            return []
+        with self.changed, self._connect() as db:
+            rows = db.execute("SELECT umo, label FROM chats WHERE state = 'on' ORDER BY created").fetchall()
+        return [dict(row) for row in rows if is_private(row["umo"])]
+
+    def file_bytes(self, umo: str) -> int | None:
+        """How large a file may be for this chat: 0 for an older plugin, None if its robot is not there."""
+        robot = next((robot for robot in self.plugin.get("robots") or [] if str(robot.get("id")) == umo.partition(":")[0]), None)
+        return None if robot is None else int(robot.get("files") or 0)
+
+    def parcel(self, message: str) -> list[dict[str, Any]]:
+        """The files of the last message whose name begins like this, and how far each of them is."""
+        if not self.path.exists():
+            return []
+        with self.changed, self._connect() as db:
+            rows = db.execute(
+                "SELECT jobs.status, jobs.error, COALESCE(chats.label, '') AS label, COALESCE(chats.problem, '') AS problem"
+                " FROM jobs LEFT JOIN chats USING (umo) WHERE message ="
+                " (SELECT message FROM jobs WHERE substr(message, 1, ?) = ? ORDER BY id DESC LIMIT 1) ORDER BY part",
+                (len(message), message),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def files_on_the_way(self) -> list[str]:
+        if not self.path.exists():
+            return []
+        with self.changed, self._connect() as db:
+            return [row["path"] for row in db.execute(
+                "SELECT path FROM jobs WHERE kind = 'file' AND status IN ('waiting', 'sending')"
+            )]
+
     def has_chats(self) -> bool:
         if not self.path.exists():
             return False
@@ -359,14 +396,14 @@ class QqBotQueue:
 
     def _recover(self, db: sqlite3.Connection) -> None:
         now = self.clock()
-        # The plugin reports each job before it asks for the next one.  If it did
-        # not, it was stopped while sending, and the message may have arrived.
-        if db.execute("SELECT 1 FROM jobs WHERE status = 'sending'").fetchone():
-            db.execute(
-                "UPDATE jobs SET status = 'uncertain', error = ?, updated = ?"
-                " WHERE status = 'sending'",
-                ("发送途中 AstrBot 停止了，不确定是否已经发出", now),
-            )
+        # The plugin reports each job before it asks for the next one, or says that it is still
+        # busy.  If not, it was stopped while sending, and the message may have arrived.
+        for row in db.execute("SELECT id FROM jobs WHERE status = 'sending'").fetchall():
+            if row["id"] not in self.busy:
+                db.execute(
+                    "UPDATE jobs SET status = 'uncertain', error = ?, updated = ? WHERE id = ?",
+                    ("发送途中 AstrBot 停止了，不确定是否已经发出", now, row["id"]),
+                )
         stale = now - STALE_SECONDS
         old = "SELECT 1 FROM jobs WHERE status = 'waiting' AND created < ?"
         if db.execute(old, (stale,)).fetchone():
@@ -387,8 +424,11 @@ class QqBotQueue:
                 " AND (jobs.part = ? OR NOT EXISTS (SELECT 1 FROM jobs AS before WHERE before.umo = jobs.umo"
                 " AND before.message = jobs.message AND before.part BETWEEN 0 AND jobs.part - 1"
                 " AND before.kind = 'text' AND before.status = 'waiting'))"
+                # A file takes minutes, so there is only one at a time, and other things pass it.
+                " AND (jobs.kind != 'file' OR ? AND NOT EXISTS"
+                " (SELECT 1 FROM jobs AS other WHERE other.kind = 'file' AND other.status = 'sending'))"
                 " ORDER BY jobs.id LIMIT 1",
-                (now, now, *robots, MISSING),
+                (now, now, *robots, MISSING, any(robot.get("files") for robot in self.plugin.get("robots") or [])),
             ).fetchone()
             if row is None:
                 return None
@@ -514,13 +554,18 @@ class QqBotQueue:
                 self.errands[number]["result"] = result
                 self.changed.notify_all()
 
-    def received(self, last: Any) -> None:
-        """The plugin names the last job it got; whatever else is on the way never arrived."""
-        if not isinstance(last, int):
-            return  # it has been started since and cannot know
+    def received(self, last: Any, busy: Any = None) -> None:
+        """The plugin names the last job it got, and the files it is still sending.
+
+        Whatever else is on the way never arrived there.
+        """
         with self.changed, self._connect() as db, db:
-            if db.execute("SELECT 1 FROM jobs WHERE status = 'sending' AND id != ?", (last,)).fetchone():
-                db.execute("UPDATE jobs SET status = 'waiting' WHERE status = 'sending' AND id != ?", (last,))
+            self.busy = {number for number in busy or [] if isinstance(number, int)}
+            if not isinstance(last, int):
+                return  # it has been started since and cannot know
+            for row in db.execute("SELECT id FROM jobs WHERE status = 'sending' AND id != ?", (last,)).fetchall():
+                if row["id"] not in self.busy:
+                    db.execute("UPDATE jobs SET status = 'waiting' WHERE id = ?", (row["id"],))
 
     def give_back(self, job_id: int) -> None:
         """The job never reached the plugin."""
@@ -557,7 +602,9 @@ class QqBotQueue:
                 hold, problem = night_end(now), NIGHT_HINT
             else:
                 attempts += 1
-                if attempts > len(RETRY_SECONDS):
+                if job["kind"] == "file" and (attempts >= FILE_TRIES or why_not_sent(error) != error):
+                    status, error, problem = "failed", why_not_sent(error), ""
+                elif attempts > len(RETRY_SECONDS):
                     status = "failed"
                 else:
                     next_try = now + RETRY_SECONDS[attempts - 1]
@@ -570,6 +617,8 @@ class QqBotQueue:
                 "UPDATE chats SET problem = ?, hold_until = ? WHERE umo = ?",
                 (problem, hold, job["umo"]),
             )
+            if job["kind"] == "file":
+                self.changed.notify_all()  # the next one has been waiting for this
             if status == "waiting" and attempts == 2 and 0 < job["part"] < MISSING and job["message"].startswith("article:"):
                 self._tell_what_is_missing(db, job)
 
@@ -588,10 +637,12 @@ class QqBotQueue:
         now = self.clock()
         with self.changed, self._connect() as db, db:
             job = db.execute(
-                "SELECT umo FROM jobs WHERE id = ? AND status != 'sending'", (job_id,)
+                "SELECT umo, kind, path FROM jobs WHERE id = ? AND status != 'sending'", (job_id,)
             ).fetchone()
             if job is None:
                 raise DownloadError("这条记录不存在，或者正在发送")
+            if job["kind"] == "file" and not Path(job["path"]).is_file():
+                raise DownloadError("这个 ZIP 已经不在了，请重新打包再发")
             if not db.execute("SELECT 1 FROM chats WHERE umo = ?", (job["umo"],)).fetchone():
                 raise DownloadError("这个 QQ 会话已经移除")
             db.execute(
@@ -616,7 +667,7 @@ class QqBotQueue:
             records = [
                 dict(row)
                 for row in db.execute(
-                    "SELECT id, umo, member, kind, text, status, error, attempts, updated"
+                    "SELECT id, umo, member, kind, text, path, status, error, attempts, updated"
                     " FROM jobs ORDER BY updated DESC, id DESC LIMIT ?",
                     (limit,),
                 )
@@ -625,7 +676,8 @@ class QqBotQueue:
         labels = {chat["umo"]: chat["label"] for chat in chats}
         for record in records:
             record["label"] = labels.get(record["umo"], "已移除的会话")
-            record["text"] = record["text"][:80]
+            path = record.pop("path")
+            record["text"] = (Path(path).name if record["kind"] == "file" else record["text"])[:80]
         return {
             "connected": self.connected,
             "plugin": self.plugin if self.connected else {},

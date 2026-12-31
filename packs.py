@@ -12,59 +12,23 @@ import threading
 import time
 import zipfile
 from collections.abc import Callable, Iterable
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from answering.basics import file_name, picture_suffix
 from answering.feeds import BlogRssError
-from articles import ORIGINALS, picture_suffix
-from blog_archive import Stopped
-from clipboard import file_name
-from history import JAPAN, japan_day
-from nogizaka_downloader import DownloadError, atomic_write_json, load_json, parse_timestamp
+from answering.packing import Stopped, file_time, gather, heading, picture_path, short_name, span_words
+from articles import ORIGINALS
+from history import japan_day
+from nogizaka_downloader import DownloadError, atomic_write_json, load_json
 
 if TYPE_CHECKING:
     from articles import ArticleManager
 
-PICTURES_AT_ONCE = 3
-HOPELESS = 12  # failures in a row, with nothing that worked before
-PATIENCE = 4.0  # seconds before what failed is tried once more
 SILENCE = 200.0  # seconds after which the page that was drawing must be gone
 LOOKED_AT = 6.0  # seconds since a window has asked how far it is
 KEPT_AFTER_SAVING = 3600.0
 KEPT = 7 * 86400.0
-
-
-def _name(text: str, most: int = 60) -> str:
-    return file_name(text[:most], "")
-
-
-def _moment(published: str) -> tuple[int, int, int, int, int, int]:
-    """When it was published, as the time of the file, in Japan."""
-    try:
-        return tuple(parse_timestamp(published).astimezone(JAPAN).timetuple()[:6])  # type: ignore[return-value]
-    except Exception:  # an argparse error for anything that is no timestamp
-        return tuple(datetime.now(JAPAN).timetuple()[:6])  # type: ignore[return-value]
-
-
-def _heading(row: dict[str, Any], day: str) -> str:
-    """The day and the title of a blog, as a part of a file name."""
-    title = str(row["title"] or "").strip()
-    return " ".join(filter(None, [day, title and _name(title, 40)])) or "博客"
-
-
-def span_words(first: str, last: str) -> str:
-    """A period the way a file is named: "2026-12", "2026", or from day to day."""
-    if not first and last >= "9999":
-        return "全部"
-    if first == last:
-        return first
-    if first.endswith("-01-01") and last == f"{first[:4]}-12-31":
-        return first[:4]
-    if first.endswith("-01") and last == f"{first[:7]}-31":
-        return first[:7]
-    return f"{first or '最早'} 至 {last if last < '9999' else '现在'}"
 
 
 class PackDesk:
@@ -150,7 +114,7 @@ class PackDesk:
                 name, count = f"{stem} ({count}){dot}{suffix}", count + 1
             self.names.add(name.casefold())
             try:
-                self.zip.writestr(zipfile.ZipInfo(name, _moment(published)), data)  # type: ignore[union-attr]
+                self.zip.writestr(zipfile.ZipInfo(name, file_time(published)), data)  # type: ignore[union-attr]
             except OSError as exc:
                 self._drop()
                 self.trouble = "写不进硬盘，请看看剩下的空间还够不够"
@@ -245,7 +209,7 @@ class PackDesk:
         """The picture of a day; the folders depend on what is in the whole file."""
         with self.lock:
             job = self._current(number)
-            folders = [_name(member)] * job["by_member"] + [day[:7]] * job["by_month"]
+            folders = [short_name(member)] * job["by_member"] + [day[:7]] * job["by_month"]
             name = day + (f"_{part:02}" if parts > 1 else "") + suffix
             self.add(number, "/".join([*folders, name]), data, f"{day}T03:00:00Z")
 
@@ -258,7 +222,7 @@ class PackDesk:
         if entry_id:
             row = self.articles().store.get(entry_id)
             who = row["member_name"] or "博客"
-            title = _heading(row, japan_day(row["published_at"]))
+            title = heading(row, japan_day(row["published_at"]))
         else:
             title = f"博客照片 {span_words(first, last)}"
         with self.lock:
@@ -336,47 +300,28 @@ class PackDesk:
         with self.lock:
             job.update(stage="pictures", done=0, total=len(wanted), words="")
         smaller = 0
-        hopeless = threading.Event()
+        shape = {"by_member": by_member, "by_year": len(years) > 1}
 
-        def fetch(item: tuple[dict[str, Any], int]) -> bool:
-            nonlocal smaller
-            pause(0)
-            if hopeless.is_set():
-                return False
+        def fetch(item: tuple[dict[str, Any], int]) -> tuple[bytes, str, bool]:
             row, index = item
-            try:
-                found = manager.picture(row["entry_id"], index, original=True)
-                if isinstance(found, Path):
-                    data, suffix = found.read_bytes(), found.suffix
-                else:
-                    data, suffix = found[0], picture_suffix(found[1], str(manager.pictures_of(row)[index].get("url")))
-            except (BlogRssError, OSError):
-                with self.lock:
-                    job["failed"] += 1
-                    if job["failed"] >= HOPELESS and not job["count"]:
-                        hopeless.set()
-                return False
-            day = japan_day(row["published_at"])
-            folders = [_name(row["member_name"])] * by_member + [day[:4]] * (len(years) > 1)
-            pause(0)
-            self.add(
-                job["id"], "/".join([*folders, f"{_heading(row, day)}_{index + 1:02}{suffix}"]), data, row["published_at"]
-            )
-            with self.lock:
-                smaller += isinstance(found, Path) and not (found.parent.parent / ORIGINALS).is_file()
-                job["done"] += 1
-            return True
+            found = manager.picture(row["entry_id"], index, original=True)
+            if isinstance(found, Path):
+                return found.read_bytes(), found.suffix, not (found.parent.parent / ORIGINALS).is_file()
+            return found[0], picture_suffix(found[1], str(manager.pictures_of(row)[index].get("url"))), False
 
-        for again in (False, True):
-            with ThreadPoolExecutor(PICTURES_AT_ONCE) as pool:
-                results = list(pool.map(fetch, wanted))
-            if hopeless.is_set():
-                raise DownloadError("官网现在读不到照片，请过一会儿再试")
-            wanted = [item for item, worked in zip(wanted, results, strict=True) if not worked]
-            if not wanted or again:
-                break
-            job["failed"] = 0
-            pause(PATIENCE)
+        def keep(item: tuple[dict[str, Any], int], found: tuple[bytes, str, bool]) -> None:
+            nonlocal smaller
+            row, index = item
+            data, suffix, is_small = found
+            self.add(job["id"], picture_path(row, index, suffix, **shape), data, row["published_at"])
+            with self.lock:
+                smaller += is_small
+                job["done"] += 1
+
+        def failed(count: int) -> None:
+            job["failed"] = count
+
+        wanted = gather(wanted, fetch, keep, pause, failed)
         notes = [f"有 {len(wanted)} 张没有取到"] if wanted else []
         if smaller:
             notes.append(f"有 {smaller} 张官网上已经没有原图，放的是电脑上存的小图")

@@ -10,10 +10,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import mimetypes
+import re
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterable
+from urllib.parse import urlparse
 
 
 UTC = timezone.utc
@@ -30,6 +33,21 @@ SHORTER_AGO = (("半年前的今天", 6), ("3 个月前的今天", 3), ("1 个�
 
 class DownloadError(RuntimeError):
     pass
+
+
+# -- files ------------------------------------------------------------------
+
+
+def file_name(wanted: str, suffix: str) -> str:
+    """A name that Windows accepts, without anything that leads elsewhere."""
+    stem = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", wanted).strip(" .")[:80].rstrip(" .")
+    return (stem or "message") + suffix
+
+
+def picture_suffix(content_type: str, url: str) -> str:
+    suffix = mimetypes.guess_extension(content_type) or Path(urlparse(url).path).suffix.lower()
+    suffix = ".jpg" if suffix in {".jpe", ".jpeg"} else suffix
+    return suffix if re.fullmatch(r"\.[a-z0-9]{1,8}", suffix or "") else ".img"
 
 
 # -- time -------------------------------------------------------------------

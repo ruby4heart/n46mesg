@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from answering.feeds import BlogRssError
 from answering.official import LISTS, PAUSE_SECONDS, READERS
+from answering.packing import Stopped
 from history import japan_day
 from answering.basics import plain_name
 from nogizaka_downloader import atomic_write_json, format_timestamp, load_json
@@ -32,10 +33,6 @@ PATIENCE = (4, 15)
 PICTURES_AT_ONCE = 3
 MOST_PAGES = 400
 PICTURES = {"", "small", "original"}
-
-
-class Stopped(Exception):
-    pass
 
 
 class BlogArchive:

@@ -11,7 +11,9 @@ from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
+import packs
 import qq_bot
+import qq_parcels
 import server
 from answering import basics
 from answering.basics import BEIJING, night_end
@@ -30,7 +32,7 @@ def text(value):
     return basics.message_parts(value, None, "text")
 
 
-class QueueTests(unittest.TestCase):
+class QueueCase(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -50,6 +52,8 @@ class QueueTests(unittest.TestCase):
     def record(self):
         return self.queue.status()["records"][0]
 
+
+class QueueTests(QueueCase):
     def test_only_allowed_chats_receive_messages_and_only_once(self):
         self.assertFalse(self.queue.has_chats())
         self.assertEqual(self.queue.request_chat(GROUP, "", "qq_official", "group"), ("pending", True))
@@ -317,6 +321,82 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(basics.split_text("  "), [])
 
 
+ABLE = {"version": "2.3.0", "robots": [{"id": "qqbot", "name": "qq_official", "files": 190_000_000}]}
+
+
+class FileTests(QueueCase):
+    """ZIP files take minutes, and everything else goes on in the meantime."""
+
+    def setUp(self):
+        super().setUp()
+        self.subscribe(PRIVATE)
+        self.zip = self.queue.path.parent / "all.zip"
+        self.zip.write_bytes(b"zip")
+
+    def post(self, count=1, message="pack:1:1"):
+        parts = [{"kind": "file", "text": "", "path": str(self.zip)}] * count
+        self.queue.enqueue(message, "山下 美月", self.now, parts, [PRIVATE])
+
+    def test_only_a_plugin_that_can_send_files_gets_them(self):
+        self.post()
+        self.assertIsNone(self.next())
+        self.assertEqual(self.next(ABLE)["path"], str(self.zip))
+        self.assertEqual((self.queue.file_bytes(PRIVATE), self.queue.file_bytes("other:FriendMessage:1")), (190_000_000, None))
+        self.next()
+        self.assertEqual(self.queue.file_bytes(PRIVATE), 0)
+
+    def test_messages_pass_it_and_there_is_one_at_a_time(self):
+        self.post(2)
+        first = self.next(ABLE)
+        self.send()
+        self.queue.received(first["id"], [first["id"]])
+        words = self.next(ABLE)
+        self.assertEqual(words["kind"], "text")
+        self.queue.finish(words["id"], ok=True)
+        self.queue.received(words["id"], [first["id"]])  # the last one is another, but the file is not lost
+        self.assertIsNone(self.next(ABLE))
+        self.assertEqual([row["status"] for row in self.queue.parcel("pack:1:")], ["sending", "waiting"])
+        self.queue.finish(first["id"], ok=True)
+        self.assertEqual(self.next(ABLE)["kind"], "file")
+        self.assertEqual(self.queue.files_on_the_way(), [str(self.zip)])
+
+    def test_a_plugin_that_was_stopped_in_the_middle(self):
+        self.post()
+        self.next(ABLE)
+        self.queue.received(None, [])
+        self.assertIsNone(self.next(ABLE))
+        self.assertEqual(self.queue.parcel("pack:1:")[0]["status"], "uncertain")
+
+    def test_a_file_that_never_arrived_there_is_given_again(self):
+        self.post()
+        job = self.next(ABLE)
+        self.queue.received(job["id"] - 1, [])
+        self.assertEqual(self.next(ABLE)["id"], job["id"])
+
+    def test_it_is_not_tried_for_ever(self):
+        self.post()
+        job = self.next(ABLE)
+        self.queue.finish(job["id"], ok=False, error="connection lost")
+        self.assertIsNone(self.next(ABLE))
+        self.now += qq_bot.RETRY_SECONDS[0]
+        self.queue.finish(self.next(ABLE)["id"], ok=False, error="connection lost")
+        self.assertEqual(self.record()["status"], "failed")
+        self.assertEqual((self.record()["text"], self.record()["kind"]), ("all.zip", "file"))
+        self.zip.unlink()
+        with self.assertRaisesRegex(DownloadError, "重新打包"):
+            self.queue.retry(job["id"])
+
+    def test_no_more_files_today(self):
+        self.post()
+        self.queue.finish(self.next(ABLE)["id"], ok=False, error="QQ daily file upload quota has been reached (40093002)")
+        self.assertEqual((self.record()["status"], self.record()["error"]), ("failed", "QQ 今天能发的文件额度已经用完，明天再发"))
+
+    def test_only_private_chats(self):
+        self.subscribe(GROUP)
+        self.queue.request_chat("qqbot:FriendMessage:U2", "", "qq_official", "friend")
+        self.assertEqual([chat["umo"] for chat in self.queue.private_chats()], [PRIVATE])
+
+
 class ServiceCase(unittest.TestCase):
     """Requests as the plugin and the settings page make them."""
 
@@ -511,6 +591,114 @@ class ServiceTests(ServiceCase):
         connection.request("POST", "/api/qq", "{}", {"Origin": "https://example.com"})
         self.assertEqual(connection.getresponse().status, 403)
         connection.close()
+
+    def parcels(self, *umos):
+        """A finished ZIP in the pack window, and chats it might go to."""
+        desk = packs.PackDesk(self.root / "packs", lambda: None)
+        parcels = qq_parcels.Parcels(self.root / "parcels", server.QQ_BOT)
+        parcels.arrived = desk.was_saved
+        for name, value in (("PACKS", desk), ("QQ_PARCELS", parcels)):
+            patcher = patch.object(server, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        for umo in umos:
+            server.QQ_BOT.request_chat(umo, "我的 QQ" if "Friend" in umo else "群", "qq_official", "friend")
+            server.QQ_BOT.change_chat(umo, "on")
+        job = desk.begin("messages", "消息图片 2026-12", "山下 美月", by_member=False, by_month=False)
+        for day in range(1, 5):
+            desk.add_page(job["id"], member="山下 美月", day=f"2026-12-0{day}", part=1, parts=1, suffix=".png", data=bytes([day]) * 1000)
+        return desk.finish(job["id"])
+
+    def ask_next(self, plugin=ABLE, **more):
+        return self.request("POST", "/api/qq/plugin/next", {"wait": 0, "plugin": plugin} | more)["job"]
+
+    def until(self, state):
+        end = time.monotonic() + 10
+        while (sent := self.request("GET", "/api/pack")["qq"]["sent"])["state"] != state:
+            self.assertLess(time.monotonic(), end, sent)
+            time.sleep(0.01)
+        return sent
+
+    def test_a_zip_goes_to_a_private_chat(self):
+        ready = self.parcels(GROUP, PRIVATE)
+        self.ask_next()
+        about = self.request("GET", "/api/pack")["qq"]
+        self.assertEqual(about, {"chats": [{"umo": PRIVATE, "label": "我的 QQ", "problem": ""}], "sent": None})
+        wish = {"action": "qq", "id": ready["id"], "umo": PRIVATE}
+        self.request("POST", "/api/pack", wish | {"umo": GROUP}, 400)  # what the members write is paid for
+        self.request("POST", "/api/pack", wish | {"id": "0"}, 400)
+        self.assertIn(self.request("POST", "/api/pack", wish)["qq"]["sent"]["state"], {"cutting", "sending"})
+        self.until("sending")
+        self.request("POST", "/api/pack", wish, 400)  # it is on its way
+        job = self.ask_next()
+        self.assertEqual((job["kind"], job["name"], job["text"]), ("file", "山下 美月 消息图片 2026-12.zip", ""))
+        self.assertRegex(job["url"], r"^/qq-file/[0-9a-f]{32}\.zip$")
+        self.assertEqual(server.for_remote_plugin(job)["path"], "")
+        self.request("POST", "/api/pack", {"action": "forget"})  # somebody makes another one in the meantime
+        with zipfile.ZipFile(BytesIO(self.request("GET", job["url"]))) as archive:
+            self.assertEqual(len(archive.namelist()), 4)
+        self.request("POST", "/api/qq/plugin/result", {"id": job["id"], "ok": True})
+        self.assertEqual(list((self.root / "parcels").iterdir()), [])
+
+    def test_a_large_one_goes_in_pieces(self):
+        ready = self.parcels(PRIVATE)
+        small = ABLE | {"robots": [{"id": "qqbot", "name": "qq_official", "files": 2500}]}
+        self.ask_next(small)
+        self.request("POST", "/api/pack", {"action": "qq", "id": ready["id"], "umo": PRIVATE})
+        self.assertEqual(self.until("sending")["total"], 2)
+        names = []
+        for left in (1, 0):
+            job = self.ask_next(small)
+            names.append(job["name"])
+            self.assertLess(Path(job["path"]).stat().st_size, 2500)
+            self.request("POST", "/api/qq/plugin/result", {"id": job["id"], "ok": True})
+            self.assertEqual(self.request("GET", "/api/pack")["qq"]["sent"]["done"], 2 - left)
+        self.assertEqual(names, [f"山下 美月 消息图片 2026-12 第{number}份，共2份.zip" for number in (1, 2)])
+        status = self.request("GET", "/api/pack")
+        self.assertEqual((status["qq"]["sent"]["state"], bool(status["ready"]["saved"])), ("sent", True))
+        self.assertEqual(list((self.root / "parcels").iterdir()), [])
+
+    def test_why_a_zip_cannot_go(self):
+        ready = self.parcels()
+        self.assertIsNone(self.request("GET", "/api/pack")["qq"])  # nobody uses QQ
+        server.QQ_BOT.request_chat(PRIVATE, "我的 QQ", "qq_official", "friend")
+        server.QQ_BOT.change_chat(PRIVATE, "on")
+
+        def problem(plugin):
+            if plugin:
+                self.ask_next(plugin)
+            return self.request("GET", "/api/pack")["qq"]["chats"][0]["problem"]
+
+        self.assertIn("没有连上", problem(None))
+        self.assertIn("插件是旧版", problem(PLUGIN))
+        self.assertIn("不在线", problem(ABLE | {"robots": []}))
+        self.assertIn("4.28", problem(ABLE | {"robots": [{"id": "qqbot", "name": "qq_official", "files": 100}]}))
+        with patch.object(qq_parcels, "MOST_FILES", 0):
+            self.assertIn("太大了", problem(ABLE))
+            self.request("POST", "/api/pack", {"action": "qq", "id": ready["id"], "umo": PRIVATE}, 400)
+        self.assertEqual(problem(ABLE), "")
+
+    def test_a_zip_that_did_not_arrive(self):
+        ready = self.parcels(PRIVATE)
+        self.ask_next()
+        self.request("POST", "/api/pack", {"action": "qq", "id": ready["id"], "umo": PRIVATE})
+        self.until("sending")
+        job = self.ask_next()
+        self.request("POST", "/api/qq/plugin/result", {"id": job["id"], "ok": False, "error": "quota 40093002"})
+        sent = self.until("failed")
+        self.assertIn("额度已经用完", sent["words"])
+        self.assertEqual(list((self.root / "parcels").iterdir()), [])
+        self.assertFalse(self.request("GET", "/api/pack")["ready"]["saved"])
+        self.request("POST", "/api/pack", {"action": "qq", "id": ready["id"], "umo": PRIVATE})  # once more
+        self.until("sending")
+
+    def test_no_room_to_cut_it(self):
+        ready = self.parcels(PRIVATE)
+        self.ask_next()
+        with patch.object(qq_parcels, "cut", side_effect=OSError("full")), patch.object(server.QQ_BOT, "file_bytes", lambda umo: 1000):
+            self.request("POST", "/api/pack", {"action": "qq", "id": ready["id"], "umo": PRIVATE})
+            self.assertIn("写不进硬盘", self.until("failed")["words"])
+        self.assertEqual(list((self.root / "parcels").iterdir()), [])
 
     def test_plugin_file_is_what_astrbot_expects(self):
         with zipfile.ZipFile(BytesIO(self.request("GET", "/api/qq/plugin.zip"))) as archive:

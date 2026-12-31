@@ -77,6 +77,7 @@ class Copy:
         """What was kept before AstrBot was started."""
         self.reader.load()
         self.others.load()
+        self.answers.packs.tidy()
         try:
             name, _, self.checked = (self.folder / "current").read_text("utf-8").partition("\n")
             state = kept.Kept(self.blocks, name, see)
@@ -89,7 +90,7 @@ class Copy:
     def _measure(self) -> None:
         self.size = self.files = 0
         for path in self.folder.rglob("*"):
-            if path.is_file() and "sent" not in path.parts:
+            if path.is_file() and not {"sent", "qq-packs"} & set(path.parts):
                 self.size += path.stat().st_size
                 self.files += path.suffix != ".bz2" and path.name != "current"
 
@@ -302,13 +303,15 @@ class Copy:
 
     # -- answers -----------------------------------------------------------------
 
-    def answer(self, umo: str, text: str) -> list[dict] | None:
+    def answer(self, umo: str, text: str, files: int = 0) -> list[dict] | None:
         """Nothing if the program itself is needed, or if the user has not allowed this chat."""
         if not self.kept or umo not in self.kept.contents["chats"] or text.split()[:1] == ["订阅"]:
             return None
         if members_wanted(text) is not None:
             return [{"kind": "text", "text": "电脑没连上，现在改不了。等电脑上的程序打开以后再发一次。", "path": ""}]
-        parts = self.answers.answer(umo, text, follows=True)
+        parts = self.answers.answer(umo, text, follows=True, files=files)
+        if not parts or any(part["kind"] in {"wait", "file"} for part in parts):
+            return parts  # made here, from what the official site has now
         if HERE not in parts[0]["text"] and text != "译文":
             note = f"（电脑没连上{self._how_new(text)}）"
             for part in parts:

@@ -90,6 +90,7 @@ from qq_bot import PLUGIN_NAME, QqBotQueue, plugin_archive, version_of_plugin
 from qq_copy import ADDRESS as COPY_ADDRESS, MODES as COPY_MODES, QqCopy
 from nearby import PORTS as NEARBY_PORTS
 from qq_link import NEARBY, QqLink, chosen_address, in_words, split_address
+from qq_parcels import Parcels
 from reminders import Reminders, due_text
 from secure_store import DPAPI_SECRET_MARKER, TokenStoreError, TokenVault
 from speech import LONGEST, SpeechKit
@@ -147,7 +148,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "2.4.0"
+APP_VERSION = "2.5.0"
 MENDED = mending.mend(ROOT)  # before anything below opens its files
 KEEPER = mending.Keeper(ROOT)
 DOWNLOAD_ROOT = ROOT / "downloads"
@@ -4146,6 +4147,22 @@ def tell_packed(ready: dict[str, Any]) -> None:
 
 
 PACKS.tell = tell_packed
+QQ_PARCELS = Parcels(ROOT / "state" / "qq-parcels", QQ_BOT)
+QQ_PARCELS.arrived = PACKS.was_saved
+
+
+def pack_status() -> dict[str, Any]:
+    """With what QQ has to do with the finished one."""
+    status = PACKS.status()
+    ready = status["ready"]
+    return status | {"qq": QQ_PARCELS.about(ready["id"], ready["size"]) if ready else None}
+
+
+def pack_to_qq(number: str, umo: str) -> dict[str, Any]:
+    path, name = PACKS.file(number)
+    ready = PACKS.ready or {}
+    QQ_PARCELS.send(number, path, str(ready.get("who") or ""), name.removesuffix(".zip"), umo)
+    return pack_status()
 
 
 def change_pack(body: dict[str, Any]) -> dict[str, Any]:
@@ -4161,12 +4178,16 @@ def change_pack(body: dict[str, Any]) -> dict[str, Any]:
             PACKS.tell(ready)
         return ready
     if action == "cancel":
-        return PACKS.cancel()
+        PACKS.cancel()
+        return pack_status()
     if action == "forget":
-        return PACKS.forget()
+        PACKS.forget()
+        return pack_status()
     if action == "saved":
         PACKS.was_saved(number)
-        return PACKS.status()
+        return pack_status()
+    if action == "qq":
+        return pack_to_qq(number, str(body.get("umo") or ""))
     raise DownloadError("请求无效")
 
 
@@ -4627,7 +4648,9 @@ def answer_qq_command(body: dict[str, Any]) -> list[dict[str, Any]]:
         return message_parts("这里的推送已在程序里暂停。", None, "text")
     if (wanted := members_wanted(str(body.get("text") or ""))) is not None:
         return message_parts(choose_members(umo, wanted), None, "text")
-    return QQ_ANSWERS.answer(umo, str(body.get("text") or ""), follows=body.get("follows") is True)
+    return QQ_ANSWERS.answer(
+        umo, str(body.get("text") or ""), follows=body.get("follows") is True, files=int(body.get("files") or 0),
+    )
 
 
 def choose_members(umo: str, typed: str) -> str:
@@ -4713,6 +4736,8 @@ def for_qq_plugin(part: dict[str, Any]) -> dict[str, Any]:
     if not part.get("path"):
         return part | {"url": ""}
     path = Path(part["path"]).resolve()
+    if part["kind"] == "file":  # it keeps its own name, which anybody could guess
+        return part | {"name": path.name, "url": offer(f"/qq-file/{secrets.token_hex(16)}{path.suffix}", path)}
     if path.is_relative_to(DOWNLOAD_ROOT.resolve()):
         relative = path.relative_to(DOWNLOAD_ROOT.resolve())
         return part | {"url": "/archive/" + "/".join(quote(item) for item in relative.parts)}
@@ -4731,6 +4756,7 @@ def handle_qq_plugin(action: str, body: dict[str, Any]) -> dict[str, Any]:
             uncertain=body.get("uncertain") is True,
             error=str(body.get("error") or ""),
         )
+        QQ_PARCELS.tidy()
         return {"ok": True}
     if action == "command":
         return {"parts": [for_qq_plugin(part) for part in qq_command(body)]}
@@ -4848,7 +4874,7 @@ def answer_remote_plugin(
 
 
 def next_qq_job(body: dict[str, Any], still_there: Callable[[], bool]) -> dict[str, Any] | None:
-    QQ_BOT.received(body.get("got"))
+    QQ_BOT.received(body.get("got"), body.get("busy"))
     QQ_BOT.passed_on(body.get("passed_on"))
     if translations := body.get("translations"):
         get_blog_manager().take_translations(translations)
@@ -5326,7 +5352,7 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == "/api/library/day":
                 self._json(HTTPStatus.OK, library_day(parse_qs(parsed.query)))
             elif parsed.path == "/api/pack":
-                self._json(HTTPStatus.OK, PACKS.status())
+                self._json(HTTPStatus.OK, pack_status())
             elif parsed.path == "/api/pack/plan":
                 self._json(HTTPStatus.OK, pack_plan(parse_qs(parsed.query)))
             elif parsed.path == "/api/pack/messages":
@@ -6481,6 +6507,8 @@ class LocalService:
         AUTO_BACKUP.start()
         ORGANIZER.release()  # what a crash may have left behind
         KEEPER.start()
+        QQ_ANSWERS.packs.tidy()
+        QQ_PARCELS.tidy()
         QQ_LINK.start(qq_place())
         if watch:
             get_background_watcher().start()

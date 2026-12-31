@@ -35,7 +35,7 @@ function atlasGroups() {
       ["calendar", "按日期查找", "聊天右上角的 ⋯", () => inChat((member) => openDaysOf(member, today())), "riqi natian 哪天"],
       ["translate", "翻译、复制、收藏一条", "在那条消息上点右键", () => inChat(() => toast("在一条消息上点右键试试")), "fanyi fuzhi shoucang 稍后再看 未读"],
       ["photo", "几条消息做成图片", "聊天右上角的 ⋯", () => inChat(startPicking), "截图 分享 jietu tupian"],
-      ["download", "一个月、一年的消息做成图片，打包成 ZIP", "聊天右上角的 ⋯，或“制图”右上角的“批量打包”", () => openPack({ kind: "messages", member: app.chat?.member }), "批量 导出 压缩包 翻译 全部 dabao daochu piliang zip"],
+      ["download", "一个月、一年的消息做成图片，打包成 ZIP", "聊天右上角的 ⋯，或“制图”右上角的“批量打包”。做好后能发到自己的 QQ", () => openPack({ kind: "messages", member: app.chat?.member }), "批量 导出 压缩包 翻译 全部 dabao daochu piliang zip"],
       ["text", "写信", "聊天右上角的 ⋯，中文写好翻成日语", () => inChat(writeLetter), "letter xiexin 寄信"],
       ["photo", "聊天背景", "聊天右上角的 ⋯", () => inChat((member) => openBackdrop(member)), "beijing 壁纸"],
       ["inbox", "补抓以前的消息和博客", "聊天右上角的 ⋯", () => inChat(openGather), "历史 全部 下载 收齐 bozhua lishi"]

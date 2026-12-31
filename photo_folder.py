@@ -20,8 +20,8 @@ from pathlib import Path
 from typing import Any
 
 import backup
+from answering.basics import file_name
 from app_paths import APP_NAME
-from clipboard import file_name
 from history import JAPAN, History
 from nogizaka_downloader import DownloadError, atomic_write_json, load_json, parse_timestamp
 

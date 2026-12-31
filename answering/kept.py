@@ -352,6 +352,9 @@ class KeptArticles:
             "published_at": moment, "day": japan_day(moment), "pictures": len(row["pictures"]),
         }
 
+    def release(self) -> None:
+        self.kept.release()
+
     def names(self) -> list[str]:
         return list(dict.fromkeys(row["member_name"] for service in SERVICES for row in self._all(f"{service}:blog")))
 

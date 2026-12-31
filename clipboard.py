@@ -9,7 +9,6 @@ from __future__ import annotations
 import ctypes
 import io
 import os
-import re
 import shutil
 import struct
 import threading
@@ -17,6 +16,7 @@ import time
 from ctypes import wintypes
 from pathlib import Path
 
+from answering.basics import file_name
 from nogizaka_downloader import DownloadError, safe_extension
 
 
@@ -24,12 +24,6 @@ SUPPORTED = os.name == "nt"
 CF_DIB, CF_HDROP = 8, 15
 # Another program may be reading the clipboard at this very moment.
 ATTEMPTS, PAUSE = 12, 0.05
-
-
-def file_name(wanted: str, suffix: str) -> str:
-    """A name that Windows accepts, without anything that leads elsewhere."""
-    stem = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", wanted).strip(" .")[:80].rstrip(" .")
-    return (stem or "message") + suffix
 
 
 def file_list(path: Path) -> bytes:

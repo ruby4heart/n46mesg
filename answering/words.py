@@ -35,6 +35,10 @@ SEARCH = {"搜索", "搜", "查找", "search"}
 # Not the newest, but another one.  "第一篇" of a list that was just sent is number 1 there.
 OLDEST = re.compile(r"最早|最初|最老|最旧|第一次|首篇|(?:的|\s)第一[篇条條张張]")
 ANY = re.compile(r"随机|隨機|随便|任意|抽一?[篇条條张張个個]|ランダム|random", re.IGNORECASE)
+# All photos of some blogs in a ZIP file.
+PACK = re.compile(r"打包(?:下载)?|压缩包|\bzip\b", re.IGNORECASE)
+EVERYTHING = re.compile(r"(?:全部|所有)的?(?:成员|博客|照片|人)?|大家|全员")
+DRAWN = re.compile(r"消息|语音|视频|メッセージ|message|msg", re.IGNORECASE)
 # How the photos of a blog are sent this time.
 PHOTOS = (("sheet", re.compile(r"拼图|拼图片|合并图|拼起来")), ("each", re.compile(r"原图|全图|单张|一张张|逐张")))
 
@@ -48,14 +52,14 @@ Span = tuple[date, date]
 
 @dataclass(frozen=True)
 class Wish:
-    what: str = ""  # one of SUBJECTS or COMMANDS, "pick", or nothing that was understood
+    what: str = ""  # one of SUBJECTS or COMMANDS, "pick", "pack", "drawn", or nothing that was understood
     name: str = ""
     first: str = ""  # days such as "2026-12-24", or both empty for the newest
     last: str = ""
     count: int = 0
     number: int = 0  # of the list that was sent last
     needle: str = ""
-    order: str = ""  # "oldest" or "any", or empty for the newest
+    order: str = ""  # "oldest" or "any", or empty for the newest; of a pack also "all" or "stop"
     photos: str = ""  # "each" or "sheet", or empty for whatever is set
 
     @property
@@ -148,6 +152,15 @@ def _some_days(found: re.Match[str], today: date, ahead: bool) -> Span:
     return (today, today + apart) if ahead else (today - apart, today)
 
 
+def _some_months(found: re.Match[str], today: date, ahead: bool) -> Span:
+    count = found["months"] or ""
+    days = {"半年": 183, "一年": 365}.get(found["long"] or "") or 30 * (_DIGITS.get(count) or int(count or 0))
+    if not days:
+        raise ValueError
+    apart = timedelta(days=days - 1)
+    return (today, today + apart) if ahead else (today - apart, today)
+
+
 # Longer ways to write a day come first: "2026-12-24" also has a "12-24" in it.
 # "山下周三" is about 山下 and not about next week.
 TIMES: tuple[tuple[re.Pattern[str], Callable[[re.Match[str], date, bool], Span]], ...] = tuple(
@@ -155,6 +168,7 @@ TIMES: tuple[tuple[re.Pattern[str], Callable[[re.Match[str], date, bool], Span]]
         (r"(?<!\d)(?P<year>20\d\d)(?P<month>[01]\d)(?P<day>[0-3]\d)(?!\d)(?P<ago>)", _one_day),
         (rf"(?<!\d){_YEAR}?(?P<month>\d{{1,2}})(?:[-/.]|月\s*)(?P<day>\d{{1,2}})(?!\d)[日号]?", _one_day),
         (r"(?P<year>)(?P<ago>去年|前年)的?今天", _years_ago),
+        (r"(?:最近|过去|近)?\s*(?:(?<!\d)(?P<months>\d{1,2}|[一两二三四五六七八九十])\s*个月|(?P<long>半年|一年))(?:内|以内)?", _some_months),
         (r"(?:最近|过去|近)?\s*(?:(?<!\d)(?P<days>\d{1,3})\s*天|一周|一星期)(?:内|以内)?", _some_days),
         (r"大前天|前天|昨天|昨日|今天|今日|当天|当日|明天|后天",
          lambda found, today, ahead: (today + timedelta(days=_WORDS[found[0]]),) * 2),
@@ -209,16 +223,25 @@ def understand(text: str, today: date) -> Wish:
             sought, _, text = text.partition(" ")
             needle, text = sought, f"{needle} {text}"
 
+    if packs := bool(PACK.search(text)):
+        text = PACK.sub(" ", text)
+        if DRAWN.search(text):
+            return Wish("drawn")
+        if text.strip() in {"停止", "停", "取消"}:
+            return Wish("pack", order="stop")
     photos = ""
     for how, words in PHOTOS:
         if words.search(text):
             photos, text = how, words.sub(" ", text)
     if number := re.search(rf"第\s*(\d{{1,3}})\s*{_UNIT}", text):
-        return Wish("pick", number=int(number[1]), photos=photos)
+        return Wish("pack" if packs else "pick", number=int(number[1]), photos=photos)
     order = ""
     for name, words in (("oldest", OLDEST), ("any", ANY)):
         if words.search(text):
             order, text = name, words.sub(" ", text)
+    newest = "最新" in text
+    if packs and EVERYTHING.search(text):
+        order, text = order or "all", EVERYTHING.sub(" ", text)
     subjects = [name for name, words in SUBJECTS if re.search(words, text, re.IGNORECASE)]
     what = subjects[0] if subjects else ""
     span, text = _span(text, today, ahead=what == "schedule")
@@ -230,6 +253,8 @@ def understand(text: str, today: date) -> Wish:
         count = int(number[1]) if number[1] else _DIGITS[number[2]]
         text = text[: number.start()] + " " + text[number.end():]
     text = re.sub(r"[的，,。.!！?？、:：“”\"]|全部|所有|给我|我要|看看", " ", text)
+    if packs:
+        what, count = "pack", count or (1 if newest and not span else 0)
     if not what and photos:
         what = "blog"
     if not what and (span or count or needle or order):

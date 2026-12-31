@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -517,9 +518,118 @@ class FileTests(unittest.TestCase):
             self.assertEqual(list(server.OFFERED), ["/qq-file/other.jpg"])
 
 
+class PackTests(AnswerCase):
+    """All photos of some blogs as a ZIP file, for which the plugin comes back."""
+
+    def setUp(self):
+        super().setUp()
+        picture = patch.object(self.manager, "picture", lambda entry_id, index, original: (b"photo" * 50, "image/jpeg"))
+        picture.start()
+        self.addCleanup(picture.stop)
+        self.pages["ct="] = on_the_site(("2024-05-20", "井上 和", "五月の空"), ("2024-05-03", "井上 和", "緑"), ("2023-02-01", "井上 和", "冬"))
+
+    def pack(self, text, umo=ALONE, files=10**6):
+        """The answers from the first one to the file."""
+        first = self.robot.answer(umo, text, follows=True, files=files)
+        self.assertEqual(self.kinds(first), ["text", "wait"], first)
+        parts = [first[1]]
+        while parts and parts[0]["kind"] == "wait":
+            parts = self.robot.answer(umo, f"打包 #{parts[0]['text']}")
+        return first[0]["text"], first[1]["text"], parts
+
+    def names(self, part):
+        with zipfile.ZipFile(part["path"]) as archive:
+            return sorted(archive.namelist())
+
+    def test_the_blogs_of_a_month(self):
+        said, number, parts = self.pack("打包 小和 2024年5月")
+        self.assertIn("正在打包：井上 和 博客照片 2024-05\n做好就发到这里", said)
+        self.assertIn("/46 打包 停止", said)
+        self.assertEqual(self.kinds(parts), ["text", "file"])
+        self.assertEqual(parts[0]["text"], "打包好了：2 篇博客，2 张照片，不到 1 MB。")
+        self.assertEqual(Path(parts[1]["path"]).name, "井上 和 博客照片 2024-05.zip")
+        self.assertEqual(self.names(parts[1]), ["2024-05-03 緑_01.jpg", "2024-05-20 五月の空_01.jpg"])
+        self.assertEqual(self.robot.answer(ALONE, f"打包 #{number} 收到"), [])
+        self.assertFalse(Path(parts[1]["path"]).exists())
+        self.assertIn("中断了", self.text(f"打包 #{number}", ALONE))
+
+    def test_only_who_asked_gets_it(self):
+        _, number, _ = self.pack("打包 小和 2024年5月")
+        self.assertIn("中断了", self.text(f"打包 #{number}", GROUP))
+
+    def test_without_a_time_it_is_the_last_month(self):
+        self.pages["ct="] = on_the_site((day(3), "井上 和", "近い"), (day(60), "井上 和", "遠い"))
+        said, _, parts = self.pack("打包 井上")
+        self.assertIn("没有写时间，先打包最近 30 天的", said)
+        self.assertEqual(self.names(parts[1]), [f"{day(3)} 近い_01.jpg"])
+        _, _, parts = self.pack("打包 井上 全部")
+        self.assertEqual(Path(parts[1]["path"]).name, "井上 和 博客照片 全部.zip")
+        self.assertEqual(len(self.names(parts[1])), 2)
+        said, _, parts = self.pack("打包 井上 最早")
+        self.assertIn("最早 1 篇", said)
+        self.assertEqual(self.names(parts[1]), [f"{day(60)} 遠い_01.jpg"])
+
+    def test_the_blog_that_was_just_read(self):
+        self.assertIn("要打包谁的博客照片", self.text_of("打包"))
+        self.ask("博客 井上 2024-05-20", ALONE)
+        said, _, parts = self.pack("打包")
+        self.assertIn("井上 和 2024-05-20 五月の空", said)
+        self.assertEqual(self.names(parts[1]), ["2024-05-20 五月の空_01.jpg"])
+        self.ask("博客 井上 2024年5月", ALONE)
+        self.assertEqual(self.names(self.pack("打包 第2篇")[2][1]), ["2024-05-03 緑_01.jpg"])
+        self.assertIn("先发送", self.text_of("打包 第9篇"))
+
+    def text_of(self, text, files=10**6):
+        parts = self.robot.answer(ALONE, text, follows=True, files=files)
+        self.assertEqual(self.kinds(parts), ["text"])
+        return parts[0]["text"]
+
+    def test_what_cannot_be_packed(self):
+        self.assertIn("要先更新 AstrBot 里的插件", self.text_of("打包 井上 5月", files=0))
+        self.assertIn("没有找到叫“谁也不是”的成员", self.text_of("打包 谁也不是 5月"))
+        self.assertIn("没有找到叫“圣诞”的成员", self.text_of("打包 井上 圣诞"))
+        self.assertIn("还没有到", self.text_of("打包 井上 明天"))
+        self.assertIn("这样太多了", self.text_of("打包 5期 2025年"))
+        self.assertIn("这样太多了", self.text_of("打包 2025年"))
+        self.assertIn("“批量打包”", self.text_of("打包 消息 井上 12月"))
+        self.assertIn("现在没有在打包", self.text_of("打包 停止"))
+        _, _, parts = self.pack("打包 井上 2019年5月")
+        self.assertIn("没有找到井上 和 博客照片 2019-05", parts[0]["text"])
+
+    def test_everybody_on_a_day(self):
+        self.pages = {"st=0": on_the_site(("2024-05-22", "井上 和", "後"), ("2024-05-20", "川﨑 桜", "前"), total=2)}
+        said, _, parts = self.pack("打包 所有成员 2024年5月")
+        self.assertIn("全部成员 博客照片 2024-05", said)
+        self.assertEqual(self.names(parts[1]), ["井上 和/2024-05-22 後_01.jpg", "川﨑 桜/2024-05-20 前_01.jpg"])
+
+    def test_several_files_leave_no_room_for_words(self):
+        _, _, parts = self.pack("打包 井上 全部", files=700)
+        self.assertEqual(self.kinds(parts), ["file"] * 3)  # with the first answer these are the four that QQ takes
+        self.assertEqual(Path(parts[0]["path"]).name, "井上 和 博客照片 全部 第1份，共3份.zip")
+        _, _, parts = self.pack("打包 井上 全部", GROUP, files=700)
+        self.assertEqual(self.kinds(parts), ["text"] + ["file"] * 3)
+        self.assertIn("分成 3 个文件", parts[0]["text"])
+        self.assertIn("不到 1 MB", parts[0]["text"])
+
+    def test_the_site_cannot_be_read(self):
+        self.pages["ct="] = OSError("no connection")
+        _, _, parts = self.pack("打包 井上 全部")  # what is here already
+        self.assertIn("（官网现在读不到，只有已经存下的）", parts[0]["text"])
+
+    def test_it_takes_a_while(self):
+        hold = threading.Event()
+        with patch.object(self.manager, "picture", lambda *at, **how: hold.wait(10) and (b"1", "image/jpeg")), \
+                patch.object(qq_answers, "PACK_WAIT_SECONDS", 0.01):
+            _, wait = self.robot.answer(ALONE, "打包 井上 2024年5月", files=10**6)
+            self.assertEqual(self.robot.answer(ALONE, f"打包 #{wait['text']}"), [wait])
+            self.assertIn("正在打包另一份", self.robot.answer(GROUP, "打包 井上 2023年", files=9)[0]["text"])
+            self.assertEqual(self.text_of("打包 停止"), "好的，不打包了。")
+            hold.set()
+            parts = [wait]
+            while parts[0]["kind"] == "wait":
+                parts = self.robot.answer(ALONE, f"打包 #{wait['text']}")
+            self.assertIn("已经停下来了", parts[0]["text"])
+
+
 # The tests of the base classes run in their own modules.
 del SiteCase, AnswerCase
-
-
-if __name__ == "__main__":
-    unittest.main()

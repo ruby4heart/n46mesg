@@ -8,7 +8,7 @@ const QQ_STATUS = {
   uncertain: ["状态不明", "warn"],
   skipped: ["没有发送", ""]
 };
-const QQ_KINDS = { text: "文字", photo: "照片", video: "视频", audio: "语音" };
+const QQ_KINDS = { text: "文字", photo: "照片", video: "视频", audio: "语音", file: "ZIP" };
 let qqShown = "";
 
 async function changeQq(body, done = "") {
@@ -109,7 +109,8 @@ function qqRecord(record) {
     h("div", { class: "operation-meta" }, h("span", {}, operationTime(record.updated * 1000))),
     record.text ? h("p", { class: "operation-copy" }, record.text) : null,
     record.error ? h("p", { class: "operation-copy error" }, record.error) : null,
-    ["failed", "uncertain", "skipped"].includes(record.status)
+    /* A ZIP is not kept here once it has been sent or given up; the window that made it can send it again. */
+    record.kind !== "file" && ["failed", "uncertain", "skipped"].includes(record.status)
       ? h("div", { class: "actions" }, qqButton(again, { retry: record.id }, { done: "已重新加入发送队列" }))
       : null);
 }

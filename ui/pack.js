@@ -5,7 +5,8 @@
 
 const pack = {
   kind: "messages", service: "", who: "", span: "month", plan: null, asked: 0,
-  status: null, run: null, following: false, form: false, savesItself: "", saving: "", stoppedByHand: "", trouble: "", timer: 0
+  status: null, run: null, following: false, form: false, savesItself: "", saving: "", stoppedByHand: "", trouble: "", timer: 0,
+  qqTrouble: "", posting: false
 };
 const TALLEST = 6000; /* of one picture, before scaling: what every phone and messenger still opens */
 const MOST_DOTS = 16e6;
@@ -25,11 +26,13 @@ async function openPack({ kind = pack.kind, member = null, name = "", range = nu
   if (range) [$("packFirst").value, $("packLast").value] = range;
   $("packText").value = app.textMode === "original" ? "both" : app.textMode;
   try { pack.status = await localApi("/api/pack"); } catch (error) { toast(error.message, "error"); return; }
-  pack.form = !pack.status.job && !pack.run && (!pack.status.ready || Boolean(pack.status.ready.saved));
+  pack.form = !pack.status.job && !pack.run && (!pack.status.ready || (Boolean(pack.status.ready.saved) && !isPosting()));
+  pack.qqTrouble = "";
   if (!$("pack").open) $("pack").showModal();
   $("pack").focus();
   drawPack();
   if (pack.status.job && !pack.run) void followPack();
+  void followPost();
   if (pack.form) await planPack(true);
 }
 
@@ -147,7 +150,9 @@ function drawPack() {
   $("packWork").hidden = !job;
   $("packNotes").hidden = !ready;
   $("packStop").hidden = !job;
-  $("packAgain").hidden = !ready;
+  $("packAgain").hidden = !ready && !(asking && status?.ready);
+  $("packAgain").textContent = ready ? "打包别的" : "回到上一份";
+  $("packQq").hidden = !ready || !status.qq;
   $("packStart").hidden = Boolean(job);
   if (asking) {
     press($("packKind"), "kind", pack.kind);
@@ -175,9 +180,11 @@ function drawPack() {
     $("packNotes").replaceChildren(
       h("li", { class: "whole" }, icon("check"), h("b", {}, `打包好了：${number(ready.count)} 张图片，${fileSize(ready.size)}`)),
       ...ready.notes.map((note) => h("li", {}, icon("more"), h("span", {}, note))));
-    $("packHint").textContent = ready.saved ? "已经保存过，这里还会留一会儿。" : "";
+    $("packHint").replaceChildren(...packPostWords(status.qq?.sent) || [ready.saved ? "已经保存过，这里还会留一会儿。" : ""]);
     $("packStart").textContent = ready.saved ? "再保存一次" : "保存 ZIP";
     $("packStart").disabled = false;
+    $("packQq").textContent = isPosting() ? "正在发…" : status.qq?.sent ? "再发到 QQ" : "发到 QQ";
+    $("packQq").disabled = isPosting();
   }
 }
 
@@ -419,9 +426,10 @@ async function followPack() {
 /* ---------- the end of it ---------- */
 
 function packIsReady(ready) {
-  pack.status = { job: null, ready, trouble: "" };
-  pack.form = false;
+  pack.status = { job: null, ready, trouble: "", qq: pack.status?.qq || null };
+  Object.assign(pack, { form: false, qqTrouble: "" });
   drawPack();
+  void askPack(); /* whether it can go to QQ */
   /* Nobody is asked where to put it by a window that cannot be seen; a notification leads back here. */
   if (shell() && document.hidden) return;
   if ($("pack").open || pack.savesItself === ready.id) {
@@ -463,6 +471,63 @@ async function askPack() {
   try { pack.status = await localApi("/api/pack"); } catch { return; }
   drawPack();
   if (pack.status.job) void followPack();
+}
+
+/* ---------- to a private chat in QQ: what the members write is paid for, so never to a group ---------- */
+
+const isPosting = () => ["cutting", "sending"].includes(pack.status?.qq?.sent?.state);
+
+function packPostWords(sent) {
+  const settings = () => h("button", { type: "button", class: "link", onclick: () => { $("pack").close(); goTo("settings", "forward"); showForward("qq"); } }, "去设置");
+  if (pack.qqTrouble) return [`${pack.qqTrouble}。`, settings()];
+  if (!sent) return null;
+  const { state, label, done, total, words } = sent;
+  if (state === "cutting") return [`正在准备发到“${label}”…`];
+  if (state === "sending" && words) return [`还没有发到“${label}”：${words}。`];
+  if (state === "sending") return [`正在发到“${label}”${total > 1 ? `，第 ${done + 1} 个，共 ${total} 个` : ""}…可以关掉这个小窗，会接着发。`];
+  if (state === "sent") return [`已经发到“${label}”${total > 1 ? `，分成了 ${total} 个 ZIP` : ""}。`];
+  if (state === "uncertain") return [`不确定“${label}”有没有收到，请到 QQ 里看一下。`];
+  return [`没有发到 QQ：${words.replace(/。$/, "")}。`];
+}
+
+function choosePostPlace() {
+  const { chats } = pack.status.qq;
+  if (chats.length > 1) {
+    menuBelow($("packQq"), chats.map((chat) => ({ label: `发到“${chat.label}”`, run: () => void postPack(chat) })));
+  } else if (chats.length) void postPack(chats[0]);
+  else {
+    pack.qqTrouble = "只能发到私聊。用你的 QQ 给机器人发“/46 订阅”，再到“设置 → 转发 → QQ”里允许";
+    drawPack();
+  }
+}
+
+async function postPack({ umo, problem }) {
+  pack.qqTrouble = problem;
+  if (!problem) {
+    try {
+      pack.status = await post("/api/pack", { action: "qq", id: pack.status.ready.id, umo });
+      void followPost();
+    } catch (error) { pack.qqTrouble = error.message.replace(/。$/, ""); }
+  }
+  drawPack();
+}
+
+/* Also while the small window is closed; then a few words say how it went. */
+async function followPost() {
+  if (pack.posting || !isPosting()) return;
+  pack.posting = true;
+  try {
+    while (isPosting()) {
+      await pause(document.hidden ? 10000 : $("pack").open ? 1200 : 3000);
+      if (pack.run || pack.following) return; /* another one has been begun */
+      pack.status = await localApi("/api/pack");
+      drawPack();
+    }
+    const { sent } = pack.status?.qq || {};
+    if (sent && !$("pack").open) toast(packPostWords(sent).join(""), sent.state === "sent" ? "" : "error");
+  } catch { /* the program is gone; it goes on where it was */ } finally {
+    pack.posting = false;
+  }
 }
 
 async function stopPack() {
@@ -519,5 +584,10 @@ function connectPack() {
     else void packMessages();
   });
   $("packStop").addEventListener("click", () => void stopPack());
-  $("packAgain").addEventListener("click", () => { pack.form = true; void planPack(true); });
+  $("packQq").addEventListener("click", choosePostPlace);
+  $("packAgain").addEventListener("click", () => {
+    pack.form = !pack.form;
+    if (pack.form) void planPack(true);
+    else drawPack();
+  });
 }

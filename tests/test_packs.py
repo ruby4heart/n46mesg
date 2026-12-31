@@ -14,6 +14,7 @@ from urllib.parse import urlencode
 import blog_archive
 import packs
 import server
+from answering import packing
 from answering.feeds import BlogRssError
 from history import History
 from nogizaka_downloader import DownloadError
@@ -143,7 +144,7 @@ class BlogPackTests(ArticleCase):
         super().setUp()
         self.blogs = {"55396": list(range(100000, 100120))}
         self.asked, self.offline, self.gate = [], 0, None
-        for module, name, value in ((blog_archive, "PAUSE_SECONDS", 0), (blog_archive, "PATIENCE", (0, 0)), (packs, "PATIENCE", 0)):
+        for module, name, value in ((blog_archive, "PAUSE_SECONDS", 0), (blog_archive, "PATIENCE", (0, 0)), (packing, "PATIENCE", 0)):
             context = patch.object(module, name, value)
             context.start()
             self.addCleanup(context.stop)

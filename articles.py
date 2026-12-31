@@ -10,7 +10,6 @@ from __future__ import annotations
 import hashlib
 import io
 import json
-import mimetypes
 import re
 import sqlite3
 import tempfile
@@ -22,7 +21,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
-from urllib.parse import quote, urlparse
+from urllib.parse import quote
 
 import wording
 from app_paths import RESOURCE_ROOT
@@ -42,7 +41,7 @@ from blog_rss import (
 )
 from history import japan_day
 from mentioned_dates import find_dates
-from answering.basics import plain_name
+from answering.basics import picture_suffix, plain_name
 from nogizaka_downloader import format_timestamp, parse_timestamp
 from organizer import shrink
 from official_schedule import OfficialSchedule
@@ -1264,12 +1263,6 @@ def _write_picture(media: Path, index: int, data: bytes, content_type: str, url:
     temporary.write_bytes(data)
     temporary.replace(path)
     return path
-
-
-def picture_suffix(content_type: str, url: str) -> str:
-    suffix = mimetypes.guess_extension(content_type) or Path(urlparse(url).path).suffix.lower()
-    suffix = ".jpg" if suffix in {".jpe", ".jpeg"} else suffix
-    return suffix if re.fullmatch(r"\.[a-z0-9]{1,8}", suffix or "") else ".img"
 
 
 def _thumb(data: bytes) -> bytes:

@@ -879,6 +879,27 @@ class FeedTests(PluginCase):
         self.assertIn("五月の空の本文", self.ask("博客 井上 2024年5月")[0]["text"])  # it is kept
         self.assertIn("官网现在读不到", self.ask("博客 井上 2022年")[0]["text"])
 
+    def test_photos_of_a_month_in_a_zip_file(self):
+        self.pages["ct="] = on_the_site(("2024-05-20", "井上 和", "五月の空"), ("2024-05-03", "井上 和", "緑"), ("2023-02-01", "井上 和", "冬"))
+        self.there._measure()
+        size = self.there.report()["bytes"]
+        with patch.object(self.there.kept, "see", lambda url: (b"picture", "image/png")):
+            said, wait = self.there.answer(GROUP, "打包 井上 2024年5月", 10**6)
+            parts = [wait]
+            while parts[0]["kind"] == "wait":
+                parts = self.there.answer(GROUP, f"打包 #{wait['text']}")
+        self.assertTrue(said["text"].startswith("正在打包：井上 和 博客照片 2024-05\n"), said["text"])
+        self.assertNotIn("电脑没连上", said["text"] + parts[0]["text"])
+        self.assertEqual(parts[0]["text"], "打包好了：2 篇博客，2 张照片，不到 1 MB。")
+        path = Path(parts[1]["path"])
+        with zipfile.ZipFile(path) as archive:
+            self.assertEqual(sorted(archive.namelist()), ["2024-05-03 緑_01.png", "2024-05-20 五月の空_01.png"])
+        self.there._measure()
+        self.assertEqual(self.there.report()["bytes"], size)  # it is no part of the copy
+        self.start()  # AstrBot was restarted, and nobody comes for it any more
+        self.assertFalse(path.exists())
+        self.assertEqual(self.there.answer(GROUP, f"打包 #{wait['text']} 收到"), [])
+
     def test_what_the_copy_has_is_not_kept_twice(self):
         self.pages["ct="] = on_the_site(("2024-05-20", "井上 和", "五月の空"))
         self.ask("博客 井上 2024年5月")

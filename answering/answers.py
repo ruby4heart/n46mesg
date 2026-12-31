@@ -9,6 +9,9 @@ being asked, it goes on after the last reply.
 
 A blog that is not here is looked up on the official site, whatever year it is
 from.  Its translation is only made then, and comes behind it.
+
+A ZIP with the photos of many blogs takes minutes.  Who asks for one hears at once
+that it is being made, and the plugin comes back for it, see packing.py.
 """
 
 from __future__ import annotations
@@ -40,6 +43,7 @@ from .basics import (
     message_parts,
     plain_name,
 )
+from .packing import BlogPacks, Pack, heading, span_words
 from .people import current, meant, member_of
 from .sheets import readable, shared_out, sheet
 from .words import KINDS, SEARCH, Wish, in_words, understand
@@ -65,6 +69,12 @@ WAIT_SECONDS = 14  # for one that comes together with it
 LOOK_UP_SECONDS = 22  # on the official site
 NEW_SECONDS = 60  # to fetch them, as nobody is waiting
 NEW_KEEP_SECONDS = 3 * 24 * 60 * 60  # a chat may get them later, for example after the night
+PACK_DAYS = 30  # if nobody has said which time is meant
+MOST_DAYS_OF_ALL = 31  # in one ZIP with the blogs of more than a few members
+MOST_PACKED = 1000  # blogs
+PACK_LOOK_UP_SECONDS = 10 * 60  # on the official site; nobody waits in front of it
+PACK_WAIT_SECONDS = 50  # the plugin asks again after that
+PACKED = re.compile(r"打包 #([0-9a-f]{16})( 收到)?")  # what the plugin says while it waits
 Part = dict[str, Any]
 Fetch = Callable[[], "Path | tuple[bytes, str]"]
 
@@ -178,6 +188,7 @@ class QqAnswers:
         self.goes_on = goes_on  # whether the robot may speak to a chat without being asked
         self.photos = photos  # whether photos of blogs come one by one ("each") or as a "sheet"
         self.called = called  # the nicknames the user has added
+        self.packs = BlogPacks(folder.with_name("qq-packs"), articles, lambda: articles().release())
         self.lock = threading.Lock()
         self.talks: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self.asked: dict[tuple[str, int, str], float] = {}
@@ -310,10 +321,17 @@ class QqAnswers:
 
     # -- commands ----------------------------------------------------------
 
-    def answer(self, umo: str, text: str, follows: bool = False) -> list[Part]:
-        """What to send.  Whoever "follows" may get a part "then": the next command, to be asked by itself."""
+    def answer(self, umo: str, text: str, follows: bool = False, files: int = 0) -> list[Part]:
+        """What to send.  Whoever "follows" may get a part "then": the next command, to be asked by itself.
+
+        `files` is how large a file may be that is sent to this chat, 0 if there cannot be any.
+        """
         try:
+            if again := PACKED.fullmatch(text):
+                return self._packed(umo, again[1], bool(again[2]))
             wish = understand(text, self._today())
+            if wish.what == "pack":
+                return self._pack(umo, wish, files)
             return self._answer(umo, wish, follows)
         except DownloadError as exc:
             return _text(str(exc))
@@ -331,6 +349,8 @@ class QqAnswers:
             return self._articles(umo, wish, follows)
         if wish.what == "schedule":
             return self._dates(umo, wish)
+        if wish.what == "drawn":
+            return _text("消息做成图片要在程序里画：到“制图”点右上角的“批量打包”，做好以后按“发到 QQ”。在这里能打包的是博客照片。")
         if wish.what == "more":
             talk = self._talk(umo)
             return self._give(umo, talk["rest"], talk["most"]) if talk["rest"] else _text("没有更多了。")
@@ -407,13 +427,14 @@ class QqAnswers:
             f"{COMMAND} 博客 {name} 2024年5月（官网上有的都能查）",
             f"{COMMAND} 博客 {name} 最早（也可以是随机）",
             f"{COMMAND} 博客 {name} 圣诞（写到这个词的）",
+            f"{COMMAND} 打包 {name} 12月（博客照片做成 ZIP 发过来）",
             f"{COMMAND} 新闻 本周",
             f"{COMMAND} 日程 明天",
             f"{COMMAND} 搜索 圣诞",
             "",
             "名字可以写姓、名、爱称（小和、xxy、城主也行）、读音或拼音首字母，也可以写“5期”“日向坂”",
             "时间可以写：今天、昨天、24号、12-24、2025-12-24、周三、3天、本周、上个月、12-20到12-24（日本时间）",
-            "看过一篇博客后：译文、原图、拼图",
+            "看过一篇博客后：译文、原图、拼图、打包",
             f"只想收几位成员的：{COMMAND} 只看 {name}（“只看 全部”改回来）",
             "其他：更多、那年今天、成员、状态、订阅",
         ))
@@ -675,6 +696,100 @@ class QqAnswers:
         if not self.with_media():
             return _text(ONLY_ON_COMPUTER.format(article["pictures"]))
         return self._give(umo, _arranged(self._photos(article, how), self._fits(umo), how), whole=self.goes_on(umo))
+
+    # -- all photos of some blogs in a ZIP file -------------------------------------
+
+    def _pack(self, umo: str, wish: Wish, files: int) -> list[Part]:
+        """Begin with one; the plugin comes back for it."""
+        if wish.order == "stop":
+            return _text("好的，不打包了。" if self.packs.stop(umo) else "现在没有在打包。")
+        if not files:
+            return _text("要先更新 AstrBot 里的插件：在程序的“设置 → 转发 → QQ”里重新保存插件文件，再到 AstrBot 安装一次。")
+        talk, today = self._talk(umo), self._today()
+        hint = ""
+        if wish.number or not (wish.name or wish.first or wish.count or wish.order or wish.needle):
+            known = talk["articles"]
+            if wish.number > len(known):
+                return _text(f"先发送“{COMMAND} 博客 今天”，再用“{COMMAND} 打包 第2篇”选一篇。")
+            if not (entry_id := known[wish.number - 1] if wish.number else talk["last"]):
+                return _text(f"要打包谁的博客照片？例如“{COMMAND} 打包 {self._example()} 12月”。看过一篇博客后，发“{COMMAND} 打包”就是那一篇的。")
+            row = self.articles().detail(entry_id)
+            title = f"{row['member_name']} {heading(row, row['day'])}".strip()
+
+            def find() -> tuple[list[dict[str, Any]], str]:
+                return [row], ""
+        else:
+            authors, nobody = self._several_authors(wish.name)
+            if nobody:
+                return _text(f"没有找到叫“{'、'.join(nobody)}”的成员。例如“{COMMAND} 打包 {self._example()} 12月”。")
+            members = current(authors) or authors
+            if not (wish.first or wish.count or wish.order or wish.needle):
+                wish = replace(wish, first=f"{today - timedelta(days=PACK_DAYS - 1)}", last=f"{today}")
+                hint = f"没有写时间，先打包最近 {PACK_DAYS} 天的。也可以写“12月”“{today.year}年”或“全部”。\n"
+            if wish.first > f"{today}":
+                return _text(f"{in_words(wish.first, wish.last, today)}还没有到。")
+            days = (date.fromisoformat(wish.last) - date.fromisoformat(wish.first)).days + 1 if wish.first else 0
+            if not 0 < len(members) <= MOST_LOOKED_UP and not 0 < days <= MOST_DAYS_OF_ALL and not wish.count:
+                return _text(
+                    f"这样太多了。{MOST_LOOKED_UP} 位以内的成员，多长时间都可以；人再多，一次最多一个月，例如“{COMMAND} 打包 {wish.name or '全部'} 本周”。"
+                )
+            who = members[0] if len(members) == 1 else wish.name or "全部成员"
+            order = "" if wish.order == "all" else wish.order
+            count = wish.count or (1 if order else 0)
+            which = {"oldest": "最早", "any": "随机"}.get(order, "最新")
+            span = span_words(wish.first, wish.last) if wish.first or not count else f"{which} {count} 篇"
+            title = " ".join(filter(None, (who, "博客照片", wish.needle, span)))
+
+            def find() -> tuple[list[dict[str, Any]], str]:
+                note = self.articles().look_up(
+                    members if len(members) <= MOST_LOOKED_UP else [], wish.first, wish.last,
+                    order=order, count=0 if wish.needle else count, seconds=PACK_LOOK_UP_SECONDS,
+                )
+                return self.articles().chosen(
+                    "blog", authors=authors or None, query=wish.needle, first=wish.first, last=wish.last, order=order,
+                    limit=min(count, MOST_PACKED) or MOST_PACKED,
+                ), note
+
+        pack = self.packs.order(umo, title, files, find)
+        return [
+            *_text(f"正在打包：{title}\n{hint}做好就发到这里，照片多的时候要等一会儿。不想要了，发送“{COMMAND} 打包 停止”。"),
+            self._still_packing(pack),
+        ]
+
+    def _example(self) -> str:
+        members = self._members()
+        return "".join(members[0]["name"].split()) if members else "名字"
+
+    def _several_authors(self, names: str) -> tuple[list[str], list[str]]:
+        """Whose blogs are meant by one or more names, and the names that lead to nobody."""
+        if not names or (found := self._authors(names)):
+            return found if names else [], []
+        by_word = {word: self._authors(word) for word in names.split()}
+        return list(dict.fromkeys(name for found in by_word.values() for name in found)), [word for word, found in by_word.items() if not found]
+
+    @staticmethod
+    def _still_packing(pack: Pack) -> Part:
+        return {"kind": "wait", "text": pack.number, "path": ""}
+
+    def _packed(self, umo: str, number: str, arrived: bool) -> list[Part]:
+        """The files for which the plugin comes back, or that it has to wait some more."""
+        if arrived:
+            self.packs.forget(number)
+            return []
+        if (pack := self.packs.of(umo, number)) is None:
+            return _text("刚才的打包中断了，请再发一次。")
+        if not pack.done.wait(PACK_WAIT_SECONDS):
+            return [self._still_packing(pack)]
+        if pack.trouble:
+            return _text(pack.trouble)
+        size = f"{pack.bytes / 1e6:.0f} MB" if pack.bytes >= 1e6 else "不到 1 MB"
+        several = f"，分成 {len(pack.files)} 个文件" if len(pack.files) > 1 else ""
+        words = f"打包好了：{pack.articles} 篇博客，{pack.pictures} 张照片，{size}{several}。"
+        files = [{"kind": "file", "text": "", "path": str(path)} for path in pack.files]
+        said = _text("\n".join([words, *(f"（{note}）" for note in pack.notes)]))
+        if len(files) + len(said) < self._fits(umo):  # one was that it had begun
+            return [*said, *files]
+        return [*files, *([part | {"after": True} for part in said] if pack.notes else [])]
 
     # -- translations of blogs that were not here before ----------------------------
 

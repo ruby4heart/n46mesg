@@ -51,6 +51,26 @@ class WordTests(unittest.TestCase):
             "更多": ("more",), "成员": ("members",), "那年今天": ("years",), "帮助": ("help",),
         })
 
+    def test_what_to_pack(self):
+        self.check({
+            "打包": ("pack",), "打包 井上和 12月": ("pack", "井上和", "2026-12-01~2026-12-31"),
+            "井上 上个月 打包": ("pack", "井上", "2026-11-01~2026-11-30"), "打包下载 井上 2025年的照片": ("pack", "井上", "2025-01-01~2025-12-31"),
+            "打包 第2篇": ("pack", 2), "打包 最新 井上": ("pack", "井上", 1), "打包 井上 3篇": ("pack", "井上", 3),
+            "zip 井上 半年": ("pack", "井上", "2026-06-26~2026-12-25"), "打包 所有成员 今天": ("pack", "2026-12-25"),
+            "打包 消息 井上 12月": ("drawn",), "搜索 打包": ("messages", "打包"),
+        })
+        for text, order in {"打包 全部 井上": "all", "打包 停止": "stop", "打包 最早 井上": "oldest", "打包 井上": ""}.items():
+            with self.subTest(text):
+                self.assertEqual(understand(text, FRIDAY).order, order)
+
+    def test_the_last_months(self):
+        self.check({text: ("messages", days) for text, days in {
+            "最近一个月": "2026-11-26~2026-12-25", "近3个月": "2026-09-27~2026-12-25", "最近一年": "2025-12-26~2026-12-25",
+            "这个月": "2026-12-01~2026-12-31", "3月": "2026-03-01~2026-03-31",
+        }.items()})
+        with self.assertRaises(DownloadError):
+            understand("0个月", FRIDAY)
+
     def test_days(self):
         self.check({text: ("messages", day) for text, day in {
             "今天": "2026-12-25", "昨日": "2026-12-24", "前天": "2026-12-23", "大前天": "2026-12-22",
