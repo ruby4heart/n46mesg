@@ -193,9 +193,11 @@ class MoveTests(Place):
 
     def test_a_large_file_is_copied_in_pieces(self):
         steps = []
-        for size, stop_after in ((50, None), (300, None), (300, 3)):
+        for second, (size, stop_after) in enumerate(((50, None), (300, None), (300, 3)), 1_700_000_000):
             stopped = threading.Event()
             put(self.usual / "speech/model.bin", os.urandom(size))
+            # Written twice within one tick of the clock, the file would look as if nothing had changed.
+            os.utime(self.usual / "speech/model.bin", (second, second + 0.123))
             steps.clear()
 
             def step(done, total):
