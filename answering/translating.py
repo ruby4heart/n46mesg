@@ -30,6 +30,11 @@ STYLE = (
     "语气的亲疏和原文一样。日语常常省略主语，看不出是谁时不要擅自写成“他”或“她”。"
     "颜文字、emoji、换行和段落保持原样。不要漏译，不要补充、解释或总结。"
 )
+GOOD_WORDS = (
+    "用词要规范：用普通读者都懂的标准中文词，不用饭圈用语和网络流行语，除了专有名词，不把日语的汉字词原样搬过来，也不要音译，不要夹进原文没有的英文。"
+    "比如アイドル是“偶像”，不是“爱豆”；ファンサ是“与粉丝互动”，不是“饭撒”；センター是“中心位”，不是“C位”或“center”；"
+    "推し是“最支持的成员”。语气照样可以活泼、亲切。"
+)
 KEEP_NAMES = (
     "专有名词一律照抄日文原文：人的姓名、团体名、歌名、专辑名、节目名、电台名、舞台和影视作品名、杂志和写真集名、"
     "演唱会和活动名。不翻译、不音译、不改成简体字，也不要换成别人的名字；名字后面的さん、くん一起照抄。"
@@ -38,6 +43,14 @@ KEEP_NAMES = (
     "亲昵、撒娇、开玩笑、本人自称，口气都要对得上，同一个人在同一篇里前后一致。"
     "只有在说明一个爱称怎么来的、请大家以后这样叫的时候，才写出日文，后面用括号注上中文。"
 )
+# What a service writes all the same now and then, or the dictionary said in earlier versions, and
+# how it is said properly.  Only what cannot be a part of anything else: 生写 is also in 学生写的.
+SLANG = {
+    "[爱愛]豆": "偶像", "[饭飯]撒": "互动", "打 ?call": "应援", "(?<![a-z])c位": "中心位", "里 ?center": "第二排中央",
+    "(?<=[一-鿿]) ?center(?! ?[a-z])": "中心位", "完售": "售罄", "大?千秋乐": "最终场", "生诞祭": "生日活动", "表题曲": "主打歌",
+    "solo ?曲": "独唱曲",
+}
+SLANG_WORDS = re.compile("|".join(f"({word})" for word in SLANG), re.I)
 
 
 @dataclass(frozen=True)
@@ -107,12 +120,23 @@ class Wording:
             for nickname, members in found.nicknames.items() if members
         )
         return (
-            STYLE + KEEP_NAMES
+            STYLE + GOOD_WORDS + KEEP_NAMES
             + ("这次的原文里有这些专有名词，译文里必须一字不差地出现：" + "、".join(found.names) + "。" if found.names else "")
             + (f"这次的原文里有这些成员的爱称（说的确实是人时）：{called}。" if called else "")
             + ("粉丝用语通常这样说（原文确实是这个意思时）：" + _pairs(found.usual) if found.usual else "")
             + word_rule(found.own)
         )
+
+    def proper(self, translation: str) -> str:
+        """Without the slang of fans, unless the user has put it into the dictionary."""
+        if not SLANG_WORDS.search(translation):
+            return translation
+        wanted = " ".join(self.glossary().words.values()).casefold()
+
+        def said(match: re.Match[str]) -> str:
+            return match[0] if match[0].strip().casefold() in wanted else list(SLANG.values())[match.lastindex - 1]
+
+        return SLANG_WORDS.sub(said, translation)
 
     def faithful(self, text: str, ask: Callable[[str], list[str]]) -> list[str]:
         """Ask for a translation, and once more if names have got lost on the way.
@@ -120,12 +144,12 @@ class Wording:
         `ask` gets what is to be added to the question.
         """
         found = self.names_in(text)
-        first = [names.mended(found, line) for line in ask("")]
+        first = [names.mended(found, self.proper(line)) for line in ask("")]
         missing = names.lost(found, "\n".join(first))
         if not missing:
             return first
         try:
-            second = [names.mended(found, line) for line in ask(
+            second = [names.mended(found, self.proper(line)) for line in ask(
                 "上一次的译文把这些专有名词译掉或漏掉了，这次必须按原文写出来：" + "、".join(missing) + "。"
             )]
         except Exception:  # the first one is better than nothing

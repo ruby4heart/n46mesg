@@ -739,6 +739,7 @@ async function requestTranslationBatch(providerId, credentials, batch) {
     "把下面每条日文偶像消息分别翻译成简体中文，不要合并不同消息。",
     /* The same words as in answering/translating.py. */
     "译文要像中文母语的人平时说话、写博客那样自然：先弄懂整句话的意思，再用中文里顺口的说法写出来，不要逐字对译，也不要照搬日语的语序和句式。撒娇、玩笑、口癖和语气词换成中文里相当的说法，语气的亲疏和原文一样。日语常常省略主语，看不出是谁时不要擅自写成“他”或“她”。颜文字、emoji、换行和段落保持原样。不要漏译，不要补充、解释或总结。",
+    GOOD_WORDS,
     "专有名词一律照抄日文原文：人的姓名、团体名、歌名、专辑名、节目名、电台名、舞台和影视作品名、杂志和写真集名、演唱会和活动名。不翻译、不音译、不改成简体字，也不要换成别人的名字；名字后面的さん、くん一起照抄。「」和『』里的内容，是作品名或节目名就照抄，是说的话就正常翻译。爱称和带ちゃん的叫法不照抄，译成中文粉丝平时的叫法，比如“某某酱”“小某某”：看语境挑读起来最顺的一种，亲昵、撒娇、开玩笑、本人自称，口气都要对得上，同一个人在同一篇里前后一致。只有在说明一个爱称怎么来的、请大家以后这样叫的时候，才写出日文，后面用括号注上中文。",
     "返回严格 JSON，不要使用 Markdown。",
     "输出格式：{\"translations\":[{\"id\":\"消息ID\",\"translation_zh\":\"中文译文\"}]}",
@@ -807,6 +808,16 @@ async function requestTranslationBatch(providerId, credentials, batch) {
   throw new Error("翻译 API 连续返回无效内容，请稍后重试。");
 }
 
+/* The same words as in answering/translating.py. */
+const GOOD_WORDS = "用词要规范：用普通读者都懂的标准中文词，不用饭圈用语和网络流行语，除了专有名词，不把日语的汉字词原样搬过来，也不要音译，不要夹进原文没有的英文。比如アイドル是“偶像”，不是“爱豆”；ファンサ是“与粉丝互动”，不是“饭撒”；センター是“中心位”，不是“C位”或“center”；推し是“最支持的成员”。语气照样可以活泼、亲切。";
+const SLANG = [
+  [/[爱愛]豆/gi, "偶像"], [/[饭飯]撒/gi, "互动"], [/打 ?call/gi, "应援"],
+  [/(?<![a-z])c位/gi, "中心位"], [/里 ?center/gi, "第二排中央"], [/(?<=[一-鿿]) ?center(?! ?[a-z])/gi, "中心位"],
+  [/完售/gi, "售罄"], [/大?千秋乐/gi, "最终场"], [/生诞祭/gi, "生日活动"],
+  [/表题曲/gi, "主打歌"], [/solo ?曲/gi, "独唱曲"]
+];
+const properWords = (text) => SLANG.reduce((said, [word, meaning]) => said.replace(word, meaning), String(text || "").trim());
+
 async function translateImportedMessages(messages, providerId) {
   const candidates = messages.filter((message) => String(message.text || "").trim());
   if (!candidates.length) {
@@ -834,7 +845,7 @@ async function translateImportedMessages(messages, providerId) {
     );
     translations.forEach((item) => {
       const message = messageById.get(String(item?.id || ""));
-      const translation = String(item?.translation_zh || "").trim();
+      const translation = properWords(item?.translation_zh);
       if (!message || !translation) return;
       message.translation_zh = translation;
       message.translation_provider = providerId;
@@ -1373,6 +1384,7 @@ async function runOcrTranslation() {
   const prompt = [
     "你是日文消息截图 OCR 和翻译助手。",
     "请识别图片中成员发给粉丝的消息时间和正文内容，并把正文翻译成自然简体中文。",
+    GOOD_WORDS,
     "时间通常在昵称旁边，例如 5/26 20:17。请保留截图里的月/日和时/分格式。",
     "忽略头像、昵称、菜单、省略号、按钮、水印和其他应用界面文字。",
     "如果有多条消息，请按从上到下的顺序保留。time 用换行分隔；original 和 translation_zh 用两个换行分隔。",
@@ -1389,6 +1401,7 @@ async function runOcrTranslation() {
       }
       const deepseekPrompt = [
         "请把下面的日文消息翻译成自然简体中文。",
+        GOOD_WORDS,
         "如果文本中含有类似 5/26 20:17 的时间，请提取到 time；否则 time 为空字符串。",
         "返回严格 JSON，不要使用 Markdown，不要添加解释。",
         "JSON 格式必须是：{\"time\":\"5/26 20:17\",\"original\":\"原文\",\"translation_zh\":\"中文翻译\"}",
@@ -1451,7 +1464,7 @@ async function runOcrTranslation() {
 
     els.ocrTime.value = extractTimeValue(parsed);
     els.ocrOriginal.value = String(parsed.original || "").trim();
-    els.ocrTranslation.value = String(parsed.translation_zh || "").trim();
+    els.ocrTranslation.value = properWords(parsed.translation_zh);
     setOcrStatus("识别翻译完成。", "ok");
   } catch (error) {
     setOcrStatus(error.message || "识别翻译失败。", "error");

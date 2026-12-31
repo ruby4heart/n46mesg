@@ -257,6 +257,39 @@ class WordingTests(unittest.TestCase):
         self.assertTrue(all("词语固定这样翻译" in prompt for prompt in asked))
 
 
+class GoodWordsTests(unittest.TestCase):
+    """What fans call things among themselves is not for a translation."""
+
+    setUp = WordingTests.setUp
+
+    FANS = ("爱豆", "饭撒", "神推", "单推", "箱推", "换推", "入坑", "完售", "生写", "千秋乐", "生诞", "表题曲", "center", "call", "solo", "c/w")
+
+    def test_the_dictionary_says_it_properly(self):
+        terms = {ja: entry.zh for ja, entry in built_in().items() if entry.kind == "term"}
+        self.assertEqual((terms["アイドル"], terms["センター"], terms["推し"]), ("偶像", "中心位", "最支持的成员"))
+        self.assertEqual({ja: zh for ja, zh in terms.items() if any(word in zh for word in self.FANS)}, {})
+        rules = Wording(self.book.glossary).rules("アイドルとしてセンターに")
+        self.assertIn("「アイドル」→「偶像」；「センター」→「中心位」", rules)
+        self.assertIn("不是“爱豆”", Wording(self.book.glossary).rules("おはよう"))  # always
+
+    def test_what_a_service_writes_all_the_same_is_put_right(self):
+        rules = Wording(self.book.glossary)
+        self.assertEqual(rules.faithful("アイドル", lambda more: ["做爱豆真好，给你打 Call", "站在C位，收到了饭撒"]), ["做偶像真好，给你应援", "站在中心位，收到了互动"])
+        self.assertEqual(rules.proper("第一次当 center，里 center是谁，双 center的表题曲完售，大千秋乐"), "第一次当中心位，第二排中央是谁，双中心位的主打歌售罄，最终场")
+        for untouched in ("红豆和土豆", "ABC位置", "打电话", "学生写的信", "Sakae Center", "在 center stage"):
+            self.assertEqual(rules.proper(untouched), untouched)
+
+    def test_the_user_may_want_it_that_way(self):
+        self.book.change({"ja": "アイドル", "zh": "爱豆"})
+        rules = Wording(self.book.glossary)
+        self.assertEqual(rules.proper("爱豆的C位"), "爱豆的中心位")
+        self.assertIn("「アイドル」→「爱豆」", rules.rules("アイドル"))
+
+    def test_a_letter_may_still_be_written_like_that(self):
+        for written, ja in {"爱豆": "アイドル", "偶像": "アイドル", "饭撒": "ファンサ", "C位": "センター", "箱推": "箱推し", "生写": "生写真"}.items():
+            self.assertIn(f"「{written}」→「{ja}」", self.book.rule(f"{written}！", into_japanese=True))
+
+
 class BuiltInTests(unittest.TestCase):
     def test_every_entry_is_complete(self):
         entries = built_in()

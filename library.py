@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.parse import quote, urlparse
 
+import wording
 from answering.basics import highlights, japan_day, same_days
 from answering.kept import some
 from backdrops import Backdrops
@@ -120,7 +121,10 @@ class GroupArchive:
                 self._stamps[name] = stamp
         stamp = self._stamp(self.root / SPOKEN)
         if stamp <= 0 or stamp != self._stamps.get(SPOKEN):
-            self.spoken = self.read_optional(SPOKEN, {})
+            self.spoken = {
+                name: [line | {"zh": wording.RULES.proper(line["zh"])} if line.get("zh") else line for line in lines]
+                for name, lines in self.read_optional(SPOKEN, {}).items()
+            }
             self._stamps[SPOKEN] = stamp
         if changed:
             self._merge()
@@ -134,9 +138,11 @@ class GroupArchive:
                 if old.get("text") == message.get("text"):
                     message = message | {"translation_zh": old["translation_zh"]}
             found[message["id"]] = message
+        # Translations of earlier versions were not always put well.
         self.messages = sorted(
             (
-                message for message in found.values()
+                message | {"translation_zh": wording.RULES.proper(message["translation_zh"])} if message.get("translation_zh") else message
+                for message in found.values()
                 if not is_empty(message) or f"{message['id']}_file" in self.media
             ),
             key=message_sort_key,

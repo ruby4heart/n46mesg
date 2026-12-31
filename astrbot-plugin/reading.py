@@ -68,6 +68,9 @@ class Reader:
             state = json.loads(self.path.read_text("utf-8"))
             self.plan, self.found, self.sent, self.read = (state[name] for name in ("plan", "found", "sent", "read"))
             self.plan_mark = state.get("plan_mark", "")
+            proper = Wording().proper  # what earlier versions have translated
+            for row in (row for rows in self.found.values() for row in rows.values()):
+                row |= {name: proper(row[name]) for name in ("title_zh", "translation")}
         except (OSError, ValueError, KeyError, TypeError):
             pass
 

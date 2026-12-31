@@ -22,8 +22,13 @@ from .people import halves, people
 
 KINDS = {"nickname": "日文爱称", "called": "中文叫法", "song": "歌曲", "show": "节目和活动", "term": "用语"}
 NAMES = ("nickname", "called")  # these belong to members
-# What many fans write as well, for letters.
-ALSO_WRITTEN = {"咪咕力": "ミーグリ", "线下咪咕力": "リアルミーグリ"}
+# What many fans write as well, for letters.  A translation never says it like this.
+ALSO_WRITTEN = {
+    "咪咕力": "ミーグリ", "线下咪咕力": "リアルミーグリ", "爱豆": "アイドル", "饭撒": "ファンサ", "C位": "センター", "打call": "コール",
+    "个握": "個握", "全握": "全握", "千秋乐": "千秋楽", "生诞祭": "生誕祭", "完售": "完売", "生写": "生写真", "选拔": "選抜",
+    "表题曲": "表題曲", "座长": "座長", "神应对": "神対応", "单推": "単推し", "神推": "神推し", "箱推": "箱推し", "同担": "同担",
+    "入坑": "沼落ち", "远征": "遠征",
+}
 
 
 @dataclass(frozen=True)

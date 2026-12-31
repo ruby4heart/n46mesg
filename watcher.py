@@ -859,6 +859,7 @@ class TranslationClient:
         letter = {key: str(answer.get(key) or "").strip() for key in ("letter_ja", "meaning_zh")}
         if not letter["letter_ja"]:
             raise DownloadError("翻译 API 没有返回日语译文")
+        letter["meaning_zh"] = wording.RULES.proper(letter["meaning_zh"])
         return letter
 
     def translate_lines(self, lines: list[str], what: str = "") -> list[str]:
@@ -897,6 +898,7 @@ class TranslationClient:
         if not isinstance(result, list) or len(result) != len(lines) or not all(isinstance(line, dict) for line in result):
             raise DownloadError("翻译 API 返回的行数不一样，可以再试一次")
         ready = [{key: str(line.get(key) or "").strip() for key in ("ja", "kana", "zh")} for line in result]
+        ready = [line | {"zh": wording.RULES.proper(line["zh"])} for line in ready]
         if not all(line["ja"] and line["kana"] for line in ready):
             raise DownloadError("翻译 API 没有返回日语和读音，可以再试一次")
         return ready

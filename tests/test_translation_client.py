@@ -85,6 +85,16 @@ class TranslationClientTests(unittest.TestCase):
             """
         )
 
+    def test_the_slang_of_fans_is_put_right(self):
+        self.run_javascript(
+            """
+            assert.equal(properWords(" 爱豆为大家打 Call，站在C位 "), "偶像为大家应援，站在中心位");
+            assert.equal(properWords("第一次当 center，里 center，表题曲完售"), "第一次当中心位，第二排中央，主打歌售罄");
+            assert.equal(properWords("红豆、ABC位、学生写的信"), "红豆、ABC位、学生写的信");
+            assert.equal(properWords(undefined), "");
+            """
+        )
+
     def test_missing_translations_fail_after_one_retry(self):
         self.run_javascript(
             """

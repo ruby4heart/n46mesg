@@ -146,7 +146,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "2.3.1"
+APP_VERSION = "2.3.2"
 MENDED = mending.mend(ROOT)  # before anything below opens its files
 KEEPER = mending.Keeper(ROOT)
 DOWNLOAD_ROOT = ROOT / "downloads"
@@ -1882,6 +1882,7 @@ def telegram_message_text(
     service_id: str = "nogizaka",
     template_settings: TelegramTemplateSettings | None = None,
 ) -> str:
+    message = message | {"translation_zh": wording.RULES.proper(str(message.get("translation_zh") or ""))}
     return message_text(message, member_name, service_id, template_settings or configured_telegram_template())
 
 
@@ -3430,7 +3431,7 @@ def message_payload(message: dict[str, Any], archive: Archive) -> dict[str, Any]
         "member_id": message.get("member_id"),
         "type": message.get("type"),
         "text": message.get("text", ""),
-        "translation_zh": message.get("translation_zh", ""),
+        "translation_zh": wording.RULES.proper(str(message.get("translation_zh") or "")),
         "published_at": message.get("published_at"),
         "updated_at": message.get("updated_at"),
         "is_silent": message.get("is_silent", False),

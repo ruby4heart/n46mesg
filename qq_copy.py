@@ -21,6 +21,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+import wording
 from answering import kept
 from answering.basics import JAPAN, SERVICES, DownloadError, format_timestamp, japan_day, message_sort_key
 from answering.feeds import entry_text, picture_address, stable_entry_id
@@ -36,7 +37,7 @@ DATES_SECONDS = 10 * 60
 DAYS_BACK, DAYS_AHEAD = 31, 92
 REST_SECONDS = 0.05  # between two members, so that nothing else has to wait
 ADDRESS = "/qq-copy/"
-PACKED_AS = 2  # changes when the blocks of articles have to be packed again
+PACKED_AS = 3  # changes when everything has to be packed again, although nothing was changed here
 WATCHED = ("metadata", "history", "media", "small", SPOKEN, "group.json")
 
 
@@ -214,7 +215,7 @@ class QqCopy:
                     stamps.append((root / name).stat().st_mtime_ns)
                 except OSError:
                     stamps.append(0)
-            sign = [year, *stamps, zlib.crc32(repr(loved).encode())]
+            sign = [PACKED_AS, year, *stamps, zlib.crc32(repr(loved).encode())]
             known = before.get(key)
             if known and known["sign"] == sign and {*known["blocks"].values(), known["media"]} <= here:
                 groups[key] = known
@@ -315,9 +316,9 @@ class QqCopy:
             yield {
                 "id": row["entry_id"], "also": name if name != row["entry_id"] else "", "number": row["number"],
                 "published_at": row["published_at"], "member_name": row["member_name"],
-                "title": row["title"], "title_zh": str(translation.get("titleZh") or ""),
+                "title": row["title"], "title_zh": wording.RULES.proper(str(translation.get("titleZh") or "")),
                 "category_name": CATEGORY_NAMES.get(row["category"], ""),
-                "body": entry_text(entry), "translation": str(translation.get("bodyZh") or ""),
+                "body": entry_text(entry), "translation": wording.RULES.proper(str(translation.get("bodyZh") or "")),
                 "pictures": [picture_address(picture) for picture in entry.get("images") or []],
             }
 

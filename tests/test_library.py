@@ -255,6 +255,11 @@ class MessageLibraryTests(LibraryCase):
         saved = json.loads((archive.metadata_dir / "1.json").read_text(encoding="utf-8"))
         self.assertNotIn("translation_zh", saved)
 
+    def test_old_translations_are_shown_in_good_words(self):
+        self.save(self.archive(), 1, moment(hours=1), text="アイドル", translation_zh="我是爱豆")
+        self.assertEqual(self.library.find("nogizaka", 1, 1)[1]["translation_zh"], "我是偶像")
+        self.assertEqual(self.library.messages(service_id="nogizaka", group_id=1, text="偶像")["messages"][0]["translation_zh"], "我是偶像")
+
     def test_a_corrected_translation_is_kept_wherever_the_message_is(self):
         archive = self.archive()
         self.save(archive, 1, moment(hours=1), text="おはよう")

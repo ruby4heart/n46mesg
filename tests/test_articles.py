@@ -218,6 +218,13 @@ class CheckTests(ArticleCase):
         self.manager.translate("blog-1")
         self.assertFalse(self.manager.detail("blog-1")["outdated"])
 
+    def test_old_translations_are_shown_in_good_words(self):
+        self.feeds["nogizaka:blog"] = [article(1)]
+        self.check()
+        self.manager.store.set_translation("blog-1", {"titleZh": "爱豆", "bodyZh": "站在C位"})
+        shown = self.manager.detail("blog-1")
+        self.assertEqual((shown["title_zh"], shown["translation"]), ("偶像", "站在中心位"))
+
     def test_a_translation_is_only_replaced_when_that_is_wanted(self):
         self.feeds["nogizaka:blog"] = [article(1)]
         self.check()

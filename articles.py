@@ -132,6 +132,11 @@ def _json(text: Any, kind: type) -> Any:
     return value if isinstance(value, kind) else kind()
 
 
+def _translation(row: Any) -> dict[str, Any]:
+    """What has been translated; earlier versions did not always put it well."""
+    return {name: wording.RULES.proper(text) if isinstance(text, str) else text for name, text in _json(row["translation_json"], dict).items()}
+
+
 def _spaces(entry: dict[str, Any]) -> list[int]:
     """How many empty lines come before each paragraph and picture of entry_text()."""
     blocks = entry.get("contentBlocks") or []
@@ -180,7 +185,7 @@ class ArticleStore:
     def _adopt_old_rows(self, db: sqlite3.Connection) -> None:
         now = time.time()
         for row in db.execute("SELECT * FROM blog_entries").fetchall():
-            entry, translation = _json(row["entry_json"], dict), _json(row["translation_json"], dict)
+            entry, translation = _json(row["entry_json"], dict), _translation(row)
             db.execute(
                 "UPDATE blog_entries SET source=?, article_key=?, published_at=?, search=?,"
                 " read_at=?, announced_at=? WHERE entry_id=?",
@@ -246,7 +251,7 @@ class ArticleStore:
                 of(entry) != of(known) for of in (entry_text, _spaces, lambda one: one.get("title"))
             ):
                 entry = entry | {"id": row["entry_id"]}
-                translation = _json(row["translation_json"], dict)
+                translation = _translation(row)
                 if translation.get("of") == _version(known) and _letters(entry) == _letters(known):
                     translation["of"] = _version(entry)  # nothing to translate again
                 db.execute(
@@ -293,7 +298,7 @@ class ArticleStore:
             dict(row) | {
                 "attempts": row["attempts"] + 1,
                 "entry": _json(row["entry_json"], dict),
-                "translation": _json(row["translation_json"], dict),
+                "translation": _translation(row),
             }
             for row in rows
         ]
@@ -811,7 +816,7 @@ class ArticleManager:
                 while len(self.given) > MOST_GIVEN:
                     self.given.popitem(last=False)
                 continue
-            if not _json(row["translation_json"], dict).get("bodyZh") and translation["of"] == _version(
+            if not _translation(row).get("bodyZh") and translation["of"] == _version(
                 _json(row["entry_json"], dict)
             ):
                 self.store.set_translation(entry_id, translation)
@@ -830,7 +835,7 @@ class ArticleManager:
         """Because somebody wants to read it now, or does not like how it was put."""
         with self._alone(entry_id):
             row = self.store.get(entry_id)
-            entry, translation = _json(row["entry_json"], dict), _json(row["translation_json"], dict)
+            entry, translation = _json(row["entry_json"], dict), _translation(row)
             if again or not translation.get("bodyZh") or _outdated(entry, translation):
                 self._translate(entry_id, entry, self.settings())
 
@@ -941,7 +946,7 @@ class ArticleManager:
         """Save the pictures of an article because the user asked for it."""
         with self._alone(entry_id):
             row = self.store.get(entry_id)
-            entry, translation = _json(row["entry_json"], dict), _json(row["translation_json"], dict)
+            entry, translation = _json(row["entry_json"], dict), _translation(row)
             kept = self._keep(
                 entry_id, entry, translation, "original" if original else "small", again=original
             )
@@ -1026,7 +1031,7 @@ class ArticleManager:
 
     def _card(self, row: dict[str, Any], names: dict[int, str] | None = None) -> dict[str, Any]:
         """One article as the lists show it.  "names" are the members of the user."""
-        entry, translation = _json(row["entry_json"], dict), _json(row["translation_json"], dict)
+        entry, translation = _json(row["entry_json"], dict), _translation(row)
         source = row["source"]
         # A blog belongs to its author, news to everybody it mentions.
         about = plain_name(row["member_name"]) if kind_of(source) == "blog" else row["search"]
@@ -1056,7 +1061,7 @@ class ArticleManager:
         row = self.store.get(entry_id)
         if kind_of(row["source"]) != "blog":
             raise BlogRssError("只有博客可以做成长图")
-        entry, translation = _json(row["entry_json"], dict), _json(row["translation_json"], dict)
+        entry, translation = _json(row["entry_json"], dict), _translation(row)
         images = [
             {**picture, "proxyUrl": f"/api/site/picture?id={quote(entry_id)}&n={index}"}
             for index, picture in enumerate(entry.get("images") or [], 1)
@@ -1070,7 +1075,7 @@ class ArticleManager:
         """One article to read."""
         names = {group: plain_name(name) for group, name in (names or {}).items()}
         row = self.store.get(entry_id)
-        entry, translation = _json(row["entry_json"], dict), _json(row["translation_json"], dict)
+        entry, translation = _json(row["entry_json"], dict), _translation(row)
         directory = Path(row["archive_directory"]) if row["archive_directory"] else None
         kept = self._kept(directory) if directory else {}
 
