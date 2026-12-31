@@ -517,8 +517,8 @@ class ProgramTests(DoorCase):
         status, said = self.set(address="127.0.0.1:9")
         self.assertEqual((status, said["online"]["version"], said["online"]["trouble"]), (200, 2, "那里没有程序在运行，请检查地址和端口"))
         self.assertEqual(self.set(address="a b")[0], 400)
-        with patch.object(self.online, "check"):
-            self.set(address="https://words.example.com")
+        with patch.object(self.online, "check", return_value=False):
+            self.assertEqual(self.set(address="https://words.example.com")[0], 200)
         self.assertEqual(server.qq_word_server(), {"on": True, "address": "https://words.example.com"})
         self.assertEqual(self.set(on=False)[1]["online"]["version"], 0)
 

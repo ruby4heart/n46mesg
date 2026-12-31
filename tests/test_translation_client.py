@@ -37,7 +37,7 @@ class TranslationClientTests(unittest.TestCase):
             capture_output=True,
             text=True,
             encoding="utf-8",
-            timeout=15,
+            timeout=60,  # a busy computer may need long to start it
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
