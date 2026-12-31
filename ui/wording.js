@@ -80,7 +80,7 @@ async function askOnline(values = {}) {
 
 async function chooseOnline() {
   const { on, address, own } = wording.online;
-  const typed = h("input", { maxLength: 200, value: own ? address : "", placeholder: address && !own ? address : "123.45.67.89 或 https://words.example.com", "aria-label": "词库服务器的地址", autocomplete: "off", spellcheck: false });
+  const typed = h("input", { maxLength: 200, value: own ? address : "", placeholder: address && !own ? address : "服务器 IP 或 https:// 网址", "aria-label": "词库服务器的地址", autocomplete: "off", spellcheck: false });
   const wanted = h("input", { type: "checkbox", role: "switch", checked: on });
   const keep = await askDialog({
     title: "联网词库", ok: "保存",
