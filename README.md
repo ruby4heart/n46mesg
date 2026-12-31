@@ -1008,7 +1008,7 @@ qq_copy.py              给别的机器上的插件准备压缩的一份
 answering/              程序和插件共用的部分，也会放进插件文件：basics.py 时间和名字，words.py 听懂指令，
                         answers.py 回答指令，template.py 消息模板，kept.py 压缩的格式和读取，
                         sites.py 博客和新闻的四个来源，feeds.py 读取 RSS，
-                        official.py 从官网读以前的博客，packing.py 分卷和在 QQ 里打包博客照片，people.py 和 people.json 成员的爱称、中文叫法、读音和缩写，
+                        official.py 从官网读以前的博客，pairing.py 把日文和中文逐行对上，packing.py 分卷和在 QQ 里打包博客照片，people.py 和 people.json 成员的爱称、中文叫法、读音和缩写，
                         glossary.py 和 glossary.json 内置的词典，
                         translating.py 翻译文章和译文的规则，names.py 不翻译的名字，sheets.py 把几张照片拼成一张
 qq_menu.py              机器人在 QQ 里的菜单和指令面板
@@ -1017,11 +1017,11 @@ astrbot-plugin/         AstrBot 插件（装在别的机器上时，link.py 是�
 index.html              界面结构
 ui/                     界面样式与脚本（app.js 浏览，days.js 日历，memories.js 回忆，review.js 年度回顾，meets.js 见面会，signups.js 见面会报名，pictures.js 换照片，site.js 博客和新闻，
                         front.js 博客和新闻的首屏，schedule.js 日程，subtitles.js 语音字幕，finder.js 查找，atlas.js 全部功能，official.js 打开官网和订阅提醒，way.js 回到刚才的地方，
-                        collect.js 收齐博客和一位成员的全部内容，pack.js 批量打包，wording.js 改译文，glossary.js 翻译词典，callnames.js 成员叫法，backup.js 备份，news.js 更新后的说明，portraits.js 历代公式照，penlight.js 应援灯，backdrop.js 聊天背景，
+                        collect.js 收齐博客和一位成员的全部内容，pack.js 批量打包，wording.js 改消息的译文，editing.js 改博客的译文，glossary.js 翻译词典，callnames.js 成员叫法，backup.js 备份，news.js 更新后的说明，portraits.js 历代公式照，penlight.js 应援灯，backdrop.js 聊天背景，
                         mail.js 寄出的信，cue.js 提词卡，slopes.css 各处的坂道，motion.css 动效，
                         player.js 语音连播，settings.js 设置，guide.js 首次引导，tour.js 新手教程，qq.js 转发到 QQ，tools.js 制图，
                         widgets.js 菜单、提示、日期选择等小部件）
-blog-studio/            博客长图
+blog-studio/            博客长图（app.js 列表、预览和编辑，drawing.js 排版和分页，looks.js 样式和注音，portrait.js 公式照）
 packaging/              安装程序
 sakamichimsg.spec       PyInstaller 打包配置
 tests/
