@@ -82,6 +82,7 @@ from message_site import follows, situation, site_path
 from gate import SHORTEST, Gate, cookie_line
 from meets import Meets, is_meeting, short_event, split_talk, worth_telling
 from moving import Mover, left_behind, note
+from packs import PackDesk, span_words
 from photo_folder import PhotoFolder
 from portraits import Portraits
 import qq_menu
@@ -146,7 +147,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "2.3.3"
+APP_VERSION = "2.4.0"
 MENDED = mending.mend(ROOT)  # before anything below opens its files
 KEEPER = mending.Keeper(ROOT)
 DOWNLOAD_ROOT = ROOT / "downloads"
@@ -3644,6 +3645,7 @@ def letters_client(service_id: str, group_id: int) -> ApiClient | None:
 LETTERS = LetterBox(archive_root, letters_client)
 
 
+PACKS = PackDesk(ROOT / "state" / "packs", get_blog_manager)
 WALLPAPER = Wallpaper(ROOT / "state" / "wallpaper")
 CLIPBOARD = Clipboard(ROOT / "state" / "clipboard")
 
@@ -4066,6 +4068,106 @@ def query_day(params: dict[str, list[str]]) -> tuple[str, str, int]:
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
         raise DownloadError("日期无效")
     return params.get("service", [""])[0], day, int(params.get("group", ["0"])[0])
+
+
+PACK_DAY = re.compile(r"\d{4}-\d{2}-\d{2}|")
+PACK_PICTURES = {"image/png": ".png", "image/jpeg": ".jpg"}
+MAX_PACK_PICTURE = 60 << 20
+
+
+def pack_wish(values: dict[str, Any]) -> tuple[str, int, str, str]:
+    """Of whom and of which days, from the page.  Without a group it is every member."""
+    first, last = str(values.get("first") or ""), str(values.get("last") or "")
+    if not PACK_DAY.fullmatch(first) or not PACK_DAY.fullmatch(last):
+        raise DownloadError("日期无效")
+    if last and last < first:
+        raise DownloadError("开始的日期要在结束的日期前面")
+    service = get_service_profile(str(values.get("service") or "")).service_id
+    return service, int(values.get("group") or 0), first, last or "9999"
+
+
+def pack_members(service_id: str, group_id: int) -> dict[int, str]:
+    """Also the account of a whole group, if it is chosen itself."""
+    if not group_id:
+        return member_names(service_id)
+    name = member_names(service_id).get(group_id) or LIBRARY.names(service_id).get(group_id)
+    return {group_id: name} if name else {}
+
+
+def pack_plan(params: dict[str, list[str]]) -> dict[str, Any]:
+    """What would go into the file, before anything is made."""
+    values = {name: found[0] for name, found in params.items()}
+    service_id, group_id, first, last = pack_wish(values)
+    if values.get("kind") == "blogs":
+        names = [values["name"]] if values.get("name") else list(pack_members(service_id, group_id).values())
+        manager = get_blog_manager()
+        known = [(japan_day(row["published_at"]), row) for row in manager.store.of_members(f"{service_id}:blog", names)]
+        rows = [row for day, row in known if first <= day <= last]
+        return {
+            "articles": len(rows), "pictures": sum(len(manager.pictures_of(row)) for row in rows),
+            "months": sorted({day[:7] for day, _ in known if day}, reverse=True),
+        }
+    missing = [
+        {"group": group, "first": day} for group in pack_members(service_id, group_id)
+        if (day := ORGANIZER.missing_since(service_id, group, first, last)) is not None
+    ]
+    return LIBRARY.tally(service_id, group_id, first, last) | {
+        "missing": missing, "signed_in": bool(SESSION.account(service_id)[0]),
+        "months": sorted({day[:7] for day in LIBRARY.calendar(service_id, group_id)}, reverse=True),
+        "translates": bool(WatchSettings.load(LOCAL_CONFIG_PATH).translation.api_key),
+    }
+
+
+def begin_pack(body: dict[str, Any]) -> dict[str, Any]:
+    service_id, group_id, first, last = pack_wish(body)
+    names = pack_members(service_id, group_id)
+    who = names[group_id] if group_id in names else f"{SITE_SERVICES[service_id]}全部成员"
+    if body.get("kind") == "blogs":
+        if entry_id := str(body.get("entry") or ""):
+            return PACKS.order_blogs(service_id, [], "", "", entry_id=entry_id)
+        if name := str(body.get("name") or "")[:80]:
+            names, who = {0: name}, name
+        if not names:
+            raise DownloadError("还没有成员")
+        return PACKS.order_blogs(service_id, list(names.values()), first, last, who=who)
+    parts = LIBRARY.tally(service_id, group_id, first, last)["parts"]
+    parts = [part | {"name": names[part["group"]]} for part in parts if part["group"] in names]
+    if not parts:
+        raise DownloadError("这段时间在电脑上没有消息")
+    return PACKS.begin(
+        "messages", f"消息图片 {span_words(first, last)}", who, total=sum(part["days"] for part in parts),
+        by_member=len({part["group"] for part in parts}) > 1, by_month=len({part["month"] for part in parts}) > 1,
+    ) | {"parts": parts}
+
+
+def tell_packed(ready: dict[str, Any]) -> None:
+    if DESKTOP_NOTICE:
+        DESKTOP_NOTICE(f"{ready['who']} {ready['title']}，{ready['count']} 张图片。点这里保存", "打包好了", {"pack": True})
+
+
+PACKS.tell = tell_packed
+
+
+def change_pack(body: dict[str, Any]) -> dict[str, Any]:
+    action, number = str(body.get("action") or ""), str(body.get("id") or "")
+    if action == "begin":
+        return begin_pack(body)
+    if action == "step":
+        PACKS.step(number, done=int(body.get("done") or 0), words=str(body.get("words") or "")[:80])
+        return {"ok": True}
+    if action == "finish":
+        ready = PACKS.finish(number, [str(note)[:300] for note in list(body.get("notes") or [])[:10]])
+        if body.get("unseen") is True:
+            PACKS.tell(ready)
+        return ready
+    if action == "cancel":
+        return PACKS.cancel()
+    if action == "forget":
+        return PACKS.forget()
+    if action == "saved":
+        PACKS.was_saved(number)
+        return PACKS.status()
+    raise DownloadError("请求无效")
 
 
 def library_day(params: dict[str, list[str]]) -> dict[str, Any]:
@@ -4962,6 +5064,16 @@ def translate_library_message(service_id: str, group_id: int, message_id: int) -
     return LIBRARY.translate(service_id, group_id, message_id, lambda text: translator.translate(text, who))
 
 
+def translate_library_messages(body: dict[str, Any]) -> dict[str, Any]:
+    """Several messages of one member at once."""
+    service_id, group_id = str(body.get("service_id", "")), int(body.get("group_id", 0))
+    who = about_member(service_id, LIBRARY.names(service_id).get(group_id, ""))
+    translator = message_translator()
+    ids = [int(value) for value in list(body.get("ids") or [])[:40]]
+    found, trouble = LIBRARY.translate_many(service_id, group_id, ids, lambda text: translator.translate(text, who))
+    return {"translations": found, "trouble": trouble}
+
+
 def correct_translation(body: dict[str, Any]) -> str:
     """What the user wrote is kept in place of what the service said."""
     text = str(body.get("text") or "").strip()
@@ -5213,6 +5325,16 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, {"days": days})
             elif parsed.path == "/api/library/day":
                 self._json(HTTPStatus.OK, library_day(parse_qs(parsed.query)))
+            elif parsed.path == "/api/pack":
+                self._json(HTTPStatus.OK, PACKS.status())
+            elif parsed.path == "/api/pack/plan":
+                self._json(HTTPStatus.OK, pack_plan(parse_qs(parsed.query)))
+            elif parsed.path == "/api/pack/messages":
+                params = parse_qs(parsed.query)
+                self._json(HTTPStatus.OK, LIBRARY.period(*pack_wish({name: found[0] for name, found in params.items()})))
+            elif parsed.path == "/api/pack/file":
+                params = parse_qs(parsed.query)
+                self._send_pack(params.get("id", [""])[0], asks="asks" in params)
             elif parsed.path == "/api/library/favorites":
                 params = parse_qs(parsed.query)
                 self._json(
@@ -5462,6 +5584,13 @@ class Handler(BaseHTTPRequestHandler):
             except (DownloadError, OSError, ValueError) as exc:
                 self._error(HTTPStatus.BAD_REQUEST, str(exc))
             return
+        if parsed.path == "/api/pack/picture":
+            try:
+                self._receive_pack_picture(parse_qs(parsed.query))
+                self._json(HTTPStatus.OK, {"ok": True})
+            except (DownloadError, OSError, ValueError) as exc:
+                self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            return
         if parsed.path == "/api/library/listen":
             try:
                 self._json(HTTPStatus.OK, {"spoken": self._receive_sound(parsed)})
@@ -5488,6 +5617,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
             elif parsed.path == "/api/session/select":
                 self._json(HTTPStatus.OK, select_session(str(body.get("service_id", ""))))
+            elif parsed.path == "/api/pack":
+                self._json(HTTPStatus.OK, change_pack(body))
             elif parsed.path == "/api/library/read":
                 LIBRARY.mark_read(
                     str(body.get("service_id", "")), int(body.get("group_id", 0)),
@@ -5516,6 +5647,8 @@ class Handler(BaseHTTPRequestHandler):
                     int(body.get("message_id", 0)),
                 )
                 self._json(HTTPStatus.OK, {"translation_zh": translation})
+            elif parsed.path == "/api/library/translate-many":
+                self._json(HTTPStatus.OK, translate_library_messages(body))
             elif parsed.path == "/api/library/translation":
                 self._json(HTTPStatus.OK, {"translation_zh": correct_translation(body)})
             elif parsed.path == "/api/wording":
@@ -6214,6 +6347,37 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 path.unlink(missing_ok=True)
 
+    def _receive_pack_picture(self, params: dict[str, list[str]]) -> None:
+        """One drawn day, or a part of it if there was a lot to say."""
+        def value(name: str) -> str:
+            return params.get(name, [""])[0]
+
+        suffix = PACK_PICTURES.get(self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower())
+        length = int(self.headers.get("Content-Length") or 0)
+        if not suffix or not 0 < length <= MAX_PACK_PICTURE or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value("day")):
+            raise DownloadError("图片无效")
+        data = self.rfile.read(length)
+        if len(data) != length:
+            raise DownloadError("图片没有完整传来")
+        PACKS.add_page(
+            value("id"), member=value("member"), day=value("day"), part=int(value("part") or 1),
+            parts=int(value("parts") or 1), suffix=suffix, data=data,
+        )
+
+    def _send_pack(self, number: str, *, asks: bool) -> None:
+        """If the user is still asked where to put it, the page tells when it is there."""
+        path, name = PACKS.file(number)
+        with path.open("rb") as source:
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Length", str(path.stat().st_size))
+            self.send_header("Content-Disposition", f"attachment; filename=\"sakamichimsg.zip\"; filename*=UTF-8''{quote(name)}")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            shutil.copyfileobj(source, self.wfile, 1 << 20)
+        if not asks:
+            PACKS.was_saved(number)
+
     def _receive_backup(self) -> dict[str, Any]:
         remaining = int(self.headers.get("Content-Length") or 0)
         if remaining <= 0:
@@ -6342,6 +6506,7 @@ class LocalService:
         BIRTHDAYS.stop()
         MORNING_DATES.stop()
         PHOTO_FOLDER.stop()
+        PACKS.stop()
         AUTO_BACKUP.stop()
         QQ_LINK.stop()
         get_background_watcher().stop()

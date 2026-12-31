@@ -163,23 +163,26 @@ class BlogArchive:
                 return
             self.stopping.wait(min(left, 0.3))
 
-    def _page(self, address: str) -> str:
+    def _page(self, address: str, pause: Callable[[float], None]) -> str:
         for wait in (*PATIENCE, None):
             try:
                 return self.fetcher(address)[0].decode("utf-8", "replace")
             except (OSError, HTTPException, ValueError) as exc:
                 if wait is None:
                     raise BlogRssError("官网现在读不到，请过一会儿再试") from exc
-            self._pause(wait)
+            pause(wait)
         raise AssertionError("unreachable")
 
-    def pages(self, service: str, number: str, job: dict[str, Any]) -> Iterator[list[dict[str, Any]]]:
-        """From the latest to the first."""
+    def pages(
+        self, service: str, number: str, job: dict[str, Any], pause: Callable[[float], None] | None = None
+    ) -> Iterator[list[dict[str, Any]]]:
+        """From the latest to the first.  Another kind of work brings its own way to rest and to stop."""
+        pause = pause or self._pause
         seen: set[str] = set()
         size = AT_ONCE[service]
         for page in range(MOST_PAGES):
             address = LISTS[service].format(number=number, size=size, start=page * size, page=page)
-            entries, total = READERS[service](self._page(address), address)
+            entries, total = READERS[service](self._page(address, pause), address)
             job["total"] = total or job["total"]
             fresh = [entry for entry in entries if entry["key"] not in seen]
             seen.update(entry["key"] for entry in fresh)
@@ -187,7 +190,7 @@ class BlogArchive:
                 yield fresh
             if not fresh or len(entries) < size or (total and len(seen) >= total):
                 return
-            self._pause(PAUSE_SECONDS)
+            pause(PAUSE_SECONDS)
 
     def _collect(self, job: dict[str, Any], result: dict[str, Any]) -> None:
         service, name = job["service"], job["name"]

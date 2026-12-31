@@ -424,7 +424,8 @@ function connectDays() {
     { label: "回到今天", disabled: days.day === today(), run: () => void showDay(today()) },
     { label: "去官网再查一次", disabled: Boolean(days.looking) || !app.connected.includes(app.world), run: () => void lookUpDay(true) },
     "-",
-    { label: "缓存照片…", run: () => void chooseMedia() }
+    { label: "缓存照片…", run: () => void chooseMedia() },
+    { label: "按日期打包成图片…", run: () => void openPack({ kind: "messages", member: memoriesMember() }) }
   ]));
   let timer = 0;
   $("daysSearch").addEventListener("input", () => {

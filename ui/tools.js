@@ -1058,7 +1058,7 @@ function convertImportedMessage(message, text) {
     text: previewText,
     mediaUrl,
     mediaName: `${message.id}-${apiType || type}`,
-    noAudio: true,
+    noAudio: message.silent ?? message.is_silent ?? true,
     duration: Number(message.duration || message.audio_duration || 0) || 0
   };
 }
@@ -2035,20 +2035,20 @@ function drawMultiline(ctx, text, x, y, maxWidth, lineHeight, size = MESSAGE_FON
   return lines.length * lineHeight;
 }
 
+async function loadMessageFonts() {
+  if (!document.fonts) return;
+  await Promise.all([
+    document.fonts.load('400 16px "Nogizaka Message Noto Sans JP"'),
+    document.fonts.load('600 16px "Nogizaka Message Noto Sans JP"'),
+    document.fonts.load('400 16px "Bundled Noto Sans SC"'),
+    document.fonts.load('600 16px "Bundled Noto Sans SC"')
+  ]);
+}
+
+const PICTURE_SPACE = { width: 560, top: 22, bottom: 26, gap: 42 };
+
 async function renderCanvas() {
-  if (document.fonts) {
-    await Promise.all([
-      document.fonts.load('400 16px "Nogizaka Message Noto Sans JP"'),
-      document.fonts.load('600 16px "Nogizaka Message Noto Sans JP"'),
-      document.fonts.load('400 16px "Bundled Noto Sans SC"'),
-      document.fonts.load('600 16px "Bundled Noto Sans SC"')
-    ]);
-  }
-  const scale = 2;
-  const width = 560;
-  const paddingTop = 22;
-  const paddingBottom = 26;
-  const gap = 42;
+  await loadMessageFonts();
   const messages = state.messages.length ? state.messages : [{
     type: "text",
     time: state.defaultTime || "5/26 18:03",
@@ -2062,38 +2062,42 @@ async function renderCanvas() {
 
   const ctxMeasure = els.canvas.getContext("2d");
   const heights = messages.map((msg, index) => measureMessage(ctxMeasure, msg, mediaImages[index]));
-  const height = Math.ceil(
-    paddingTop + paddingBottom + heights.reduce((sum, value) => sum + value, 0) + gap * (messages.length - 1)
-  );
-
-  els.canvas.width = width * scale;
-  els.canvas.height = height * scale;
-  els.canvas.style.width = `${width}px`;
+  const avatar = await loadImage(state.avatarDataUrl || defaultAvatarUrl);
+  const height = drawMessages(els.canvas, messages.map((msg, index) => (
+    { msg, height: heights[index], media: mediaImages[index], name: state.memberName, avatar }
+  )));
+  els.canvas.style.width = `${PICTURE_SPACE.width}px`;
   els.canvas.style.height = `${height}px`;
+  return els.canvas.toDataURL("image/png");
+}
 
-  const ctx = els.canvas.getContext("2d");
+/* Messages the way the app of the site shows them, one below the other. */
+function drawMessages(canvas, items, scale = 2) {
+  const { width, top, bottom, gap } = PICTURE_SPACE;
+  const height = Math.ceil(top + bottom + items.reduce((sum, item) => sum + item.height, 0) + gap * (items.length - 1));
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
+
+  const ctx = canvas.getContext("2d");
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, width, height);
 
-  const avatar = await loadImage(state.avatarDataUrl || defaultAvatarUrl);
-
-  let y = paddingTop;
-  messages.forEach((msg, index) => {
+  let y = top;
+  items.forEach(({ msg, height: messageHeight, media: img, name, avatar }) => {
     const xAvatar = 23;
     const xBody = 100;
     const bubbleX = 100;
     const bubbleY = y + 31;
     const bubbleWidth = 407;
-    const messageHeight = heights[index];
 
     drawAvatar(ctx, avatar, xAvatar, y, 55);
 
     ctx.textBaseline = "top";
     ctx.font = font(16);
     ctx.fillStyle = "#333333";
-    ctx.fillText(state.memberName, xBody, y + 1);
-    const nameWidth = Math.min(ctx.measureText(state.memberName).width, 210);
+    ctx.fillText(name, xBody, y + 1);
+    const nameWidth = Math.min(ctx.measureText(name).width, 210);
     ctx.fillStyle = "#4b4f53";
     ctx.fillText(msg.time, xBody + nameWidth + 23, y + 1);
     ctx.font = font(20, 700);
@@ -2136,7 +2140,6 @@ async function renderCanvas() {
       ctx.fillText(formatAudioTime(msg.duration), bubbleX + bubbleWidth - 24, bubbleY + 96);
       ctx.textAlign = "left";
     } else {
-      const img = mediaImages[index];
       const mediaSize = getMediaRenderSize(msg, img);
       const mediaWidth = mediaSize.width;
       const mediaHeight = mediaSize.height;
@@ -2198,8 +2201,7 @@ async function renderCanvas() {
 
     y += messageHeight + gap;
   });
-
-  return els.canvas.toDataURL("image/png");
+  return height;
 }
 
 async function showExport() {

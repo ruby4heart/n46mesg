@@ -559,6 +559,24 @@ class Organizer:
         ]
         return bool(histories) and all(history.covers(day) for history in histories)
 
+    def missing_since(self, service_id: str, group_id: int, first: str, last: str) -> str | None:
+        """From which day on messages of these days may still be only on the site, or None.
+
+        Without a first day that is "" if nothing has been read yet from the very beginning.
+        """
+        if not self.token(service_id) or group_id not in (self.subscribed(service_id) or {group_id}):
+            return None  # nobody to ask
+        root = next(iter(self.library.roots(service_id, group_id)), None)
+        state = History(root).state() if root else {}
+        now = datetime.now(tz=timezone.utc)
+        last = min(last, japan_day(format_timestamp(now - timedelta(days=1))))
+        if cursor := str(state.get("cursor") or ""):
+            first = max(first, japan_day(cursor))  # what was sent before that has been read
+        known = set(state.get("days") or ())
+        while first and first in known:
+            first = str(date.fromisoformat(first) + timedelta(days=1))
+        return first if first <= last else None
+
     def look_up(self, service_id: str, day: str, group_id: int = 0) -> dict[str, Any]:
         """Ask the site for everything that was sent on one day.
 

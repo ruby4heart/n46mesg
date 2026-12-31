@@ -34,8 +34,8 @@ from virtual_screen import VirtualScreen
 PORT = 5246  # another one than on a computer, so that both can be open there side by side
 OPEN_PORT = 5247
 SLOWEST = 60  # a visitor from outside who sends nothing for this long is not waited for
-# These are passed on as messages and articles already, where the user has chosen that.
-PASSED_ON = {"kind", "article"}
+# Messages and articles are passed on already, where the user has chosen that; a finished ZIP waits on the page.
+PASSED_ON = {"kind", "article", "pack"}
 
 
 def own_certificate(path: Path) -> ssl.SSLContext:

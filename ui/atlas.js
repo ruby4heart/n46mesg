@@ -35,6 +35,7 @@ function atlasGroups() {
       ["calendar", "按日期查找", "聊天右上角的 ⋯", () => inChat((member) => openDaysOf(member, today())), "riqi natian 哪天"],
       ["translate", "翻译、复制、收藏一条", "在那条消息上点右键", () => inChat(() => toast("在一条消息上点右键试试")), "fanyi fuzhi shoucang 稍后再看 未读"],
       ["photo", "几条消息做成图片", "聊天右上角的 ⋯", () => inChat(startPicking), "截图 分享 jietu tupian"],
+      ["download", "一个月、一年的消息做成图片，打包成 ZIP", "聊天右上角的 ⋯，或“制图”右上角的“批量打包”", () => openPack({ kind: "messages", member: app.chat?.member }), "批量 导出 压缩包 翻译 全部 dabao daochu piliang zip"],
       ["text", "写信", "聊天右上角的 ⋯，中文写好翻成日语", () => inChat(writeLetter), "letter xiexin 寄信"],
       ["photo", "聊天背景", "聊天右上角的 ⋯", () => inChat((member) => openBackdrop(member)), "beijing 壁纸"],
       ["inbox", "补抓以前的消息和博客", "聊天右上角的 ⋯", () => inChat(openGather), "历史 全部 下载 收齐 bozhua lishi"]
@@ -47,6 +48,7 @@ function atlasGroups() {
     ["博客、新闻和日程", [
       ["blog", "博客", `${here}的全部博客，能翻译、收藏`, () => goTo("blog"), "boke"],
       ["studio", "博客长图", "制图 → 博客长图，或文章右上角的 ⋯", () => goTo("studio", "blog"), "changtu 官方样式"],
+      ["download", "博客照片打包成 ZIP", "博客列表的 ⋯；只要一篇的，在那篇右上角的 ⋯", () => openPack({ kind: "blogs", member: app.chat?.member }), "原图 下载 导出 批量 dabao daochu xiazai zip"],
       ["calendar", "日程和提醒", "“新闻”最上面的“日程”", () => openPlan(), "richeng 演出 电视 tixing"]
     ]],
     ["回忆", [

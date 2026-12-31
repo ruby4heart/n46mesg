@@ -346,6 +346,9 @@ function shelfMenu(shelf) {
     shelf.kind === "blog" && mine && {
       label: "收齐我的成员的全部博客…", disabled: Boolean(collecting.status?.job), run: collectMine
     },
+    shelf.kind === "blog" && {
+      label: "照片打包成 ZIP…", run: () => void openPack({ kind: "blogs", name: shelf.choice === MINE ? "" : shelf.choice })
+    },
     "-", { label: "博客和新闻的设置", run: () => goTo("settings", "receive") }
   ];
 }
@@ -514,6 +517,7 @@ function articleMenu(article) {
     article.link && { label: "复制链接", run: () => void copyText(article.link) },
     article.link && { label: "在官网打开", run: () => openOutside(article.link) },
     article.kind === "blog" && { label: "做成长图", run: () => toStudio(article) },
+    article.kind === "blog" && article.pictures > 0 && { label: `照片打包成 ZIP（${article.pictures} 张原图）`, run: () => void packArticle(article) },
     details && article.translation && { label: "重新翻译", run: () => void translateArticle(article) },
     "-", more.some((item) => item && item !== "-") && { label: "更多", more }
   ];

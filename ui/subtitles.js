@@ -172,10 +172,10 @@ function subtitleMenu(message) {
 
 /* ---------- showing the lines ---------- */
 
-function saidInVideo(message) {
+function saidInVideo(message, mode = app.textMode) {
   const lines = message.spoken || [];
-  const zh = app.textMode === "original" ? "" : lines.map((line) => line.zh).filter(Boolean).join("\n");
-  const ja = zh && app.textMode === "translation" ? "" : lines.map((line) => line.text).join("\n");
+  const zh = mode === "original" ? "" : lines.map((line) => line.zh).filter(Boolean).join("\n");
+  const ja = zh && mode === "translation" ? "" : lines.map((line) => line.text).join("\n");
   return [ja ? h("p", { class: "ja", lang: "ja" }, ja) : null, zh ? h("p", { class: "zh" }, zh) : null];
 }
 

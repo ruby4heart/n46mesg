@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/ui/splash.css">
   <link rel="stylesheet" href="/ui/card.css">
   <link rel="stylesheet" href="/ui/looks.css">
+  <link rel="stylesheet" href="/ui/pack.css">
   <link rel="stylesheet" href="/ui/glossary.css">
   <link rel="stylesheet" href="/ui/atlas.css">
   <link rel="stylesheet" href="/ui/stage.css">
@@ -126,6 +127,7 @@
       <button type="button" class="last" data-goto="studio"><svg><use href="#i-studio"/></svg>制图</button>
       <button type="button" data-goto="settings"><svg><use href="#i-settings"/></svg>设置</button>
     </nav>
+    <button type="button" class="receiving packing" id="packChip" hidden><i></i><span></span></button>
     <button type="button" class="receiving" id="receivingChip" data-goto="settings" data-goto-tab="receive" hidden><i></i><span>读取中</span></button>
   </aside>
 
@@ -343,6 +345,7 @@
           <button type="button" data-tab="ocr">识图翻译</button>
           <button type="button" data-tab="blog">博客长图</button>
         </nav>
+        <button type="button" class="btn secondary pack-open" id="packOpen"><svg><use href="#i-download"/></svg>批量打包</button>
       </header>
       <div class="studio">
         <div class="studio-tools scroll">
@@ -1060,6 +1063,36 @@
       <button type="button" class="btn secondary" id="gatherStop" hidden>停止</button><button type="button" class="btn" id="gatherStart">全部收齐</button></div>
     <button type="button" class="icon-button card-close" id="gatherClose" title="关闭（Esc）" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
   </dialog>
+  <dialog class="gather pack" id="pack" aria-labelledby="packTitle" tabindex="-1">
+    <header><span id="packFace"></span><div><small>打包成 ZIP</small><h2 id="packTitle"></h2></div></header>
+    <div class="pack-ask" id="packAsk">
+      <div class="segmented" id="packKind" role="group" aria-label="打包什么">
+        <button type="button" data-kind="messages">消息做成图片</button><button type="button" data-kind="blogs">博客照片</button>
+      </div>
+      <label for="packWho">成员</label><select id="packWho"></select>
+      <span id="packSpanName">时间</span>
+      <div class="segmented" id="packSpan" role="group" aria-labelledby="packSpanName">
+        <button type="button" data-span="month">一个月</button><button type="button" data-span="year">一年</button><button type="button" data-span="days">最近几天</button><button type="button" data-span="all">全部</button><button type="button" data-span="own">自选</button>
+      </div>
+      <div class="pack-when" id="packWhen">
+        <select id="packMonth" aria-label="哪个月"></select>
+        <select id="packYear" aria-label="哪一年"></select>
+        <label id="packDaysBox">最近 <input id="packDays" type="number" min="1" max="3650" value="7" inputmode="numeric" aria-label="最近几天"> 天</label>
+        <div id="packOwn"><input id="packFirst" type="hidden" data-day aria-label="从哪天"><span>到</span><input id="packLast" type="hidden" data-day aria-label="到哪天"></div>
+      </div>
+      <label for="packText" id="packTextName">文字</label>
+      <select id="packText"><option value="both">日文和译文</option><option value="translation">只要译文</option><option value="original">只要日文</option></select>
+      <label class="checkline" id="packTranslateRow"><input type="checkbox" id="packTranslate" checked><span id="packTranslateWords"></span></label>
+    </div>
+    <div class="pack-work" id="packWork" role="status">
+      <canvas id="packPreview" width="280" height="200" aria-hidden="true"></canvas>
+      <div><b id="packWords"></b><small id="packCount"></small><div class="meter"><i id="packMeter"></i></div></div>
+    </div>
+    <ul class="pack-notes" id="packNotes"></ul>
+    <p class="hint" id="packHint" role="status"></p>
+    <div class="actions"><button type="button" class="link" id="packAgain">打包别的</button><button type="button" class="btn secondary" id="packStop">停止</button><button type="button" class="btn" id="packStart"></button></div>
+    <button type="button" class="icon-button card-close" id="packClose" title="关闭（Esc）" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
+  </dialog>
   <dialog class="looks" id="looks" aria-labelledby="looksName" tabindex="-1">
     <div class="looks-left">
       <div class="looks-stage" id="looksStage"></div>
@@ -1156,6 +1189,7 @@
   <script src="/ui/way.js"></script>
   <script src="/ui/site.js"></script>
   <script src="/ui/collect.js"></script>
+  <script src="/ui/pack.js"></script>
   <script src="/ui/wording.js"></script>
   <script src="/ui/glossary.js"></script>
   <script src="/ui/callnames.js"></script>

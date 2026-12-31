@@ -123,7 +123,8 @@ function endOfShelf(shelf) {
       h("button", { type: "button", class: "btn secondary", onclick: () => void collectBlogs([choice]) }, kept?.trouble ? "再试一次" : "收齐全部博客"))];
   }
   return [h("p", { class: "shelf-end" }, `官网上的 ${number(kept.total)} 篇都收好了`,
-    h("button", { type: "button", class: "link", onclick: () => void collectBlogs([choice]) }, kept.pictures && !kept.failed ? "再检查一次" : "照片也存下来"))];
+    h("button", { type: "button", class: "link", onclick: () => void collectBlogs([choice]) }, kept.pictures && !kept.failed ? "再检查一次" : "照片也存下来"),
+    h("button", { type: "button", class: "link", onclick: () => void openPack({ kind: "blogs", name: choice }) }, "照片打包成 ZIP"))];
 }
 
 const collectMine = () => void collectBlogs(app.members.filter((member) => member.service_id === app.world).map((member) => member.name));

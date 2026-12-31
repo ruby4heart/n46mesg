@@ -463,6 +463,15 @@ class ArticleStore:
                 )
             ]
 
+    def of_members(self, source: str, names: Iterable[str], first: str = "", last: str = "9999") -> list[dict[str, Any]]:
+        """All articles of some members from these days in Japan, the earliest first."""
+        wanted = {plain_name(name) for name in names}
+        written = [name for name, _ in self.authors(source) if plain_name(name) in wanted]
+        rows = self.select(
+            ["source=?", f"member_name IN ({', '.join('?' * len(written))})"], [source, *written], limit=-1, order="oldest"
+        )
+        return [row for row in rows if first <= japan_day(row["published_at"]) <= last]
+
     def unread(self) -> dict[str, int]:
         with self.lock, self._connect() as db:
             rows = db.execute(
@@ -863,6 +872,10 @@ class ArticleManager:
                 found[int(path.stem) - 1] = path
         return found
 
+    @staticmethod
+    def pictures_of(row: dict[str, Any]) -> list[dict[str, Any]]:
+        return _json(row["entry_json"], dict).get("images") or []
+
     def _see(self, url: str) -> tuple[bytes, str]:
         """Pictures just looked at stay in memory for a while."""
         # The list and the article often want the same one at the same time.
@@ -972,7 +985,7 @@ class ArticleManager:
                     data, content_type = self._see(str(picture.get("url") or ""))
                 except BlogRssError:
                     continue
-                pictures[index] = Path(folder) / f"{index}{_suffix(content_type, '')}"
+                pictures[index] = Path(folder) / f"{index}{picture_suffix(content_type, '')}"
                 pictures[index].write_bytes(data)
             portrait = None
             if self.portraits and settings.theme == "official":
@@ -1241,7 +1254,7 @@ def _outdated(entry: dict[str, Any], translation: dict[str, Any]) -> bool:
 
 
 def _write_picture(media: Path, index: int, data: bytes, content_type: str, url: str, *, small: bool) -> Path:
-    path = media / f"{index + 1:02d}{_suffix(content_type, url)}"
+    path = media / f"{index + 1:02d}{picture_suffix(content_type, url)}"
     if small:
         try:
             data, path = shrink(data), path.with_suffix(".jpg")
@@ -1253,7 +1266,7 @@ def _write_picture(media: Path, index: int, data: bytes, content_type: str, url:
     return path
 
 
-def _suffix(content_type: str, url: str) -> str:
+def picture_suffix(content_type: str, url: str) -> str:
     suffix = mimetypes.guess_extension(content_type) or Path(urlparse(url).path).suffix.lower()
     suffix = ".jpg" if suffix in {".jpe", ".jpeg"} else suffix
     return suffix if re.fullmatch(r"\.[a-z0-9]{1,8}", suffix or "") else ".img"

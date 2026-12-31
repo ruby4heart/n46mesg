@@ -13,6 +13,7 @@ import os
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -21,6 +22,7 @@ from urllib.parse import quote, urlparse
 
 import wording
 from answering.basics import highlights, japan_day, same_days
+from answering.feeds import BlogRssError
 from answering.kept import some
 from backdrops import Backdrops
 from history import History
@@ -41,6 +43,7 @@ from nogizaka_downloader import (
 KINDS = ("text", "photo", "video", "audio")
 REVIEW_PHOTOS = 9
 MAX_PAGE_SIZE = 200
+TRANSLATED_AT_ONCE = 4
 # Messages older than this never count as unread for a member not opened yet,
 # so a large existing archive does not start out with thousands of them.
 UNREAD_WINDOW = timedelta(days=3)
@@ -708,6 +711,35 @@ class MessageLibrary:
             days = [day for _, _, day in self._between(service_id, group_id, first, "9999")]
         return {"count": len(days), "oldest": min(days, default="")}
 
+    def tally(self, service_id: str, group_id: int, first: str, last: str) -> dict[str, Any]:
+        """What making pictures of these days means: how many days and messages of whom,
+        what has no translation yet, and what is still on the site."""
+        parts: dict[tuple[int, str], set[str]] = {}
+        count, bare, away = 0, 0, 0
+        with self.lock:
+            for archive, message, day in self._between(service_id, group_id, first, last):
+                parts.setdefault((archive.group_id, day[:7]), set()).add(day)
+                count += 1
+                bare += bool(message.get("text") and not message.get("translation_zh"))
+                key = {"photo": "file", "video": "thumbnail"}.get(archive.kinds[message["id"]], "")
+                away += bool(key and self._media_url(archive, message, key).startswith("/api/"))
+        return {
+            "messages": count, "untranslated": bare, "away": away, "days": sum(len(days) for days in parts.values()),
+            "parts": [{"group": group, "month": month, "days": len(days)} for (group, month), days in sorted(parts.items())],
+        }
+
+    def period(self, service_id: str, group_id: int, first: str, last: str) -> dict[str, Any]:
+        """The messages of one member, day by day, as they are shown."""
+        days: dict[str, list[dict[str, Any]]] = {}
+        with self.lock:
+            found = sorted(self._between(service_id, group_id, first, last), key=lambda item: message_sort_key(item[1]))
+            for archive, message, day in found:
+                days.setdefault(day, []).append(self._payload(archive, message))
+            return {
+                "days": [{"day": day, "messages": messages} for day, messages in days.items()],
+                "senders": self._senders(found[0][0]) if found else {},
+            }
+
     def calendar(self, service_id: str, group_id: int = 0) -> dict[str, int]:
         """How many messages there are on each day."""
         days: dict[str, int] = {}
@@ -914,14 +946,50 @@ class MessageLibrary:
             raise DownloadError("这条消息没有文字")
         return self.keep_translation(service_id, group_id, message_id, translator(original))
 
+    def translate_many(
+        self, service_id: str, group_id: int, message_ids: Iterable[int], translator: Callable[[str], str]
+    ) -> tuple[dict[int, str], str]:
+        """The translations of some messages, kept together, and why the last failed one did not work."""
+        wanted = set(message_ids)
+        with self.lock:
+            texts = {
+                message["id"]: text for message in self._archive(service_id, group_id).messages
+                if message["id"] in wanted and (text := str(message.get("text") or "").strip())
+            }
+        trouble = ""
+
+        def one(item: tuple[int, str]) -> tuple[int, str]:
+            nonlocal trouble
+            try:
+                return item[0], translator(item[1])
+            except (DownloadError, BlogRssError, OSError) as exc:
+                trouble = str(exc)
+                return item[0], ""
+
+        with ThreadPoolExecutor(TRANSLATED_AT_ONCE) as pool:
+            found = {message_id: text for message_id, text in pool.map(one, texts.items()) if text}
+        self.keep_translations(service_id, group_id, found)
+        return found, trouble
+
     def keep_translation(self, service_id: str, group_id: int, message_id: int, translation: str) -> str:
-        archive, message = self.find(service_id, group_id, message_id)
-        path = archive.root / "metadata" / f"{message_id}.json"
-        if path.is_file():
-            atomic_write_json(path, load_json(path) | {"translation_zh": translation})
-        else:
-            History(archive.root).add([message | {"translation_zh": translation}])
+        self.find(service_id, group_id, message_id)
+        self.keep_translations(service_id, group_id, {message_id: translation})
         return translation
+
+    def keep_translations(self, service_id: str, group_id: int, translations: dict[int, str]) -> None:
+        with self.lock:
+            archive = self._archive(service_id, group_id)
+            messages = [message for message in archive.messages if message["id"] in translations]
+        slim = []
+        for message in messages:
+            translated = {"translation_zh": translations[message["id"]]}
+            path = archive.root / "metadata" / f"{message['id']}.json"
+            if path.is_file():
+                atomic_write_json(path, load_json(path) | translated)
+            else:
+                slim.append(message | translated)
+        if slim:  # a whole month is written again for each time
+            History(archive.root).add(slim)
 
     def set_spoken(self, service_id: str, group_id: int, message_id: int, lines: list[dict[str, Any]]) -> None:
         """Keep what is said in a voice message; without lines it is forgotten."""

@@ -951,17 +951,19 @@ function messageTime(value) {
   return `${then.year === tokyo(Date.now()).year ? "" : `${then.year}/`}${month}/${day} ${then.time}`;
 }
 
-function textParagraphs(message) {
+function textParagraphs(message, mode = app.textMode) {
   const original = personalText(message.text).trim();
   const translation = personalText(message.translation_zh).trim();
-  const showOriginal = original && (app.textMode !== "translation" || !translation);
-  const showTranslation = translation && app.textMode !== "original";
+  const showOriginal = original && (mode !== "translation" || !translation);
+  const showTranslation = translation && mode !== "original";
   return [
     showOriginal ? h("p", { class: "ja", lang: "ja" }, original) : null,
     showTranslation ? h("p", { class: "zh" }, translation) : null,
-    ...(message.type === "video" ? saidInVideo(message) : [])
+    ...(message.type === "video" ? saidInVideo(message, mode) : [])
   ].filter(Boolean);
 }
+
+const plainText = (message, mode) => textParagraphs(message, mode).map((paragraph) => paragraph.textContent).join("\n\n");
 
 async function copyText(text) {
   try {
@@ -1018,9 +1020,7 @@ function pick(message, node) {
 
 function sendToStudio(messages) {
   const ordered = [...messages].sort((a, b) => a.published_at.localeCompare(b.published_at) || a.id - b.id);
-  const converted = ordered.map((message) => convertImportedMessage(
-    message, textParagraphs(message).map((paragraph) => paragraph.textContent).join("\n\n")
-  )).filter(Boolean);
+  const converted = ordered.map((message) => convertImportedMessage(message, plainText(message))).filter(Boolean);
   if (!converted.length) {
     toast("选中的消息没有可以放进图片的内容", "error");
     return;
@@ -1498,6 +1498,7 @@ function chatMenu() {
   return [
     { label: "按日期查找", run: () => openDaysOf(member, tokyo(messages.at(-1)?.published_at || Date.now()).day) },
     { label: "挑几条做成图片", checked: app.picking, run: () => (app.picking ? stopPicking() : startPicking()) },
+    { label: "按日期打包成图片…", run: () => void openPack({ kind: "messages", member }) },
     { label: "写信草稿…", run: () => void writeLetter(member) },
     ...mailChoice(),
     { label: "聊天背景…", run: () => void openBackdrop(member) },
@@ -1621,6 +1622,7 @@ async function followNotice() {
   if (!place) return false;
   if (story.open) closeStory();
   if (place.page) { goTo(place.page, place.tab); return true; }
+  if (place.pack) { void openPack(); return true; }
   if (place.service !== app.world) setWorld(place.service);
   if (place.meet) void visitMeet(place.meet);
   else if (place.signups) void showSignUps();
@@ -1638,6 +1640,7 @@ async function followNotice() {
 
 /* Called by the program once a download has been written. */
 function fileSaved(name) {
+  void packWasSaved();
   toast(`已保存 ${name}`, "", { label: "打开所在文件夹", run: () => void window.pywebview.api.show_saved_file() });
 }
 
@@ -1796,6 +1799,7 @@ function connectEvents() {
   connectCard();
   connectLooks();
   connectCollect();
+  connectPack();
   connectPoster();
   connectGlossary();
   connectTour();
@@ -1831,6 +1835,7 @@ async function start() {
     await refreshSettings();
     void followHistory(await localApi("/api/organizer")); /* it may have gone on without a window */
     void askCollecting();
+    void askPack();
   } catch (error) {
     toast(error.message, "error");
   }
