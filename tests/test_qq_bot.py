@@ -411,6 +411,10 @@ class ServiceTests(ServiceCase):
         self.assertEqual([part["kind"] for part in newest], ["text"])
         self.assertIn("照片可在程序里查看", newest[0]["text"])
 
+    def test_a_record_that_does_not_exist_is_not_sent_again(self):
+        for number in (12345, 10**30):  # the second one is larger than any number of the database
+            self.assertIn("不存在", self.request("POST", "/api/qq", {"retry": number}, 400)["error"])
+
     def test_a_chat_says_whom_it_wants(self):
         self.command("订阅")
         self.assertIn("等待允许", self.command("只看 山下")[0]["text"])

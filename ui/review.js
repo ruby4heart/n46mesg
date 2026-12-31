@@ -433,6 +433,9 @@ async function openStory(member, year = yearToReview()) {
 const storySheet = (page) => (page.sheet ||= page.draw(story.member).then((sheet) => {
   if (page !== story.pages.at(-1)) signSheet(sheet);
   return sheet.canvas;
+}).catch((error) => {
+  page.sheet = null; /* the next time it is tried again */
+  throw error;
 }));
 
 async function showStoryPage(index) {

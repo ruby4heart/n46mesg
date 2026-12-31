@@ -267,7 +267,7 @@ function momentField(input) {
 }
 
 function openCalendar(input, button, optional, onlyDay = false) {
-  if (button.nextElementSibling?.classList.contains("calendar")) return;
+  if (button.nextElementSibling?.classList.contains("calendar")) { button.nextElementSibling.putAway(); return; }
   let chosen = input.value ? new Date(onlyDay ? `${input.value}T00:00` : input.value) : new Date();
   let month = new Date(chosen.getFullYear(), chosen.getMonth(), 1);
   const before = input.value;
@@ -277,7 +277,7 @@ function openCalendar(input, button, optional, onlyDay = false) {
     if (japanNow() > localMoment(chosen).slice(0, 16)) chosen.setDate(chosen.getDate() + 1);
     month = new Date(chosen.getFullYear(), chosen.getMonth(), 1);
   }
-  const box = h("div", { class: "calendar", role: "dialog", "aria-label": "选择日期和时间" });
+  const box = h("div", { class: "calendar", role: "dialog", "aria-label": "选择日期和时间", popover: "manual" });
   const set = (date) => {
     chosen = date;
     input.value = localMoment(date).slice(0, onlyDay ? 10 : 16);
@@ -325,18 +325,37 @@ function openCalendar(input, button, optional, onlyDay = false) {
         h("button", { type: "button", class: "btn", onclick: () => { if (!input.value) set(chosen); close(); } }, "确定")));
   }
   const outside = (event) => { if (!box.contains(event.target) && !button.contains(event.target)) close(); };
-  const escape = (event) => { if (event.key === "Escape") { event.stopPropagation(); close(); button.focus(); } };
+  const escape = (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault(); /* only the calendar, not the window it belongs to */
+    event.stopPropagation();
+    close();
+    button.focus();
+  };
+  /* Where there is room for all of it, whatever it was opened in. */
+  const place = () => {
+    const { left, top, bottom } = button.getBoundingClientRect();
+    box.style.left = `${Math.max(6, Math.min(left, innerWidth - box.offsetWidth - 6))}px`;
+    box.style.top = `${fitBeside(bottom + 4, top - 4, box.offsetHeight, innerHeight)}px`;
+  };
+  const moved = (event) => { if (!box.contains(event.target)) place(); };
   function close() {
     box.remove();
     document.removeEventListener("mousedown", outside, true);
     document.removeEventListener("keydown", escape, true);
+    document.removeEventListener("scroll", moved, true);
+    window.removeEventListener("resize", place);
     if (!onlyDay && input.value !== before) input.dispatchEvent(new Event("change"));
   }
   draw();
+  box.putAway = close;
   button.after(box);
-  if (box.getBoundingClientRect().bottom > innerHeight - 8) box.classList.add("above");
+  box.showPopover();
+  place();
   document.addEventListener("mousedown", outside, true);
   document.addEventListener("keydown", escape, true);
+  document.addEventListener("scroll", moved, true);
+  window.addEventListener("resize", place);
 }
 
 /* ---------- files ---------- */

@@ -53,7 +53,10 @@ async function openMemories(tab = memories.tab) {
   }
 }
 
-const drawMemories = () => ({ favorites: drawFavorites, then: drawThen, footprint: drawFootprint })[memories.tab](memories.data);
+function drawMemories() {
+  ({ favorites: drawFavorites, then: drawThen, footprint: drawFootprint })[memories.tab](memories.data);
+  quietIfGone();
+}
 
 /* ---------- favourites ---------- */
 
@@ -112,7 +115,7 @@ function drawFavorites(data) {
   const kinds = Object.keys(KIND_LABELS).filter((kind) => counts[kind]);
   const chip = (kind, label, count) => h("button", {
     type: "button", "aria-pressed": String(memories.kind === kind),
-    onclick: () => { memories.kind = kind; drawFavorites(data); }
+    onclick: () => { memories.kind = kind; drawFavorites(data); quietIfGone(); }
   }, `${label} ${count}`);
   $("favoriteKinds").replaceChildren(...(kinds.length > 1
     ? [chip("", "全部", messages.length + articles.length), ...kinds.map((kind) => chip(kind, KIND_LABELS[kind], counts[kind]))] : []));

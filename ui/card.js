@@ -136,7 +136,7 @@ function drawCardWays(member) {
   const way = (name, label, run) => h("button", { type: "button", onclick: leaveCard(member, run) }, icon(name), label);
   $("cardWays").replaceChildren(...[
     !reading && way("chat", "消息", () => openChat(member)),
-    member.count > 0 && way("photo", "照片", () => { memories.group = String(member.group_id); goTo("album"); }),
+    member.count > 0 && way("photo", "照片", () => { memories.group = String(member.group_id); app.album = null; goTo("album"); }),
     member.count > 0 && way("desktop", "壁纸", () => openPoster({ member })),
     way("blog", "博客", () => openBlogOf(member.name, member.service_id)),
     member.count > 0 && way("steps", "足迹", () => openFootprint(member))

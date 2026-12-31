@@ -1013,7 +1013,7 @@ class ArticleManager:
 
     def thumb(self, entry_id: str) -> Path:
         """The small picture of the lists, which is made once."""
-        path = self.thumb_root / f"{re.sub(r'[^a-z0-9-]', '_', entry_id)}.jpg"
+        path = self.thumb_root / f"{re.sub(r'[^a-z0-9-]', '_', entry_id[:200])}.jpg"
         with self._alone(path.name):
             if not path.is_file():
                 found = self.picture(entry_id, 0)

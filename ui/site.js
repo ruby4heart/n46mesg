@@ -266,7 +266,7 @@ async function moreArticles(shelf) {
   const { asked } = shelf;
   try {
     const data = await localApi(siteUrl("articles", shelfQuery(shelf, { before: shelf.next })));
-    if (asked !== shelf.asked) return;
+    if (asked !== shelf.asked || shelf !== site[shelf.kind]) return;
     shelf.items.push(...data.articles);
     shelf.next = data.next;
     shelfList(shelf).append(...data.articles.map((article) => articleNode(shelf, article)), ...endOfShelf(shelf));
@@ -373,6 +373,7 @@ async function checkSite() {
 
 function closeArticle(shelf) {
   shelf.article = null;
+  shelf.opening = (shelf.opening || 0) + 1; /* one that is still on its way does not open any more */
   noteWay();
   const reader = shelfReader(shelf);
   reader.classList.remove("open");
@@ -393,6 +394,7 @@ async function openArticle(entryId, kind) {
   const shelf = site[kind];
   const asked = shelf.opening = (shelf.opening || 0) + 1;
   markOpen(shelf, entryId);
+  showPart();
   try {
     const article = await post("/api/site/change", { id: entryId, unread: false });
     if (asked !== shelf.opening || shelf !== site[kind]) return;
@@ -784,7 +786,7 @@ function birthdaysWithin(own, others) {
 function visitBirthday({ name, group_id: group }) {
   if (group) return () => void openChat(app.members.find((member) => member.service_id === app.world && member.group_id === group));
   const author = site.overview?.authors?.find((one) => plainName(one.name) === plainName(name));
-  return author ? () => { site.blog.choice = author.name; goTo("blog"); } : null;
+  return author ? () => openBlogOf(author.name) : null;
 }
 
 function birthdayName({ name, group_id: group }) {

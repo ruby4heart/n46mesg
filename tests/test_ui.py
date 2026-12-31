@@ -118,6 +118,49 @@ class SlowPictureTests(unittest.TestCase):
         self.assertIn("closeArticle(site[app.page])", function_body(APP, "connectKeys"))
 
 
+class SlowAnswerTests(unittest.TestCase):
+    """What is on the page stays there until the answer comes; it may be clicked, and more may be asked meanwhile."""
+
+    def test_a_photo_that_is_not_in_the_new_list_is_shown_alone(self):
+        self.assertIn("media.includes(message) ? media : [message]", function_body(APP, "openChatMedia"))
+
+    def test_a_message_that_is_no_longer_loaded_has_no_menu(self):
+        body = function_body(APP, "describeTarget")
+        self.assertLess(body.index("if (listedMessage && !message) return [];"), body.index("letterMenu(message"))
+
+    def test_only_the_last_question_is_answered(self):
+        for name in ("loadTimeline", "loadOlder", "loadNewer"):
+            self.assertIn("turn", function_body(APP, name))
+        poster, pictures = ((ROOT / "ui" / name).read_text(encoding="utf-8") for name in ("poster.js", "pictures.js"))
+        self.assertIn("poster.wanted", poster)
+        self.assertIn("asked", function_body(pictures, "choosePortrait"))
+
+    def test_a_voice_is_never_heard_without_its_button(self):
+        for name, script in (("drawTimeline", "app"), ("drawDay", "days"), ("drawMemories", "memories")):
+            self.assertIn("quietIfGone()", function_body((ROOT / "ui" / f"{script}.js").read_text(encoding="utf-8"), name))
+
+
+class HostedPageTests(unittest.TestCase):
+    """On a rented server the page may be opened without https, and on a telephone."""
+
+    def test_the_page_starts_without_https(self):
+        for script in sorted((ROOT / "ui").glob("*.js")):
+            self.assertNotIn("randomUUID()", script.read_text(encoding="utf-8").replace("crypto.randomUUID?.()", ""), script.name)
+
+    def test_a_list_does_not_make_the_messages_read(self):
+        """A telephone shows the members first; the messages behind them have not been seen."""
+        self.assertIn('if (!$("chatBlank").checkVisibility()) return;', function_body(APP, "openLastChat"))
+        self.assertIn('!$("timeline").checkVisibility()', function_body(APP, "markChatRead"))
+
+    def test_what_is_asked_for_is_shown_and_not_its_list(self):
+        for script, name in (("app", "openChat"), ("site", "openArticle"), ("schedule", "openPlan"), ("meets", "openMeet"),
+                             ("meets", "visitMeet"), ("meets", "newMeet"), ("days", "drawMonth")):
+            self.assertIn("showPart(", function_body((ROOT / "ui" / f"{script}.js").read_text(encoding="utf-8"), name), name)
+
+    def test_the_way_back_is_not_inside_what_an_article_replaces(self):
+        self.assertIn('document.querySelectorAll(".split")', (ROOT / "ui" / "hosted.js").read_text(encoding="utf-8"))
+
+
 class QqPageTests(unittest.TestCase):
     def test_every_element_the_script_uses_is_on_the_page(self):
         script = (ROOT / "ui" / "qq.js").read_text(encoding="utf-8")
@@ -390,7 +433,7 @@ class ManagementPanelTests(unittest.TestCase):
     def test_every_function_that_is_called_exists(self):
         # A button that calls something else does nothing at all, and nobody hears of it.
         browser = set("""ArrayBuffer Blob ClipboardItem DataView Date Error Event FileReader Image IntersectionObserver
-            Map MediaMetadata MouseEvent MutationObserver OfflineAudioContext Promise ResizeObserver Set String URL URLSearchParams
+            Map MediaMetadata MouseEvent MutationObserver OfflineAudioContext Promise ResizeObserver Set String Uint8Array URL URLSearchParams
             createImageBitmap encodeURIComponent fetch getComputedStyle parseFloat requestAnimationFrame setTimeout""".split())
         words = {"get", "not", "brightness", "inset", "IMAGE_"}  # in texts and styles
         code = "\n".join(script.read_text(encoding="utf-8") for script in sorted((ROOT / "ui").glob("*.js")))

@@ -177,6 +177,7 @@ async function looksSheet() {
   const { found } = looks;
   const images = await Promise.all(found.photos.map((photo) => loadImage(lookUrl(photo)).catch(() => null)));
   const photos = found.photos.map((photo, index) => ({ ...photo, image: images[index] })).filter(({ image }) => image);
+  if (!photos.length) throw new Error("这些照片现在取不到，请检查网络");
   const { margin, top, gap, words } = LOOKS_SHEET;
   const columns = photos.length < 5 ? 2 : photos.length < 10 ? 3 : LOOKS_SHEET.columns;
   const wide = (SHEET.width - margin * 2 - gap * (columns - 1)) / columns;
@@ -207,11 +208,12 @@ async function looksSheet() {
 
 async function shareLooks() {
   const button = $("looksSheet");
+  const name = looks.found.name.replace(/\s/g, "");
   button.disabled = true;
   try {
     const canvas = await looksSheet();
     const url = URL.createObjectURL(await sheetBlob(canvas));
-    saveFile(url, `${looks.found.name.replace(/\s/g, "")}-历代公式照.png`);
+    saveFile(url, `${name}-历代公式照.png`);
     window.setTimeout(() => URL.revokeObjectURL(url), 60000);
   } catch (error) {
     toast(error.message, "error");

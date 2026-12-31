@@ -215,6 +215,7 @@ function goTo(wanted, tab = "") {
     showTab("memories", place);
   } else if (tab) showTab(page, tab);
   shadeButtons();
+  showPart(Boolean(INSIDE[wanted] || (tab && page === "settings"))); /* any other page begins with its list */
   if (page === "home") void renderHome();
   if (page === "album") void openAlbum();
   if (page === "days") void openDays();
@@ -229,6 +230,7 @@ function goTo(wanted, tab = "") {
 
 /* The member read last, so that the page never starts empty. */
 function openLastChat() {
+  if (!$("chatBlank").checkVisibility()) return; /* a telephone shows the members instead */
   const members = worldMembers().filter((member) => member.count);
   const last = localStorage.getItem(`${LAST_MEMBER_STORAGE}-${app.world}`);
   const member = members.find(({ group_id: id }) => String(id) === last) || members[0];
@@ -283,6 +285,7 @@ async function refreshLibrary() {
   app.watch = watch;
   renderReceiving();
   const before = JSON.stringify([app.members, app.connected, app.day]);
+  const nextDay = Boolean(app.day) && app.day !== today();
   app.day = today();
   app.members = data.members;
   app.connected = data.connected;
@@ -294,6 +297,18 @@ async function refreshLibrary() {
   renderMembers();
   if (app.page === "home") await renderHome();
   if (app.chat && !app.chat.query && !app.chat.hasNewer) await loadNewer();
+  if (app.page === "days" && days.day === app.day && !days.query) await refreshDay();
+  if (nextDay) await turnDay();
+}
+
+/* The window may stay open over midnight: whatever says "today" has to move on. */
+async function turnDay() {
+  for (const shelf of [site.blog, site.news]) {
+    if (shelf.items?.length) drawArticles(shelf);
+  }
+  if (app.page === "days") drawMonth();
+  if (app.page === "news" && site.view === "schedule") await loadPlan();
+  if (app.page === "memories" && memories.place === "then") await openMemories();
 }
 
 function renderReceiving() {
@@ -581,8 +596,9 @@ function drawChatBlank(anybody) {
     ...(label ? [h("button", { type: "button", class: "btn", onclick: run }, label)] : []));
 }
 
-async function openChat(member, messageId = 0, goingOn = false) {
-  if (!member) return;
+async function openChat(chosen, messageId = 0, goingOn = false) {
+  if (!chosen) return;
+  const member = app.members.find((one) => sameMember(one, chosen)) || chosen; /* it may have been read since */
   if (app.viewer) closeViewer();
   stopPicking();
   localStorage.setItem(`${LAST_MEMBER_STORAGE}-${member.service_id}`, String(member.group_id));
@@ -598,6 +614,7 @@ async function openChat(member, messageId = 0, goingOn = false) {
   $("chatFind").setAttribute("aria-pressed", "false");
   if (app.page === "messages") stopMedia();
   else goTo("messages");
+  showPart();
   $("chatBlank").hidden = true;
   $("chatHead").hidden = false;
   $("chatName").textContent = member.name;
@@ -659,10 +676,11 @@ async function loadTimeline(options = {}) {
     isFetching(chat.member) ? null : h("button", { type: "button", class: "btn", onclick: () => void fetchHistory(chat.member) }, "补抓以前的消息")));
     return;
   }
+  const turn = chat.turn = (chat.turn || 0) + 1; /* only the answer to the last question counts */
   chat.loading = true;
   try {
     const data = await localApi(timelineQuery(chat, options));
-    if (chat !== app.chat) return;
+    if (chat !== app.chat || turn !== chat.turn) return;
     chat.messages = data.messages;
     chat.senders = { [chat.member.group_id]: data.members || {} };
     chat.hasOlder = data.has_older;
@@ -674,9 +692,9 @@ async function loadTimeline(options = {}) {
     else timeline.scrollTop = timeline.scrollHeight;
     markChatRead();
   } catch (error) {
-    toast(error.message, "error");
+    if (turn === chat.turn) toast(error.message, "error");
   } finally {
-    chat.loading = false;
+    if (turn === chat.turn) chat.loading = false;
   }
 }
 
@@ -692,18 +710,21 @@ function showLetter(letter, block = "center", behavior = "auto") {
 async function loadOlder() {
   const chat = app.chat;
   if (!chat || chat.loading || !chat.hasOlder || !chat.messages.length) return;
+  const { turn } = chat;
   chat.loading = true;
   try {
     const data = await localApi(timelineQuery(chat, { before: chat.messages[0].id }));
-    if (chat !== app.chat) return;
+    if (chat !== app.chat || turn !== chat.turn) return;
     chat.messages = [...data.messages, ...chat.messages];
     chat.hasOlder = data.has_older;
     const timeline = $("timeline");
     const fromBottom = timeline.scrollHeight - timeline.scrollTop;
     drawTimeline();
     timeline.scrollTop = timeline.scrollHeight - fromBottom;
+  } catch (error) {
+    if (turn === chat.turn) toast(error.message, "error");
   } finally {
-    chat.loading = false;
+    if (turn === chat.turn) chat.loading = false;
   }
 }
 
@@ -720,10 +741,11 @@ async function loadNewer() {
     if (current?.count && !(isFetching(current) && past.job.stage === "messages")) await loadTimeline();
     return;
   }
+  const { turn } = chat;
   chat.loading = true;
   try {
     const data = await localApi(timelineQuery(chat, { after: last.id }));
-    if (chat !== app.chat) return;
+    if (chat !== app.chat || turn !== chat.turn) return;
     chat.hasNewer = data.has_newer;
     renderChatCount();
     if (!data.messages.length) return;
@@ -735,13 +757,13 @@ async function loadNewer() {
     timeline.scrollTop = atEnd && !chat.hasNewer ? timeline.scrollHeight : position;
     markChatRead();
   } finally {
-    chat.loading = false;
+    if (turn === chat.turn) chat.loading = false;
   }
 }
 
 function markChatRead() {
   const chat = app.chat;
-  if (!chat || app.page !== "messages" || chat.hasNewer || document.hidden) return;
+  if (!chat || !$("timeline").checkVisibility() || chat.hasNewer || document.hidden) return;
   markRead(app.members.find(
     (item) => item.service_id === chat.member.service_id && item.group_id === chat.member.group_id
   ));
@@ -796,6 +818,7 @@ function drawTimeline() {
   }
   nodes.push(...withMail(chat, (message) => letterNode(message, chat)));
   timeline.replaceChildren(...nodes);
+  quietIfGone();
   $("toLatest").hidden = !chat.hasNewer;
   offerNext();
 }
@@ -841,7 +864,7 @@ function redrawLetters() {
   for (const [scroll, view, draw] of [
     [$("timeline"), app.chat, drawTimeline], [$("dayLetters"), days.view, drawDay], [box, memories.view, drawMemories]
   ]) {
-    if (!view) continue;
+    if (!view?.messages?.length) continue; /* what is written there instead stays */
     const position = scroll.scrollTop;
     draw();
     scroll.scrollTop = position;
@@ -870,7 +893,7 @@ function letterNode(message, view) {
       h("span", { class: "play-mark" }),
       message.silent ? h("span", { class: "no-audio" }, "↘ 此视频无音频") : null));
   } else if (message.type === "audio") {
-    bubble.append(...messageAudio(message));
+    bubble.append(...messageAudio(message, view));
   }
   const paragraphs = textParagraphs(message);
   if (kind === "text") bubble.append(...paragraphs);
@@ -1061,16 +1084,33 @@ function soundBar(url) {
   return h("div", { class: "sound-bar" }, button, seek, time);
 }
 
+/* The voice played last inside a message.  It goes on, with the same bar, when the page is drawn again. */
+let heard = null;
+
 /* The player of the Message site: a line to drag on, and a triangle below it. */
-function messageAudio(message) {
+function messageAudio(message, view) {
+  const same = heard && heard.id === message.id && heard.audio === playing && heard.page === app.page && view === openLetters();
+  const { audio, bar } = same ? heard : newVoice(message);
+  const lines = spokenLines(message, audio);
+  return lines ? [bar, lines] : [bar];
+}
+
+/* Its message is not on the page any more, so nobody could stop it there. */
+function quietIfGone() {
+  if (heard && heard.audio === playing && heard.page === app.page && !heard.bar.isConnected) stopMedia();
+}
+
+function newVoice(message) {
   const audio = h("audio", { src: message.file_url, preload: message.cached ? "metadata" : "none" });
   const { button, seek, time } = transport(audio);
-  audio.addEventListener("play", () => laterDone(message));
   button.className = "audio-play";
   time.className = "audio-time";
   const bar = h("div", { class: "audio-player" }, seek, button, time);
-  const lines = spokenLines(message, audio);
-  return lines ? [bar, lines] : [bar];
+  audio.addEventListener("play", () => {
+    heard = { id: message.id, page: app.page, audio, bar };
+    laterDone(message);
+  });
+  return { audio, bar };
 }
 
 function film(message) {
@@ -1110,7 +1150,8 @@ function mediaTile(message, open) {
 
 function openChatMedia(message) {
   if (app.picking) return;
-  const items = openLetters().messages.filter((item) => item.type === "photo" || item.type === "video");
+  const media = (openLetters()?.messages || []).filter((item) => item.type === "photo" || item.type === "video");
+  const items = media.includes(message) ? media : [message]; /* the page is being read again, so it lists others */
   openViewer(items, items.indexOf(message));
 }
 
@@ -1502,13 +1543,16 @@ function describeTarget(target) {
   }
   const shelf = target.closest(".page-blog, .page-news")?.dataset.page;
   if (shelf) return target.closest(".reader.open") ? articleMenu(site[shelf].article) : shelfMenu(site[shelf]);
+  /* While a page is being read, what it showed before may still be seen there: that has no menu any more. */
   const sent = target.closest("[data-mail]");
-  if (sent && !app.picking) return mailMenu(sent.dataset.mail);
+  if (sent && !app.picking) return app.chat?.mail?.some((mail) => String(mail.id) === sent.dataset.mail) ? mailMenu(sent.dataset.mail) : [];
+  const listedMessage = target.closest(".letter[data-message], .tile[data-message]");
+  const message = listedMessage && messageOf(listedMessage.dataset.message);
+  if (listedMessage && !message) return [];
   const letter = target.closest(".letter[data-message]");
-  if (letter && !app.picking) return letterMenu(messageOf(letter.dataset.message), Boolean(target.closest(".media-open, .video-wrap, .bubble.audio")));
+  if (letter && !app.picking) return letterMenu(message, Boolean(target.closest(".media-open, .video-wrap, .bubble.audio")));
   const tile = target.closest(".tile[data-message]");
   if (tile) {
-    const message = messageOf(tile.dataset.message);
     return [
       { label: message.type === "audio" ? "从这条开始连播" : "打开", run: () => tile.click() },
       favoriteMenu(message),
@@ -1677,8 +1721,9 @@ function connectEvents() {
   $("chatSearch").addEventListener("input", () => {
     window.clearTimeout(searchTimer);
     searchTimer = window.setTimeout(() => {
-      if (!app.chat) return;
-      app.chat.query = $("chatSearch").value.trim();
+      const query = $("chatSearch").value.trim();
+      if (!app.chat || app.chat.query === query) return;
+      app.chat.query = query;
       app.chat.found = 0;
       void loadTimeline();
     }, 250);

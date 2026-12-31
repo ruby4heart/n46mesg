@@ -52,13 +52,14 @@ async function openPoster({ message = null, member = null }) {
 }
 
 async function usePhoto(url, mine = () => true, smaller = "") {
+  const wanted = poster.wanted = {}; /* a large photo may arrive after another one was chosen */
   try {
     const image = await loadImage(url).catch(() => (smaller ? loadImage(smaller) : Promise.reject()));
-    if (!mine()) return;
+    if (!mine() || wanted !== poster.wanted) return;
     Object.assign(poster, { image, x: .5, y: image.naturalHeight > image.naturalWidth ? .25 : .4, zoom: 1 });
     await drawPoster();
   } catch {
-    if (mine()) toast("这张照片现在取不到，请换一张", "error");
+    if (mine() && wanted === poster.wanted) toast("这张照片现在取不到，请换一张", "error");
   }
 }
 
@@ -77,7 +78,7 @@ async function offerPhotos(member, chosen, mine) {
     const [file] = await chooseFiles();
     if (!file) return;
     try {
-      Object.assign(poster, { image: await readPicture(file), x: .5, y: .3, zoom: 1 });
+      Object.assign(poster, { image: await readPicture(file), wanted: null, x: .5, y: .3, zoom: 1 });
       press(own);
       await drawPoster();
     } catch (error) {

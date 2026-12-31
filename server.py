@@ -146,7 +146,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "2.3.2"
+APP_VERSION = "2.3.3"
 MENDED = mending.mend(ROOT)  # before anything below opens its files
 KEEPER = mending.Keeper(ROOT)
 DOWNLOAD_ROOT = ROOT / "downloads"
@@ -4878,7 +4878,7 @@ def change_qq_settings(body: dict[str, Any]) -> dict[str, Any]:
     elif "umo" in body:
         QQ_BOT.change_chat(str(body["umo"]), str(body.get("action") or ""))
     if "retry" in body:
-        QQ_BOT.retry(int(body["retry"]))
+        QQ_BOT.retry(min(int(body["retry"]), 2**63 - 1))  # the largest number of a row
     if qq_place():  # the copy there has to follow
         QQ_COPY.soon()
         QQ_BOT.nudge()

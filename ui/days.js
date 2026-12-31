@@ -9,7 +9,7 @@ const days = {
   get group() { return memories.group; }, /* one member for the whole page */
   set group(value) { memories.group = value; },
   month: "", day: "", counts: {}, query: "",
-  view: null, tried: new Set(), looking: "", organizer: null, storage: null
+  view: null, searching: false, tried: new Set(), looking: "", organizer: null, storage: null
 };
 
 const KIND_NAMES = { blog: "博客", news: "新闻" };
@@ -46,7 +46,7 @@ function openDaysOf(member, day) {
 }
 
 function resetDays() {
-  Object.assign(days, { month: "", day: "", group: "", counts: {}, query: "", view: null, looking: "", storage: null });
+  Object.assign(days, { month: "", day: "", group: "", counts: {}, query: "", view: null, searching: false, looking: "", storage: null });
   $("daysSearch").value = "";
   $("dayLetters").replaceChildren();
 }
@@ -92,7 +92,7 @@ function drawMonth() {
       "aria-pressed": String(day === days.day && !days.query),
       "data-hint": count ? `${count} 条消息` : null,
       "aria-label": `${month}月${number}日，${count} 条消息`,
-      onclick: () => { days.query = $("daysSearch").value = ""; void showDay(day); }
+      onclick: () => { days.query = $("daysSearch").value = ""; showPart(); void showDay(day); }
     }, String(number)));
   }
   $("monthGrid").replaceChildren(...[..."一二三四五六日"].map((name) => h("i", {}, name)), ...cells);
@@ -119,6 +119,12 @@ async function showDay(day, keepPlace = false) {
   } catch (error) {
     toast(error.message, "error");
   }
+}
+
+/* A message has arrived on the day that is shown. */
+async function refreshDay() {
+  await loadCounts();
+  await showDay(days.day, true);
 }
 
 /* Asks the site, with the account that is signed in. */
@@ -157,7 +163,7 @@ function drawDayHead() {
   const people = new Set(view?.messages.map((message) => message.group_id)).size;
   if (days.query) {
     $("dayTitle").textContent = `“${days.query}”`;
-    $("dayCount").textContent = !view ? "正在搜索…" : view.total > count ? `共 ${view.total} 条，显示最新的 ${count} 条` : `共 ${count} 条`;
+    $("dayCount").textContent = days.searching ? "正在搜索…" : view?.total > count ? `共 ${view.total} 条，显示最新的 ${count} 条` : `共 ${count} 条`;
   } else {
     $("dayTitle").textContent = days.day ? niceDay(days.day) : "";
     $("dayCount").textContent = days.looking ? "正在从官网查找…" : count ? `${count} 条消息${days.group ? "" : ` · ${people} 位成员`}` : "没有消息";
@@ -195,15 +201,16 @@ function drawDay() {
       !days.query && !connected ? h("button", { type: "button", class: "btn", onclick: () => void signIn(app.world) }, "登录") : null));
   }
   $("dayLetters").replaceChildren(...nodes);
+  quietIfGone();
 }
 
 async function searchDays() {
-  const query = days.query;
-  days.view = null;
+  const asked = daysUrl("/api/library/messages", { q: days.query, limit: SEARCH_RESULTS });
+  days.searching = asked;
   drawDayHead();
   drawMonth();
-  const data = await localApi(daysUrl("/api/library/messages", { q: query, limit: SEARCH_RESULTS }));
-  if (query !== days.query) return;
+  const data = await localApi(asked).finally(() => { if (days.searching === asked) days.searching = false; });
+  if (!days.query || asked !== daysUrl("/api/library/messages", { q: days.query, limit: SEARCH_RESULTS })) return;
   days.view = { messages: data.messages, senders: { [days.group]: data.members || {} }, total: data.total };
   drawDay();
   $("dayLetters").scrollTop = $("dayLetters").scrollHeight;

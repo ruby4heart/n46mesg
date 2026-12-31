@@ -26,6 +26,8 @@ async function loadPlan() {
   if (world !== app.world || site.view !== "schedule") return;
   const isNew = JSON.stringify(plan.data) !== JSON.stringify(data);
   const first = !plan.data;
+  /* A new day has begun; the list starts with that one, unless somebody went to another day. */
+  if (!first && plan.data.today !== data.today && plan.from === plan.data.today) plan.from = plan.month = "";
   plan.data = data;
   if (isNew) drawPlan();
   if (first && plan.goal) showPlanDay(plan.goal);
@@ -257,9 +259,12 @@ function openPlan(day = "", key = "") {
   site.view = "schedule";
   plan.kind = "";
   if (key) plan.who = "";
-  if (day && plan.data) showPlanDay(day, key);
-  else Object.assign(plan, { goal: day, open: key });
+  Object.assign(plan, { goal: plan.data ? "" : day, open: key });
   goTo("news");
+  showPart();
+  if (!plan.data) return; /* it goes there once it has been read */
+  if (day) showPlanDay(day, key);
+  else drawPlan();
 }
 
 const planDayAt = (list) =>
@@ -311,13 +316,14 @@ function connectPlan() {
     });
   }, { passive: true });
   const step = (by) => () => {
+    if (!plan.data) return;
     const [year, month] = plan.month.split("-").map(Number);
     const next = new Date(Date.UTC(year, month - 1 + by, 1)).toISOString().slice(0, 7);
     showPlanDay(next === plan.data.today.slice(0, 7) ? plan.data.today : `${next}-01`);
   };
   $("planBack").addEventListener("click", step(-1));
   $("planNext").addEventListener("click", step(1));
-  $("planMonth").addEventListener("click", () => showPlanDay(plan.data.today));
+  $("planMonth").addEventListener("click", () => { if (plan.data) showPlanDay(plan.data.today); });
   $("planWho").addEventListener("change", (event) => {
     plan.who = event.target.value;
     localStorage.setItem(`${PLAN_WHO_STORAGE}-${app.world}`, plan.who);

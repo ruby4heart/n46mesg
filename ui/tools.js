@@ -32,6 +32,9 @@ function countWork(send) {
 
 window.fetch = countWork(window.fetch.bind(window));
 
+/* A browser offers randomUUID only on this computer and over https, not on "http://" and the address of a server. */
+const freshId = () => crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+
 const COMPOSER_STORAGE = "sakamichimsg_composer";
 
 /* Closing the window ends the page, so the picture being made is kept. */
@@ -78,7 +81,7 @@ const state = {
   sessionPolling: false,
   messages: [
     {
-      id: crypto.randomUUID(),
+      id: freshId(),
       type: "text",
       time: "5/26 18:03",
       text: "メッセージを入力すると、この形式で表示されます。"
@@ -1049,7 +1052,7 @@ function convertImportedMessage(message, text) {
     return null;
   }
   return {
-    id: crypto.randomUUID(),
+    id: freshId(),
     type,
     time: formatMessageTime(message.published_at),
     text: previewText,
@@ -1583,7 +1586,7 @@ function saveMessage() {
     ));
   } else {
     state.messages.push({
-      id: crypto.randomUUID(),
+      id: freshId(),
       ...draft
     });
   }
@@ -1629,13 +1632,13 @@ function addSample() {
   state.messages = [
     ...state.messages,
     {
-      id: crypto.randomUUID(),
+      id: freshId(),
       type: "text",
       time: "5/26 20:17",
       text: "改行もそのまま反映できます。\n\n長めの文章を入れると、吹き出しの中で自然に折り返します。"
     },
     {
-      id: crypto.randomUUID(),
+      id: freshId(),
       type: "photo",
       time: "5/25 19:52",
       text: "写真つきのメッセージは、画像の下に本文が入ります。",
@@ -1643,7 +1646,7 @@ function addSample() {
       noAudio: true
     },
     {
-      id: crypto.randomUUID(),
+      id: freshId(),
       type: "video",
       time: "5/16 20:46",
       text: "",
@@ -2224,9 +2227,7 @@ async function downloadImage() {
   try {
     await showExport();
     const blob = await exportCanvasToBlob();
-    const batchId = typeof globalThis.crypto?.randomUUID === "function"
-      ? `message-${globalThis.crypto.randomUUID()}`
-      : `message-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+    const batchId = `message-${freshId()}`;
     const uploadResponse = await fetch(
       `/api/blog/manual-upload?batch_id=${encodeURIComponent(batchId)}&index=1&total=1`,
       {

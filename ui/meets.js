@@ -161,6 +161,7 @@ function momentLeft(moment) {
 
 function openMeet(meet) {
   Object.assign(meets, { open: meet, choosing: false });
+  showPart(Boolean(meet));
   drawMeets();
 }
 
@@ -170,6 +171,7 @@ async function visitMeet(id) {
   const meet = meets.list.find((item) => item.id === id);
   if (meet) Object.assign(meets, { open: meet, choosing: false, who: "" });
   goTo("memories", "meets");
+  showPart(Boolean(meet));
 }
 
 const meetLine = (meet, note = "") => h("button", { type: "button", class: "blog-line meet-line", onclick: () => void visitMeet(meet.id) },
@@ -183,6 +185,7 @@ function newMeet() {
   if (meets.open) meets.fresh = null;
   if (!meets.open || meets.open.id) meets.open = null;
   meets.choosing = true;
+  showPart();
   drawMeets();
 }
 
@@ -202,7 +205,7 @@ function drawPeople() {
     } else {
       const day = likelyDay();
       meets.open = {
-        id: "", member: name, day, photo: "", event: eventOf(day), part: 0, tickets: 1, cost: 0, lines: [], note: "", created: "", ...meets.fresh
+        id: "", service: app.world, member: name, day, photo: "", event: eventOf(day), part: 0, tickets: 1, cost: 0, lines: [], note: "", created: "", ...meets.fresh
       };
       if (meets.fresh) { meets.open.touched = true; void saveMeet(meets.open); }
       meets.fresh = null;
@@ -294,7 +297,7 @@ function drawMeetPane() {
 function saveMeet(meet) {
   window.clearTimeout(meets.timer);
   if (!(meet.id || meet.lines.length || meet.note || meet.touched)) return meets.saving;
-  const world = app.world;
+  const world = meet.service; /* the page may show the other group by now */
   meets.saving = meets.saving.then(async () => {
     const { meet: saved } = await post("/api/meets/save", { ...meet, service: world });
     Object.assign(meet, { id: saved.id, created: saved.created, changed: saved.changed });

@@ -18,6 +18,12 @@ async function changeQq(body, done = "") {
     if (done) toast(done);
   } catch (error) {
     toast(error.message, "error");
+    if (!set.qq) return;
+    /* Nothing has changed, so no switch may look as if it had.  An address stays to be corrected. */
+    const typed = $("qqAddress").value;
+    qqShown = "";
+    renderQq(set.qq);
+    if ("address" in body) $("qqAddress").value = typed;
   }
 }
 

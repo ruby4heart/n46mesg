@@ -206,24 +206,24 @@ async function tellHosting() {
 
 /* ---------- on a telephone ---------- */
 
-/* There is room for the list or for what was chosen in it, one after the other; see hosted.css. */
+/* There is room for the list or for what was chosen in it, one after the other; see hosted.css.
+   On a computer both are seen, so this changes nothing there. */
+function showPart(chosen = true) {
+  if (!hosted || chosen === document.body.classList.contains("deep")) return;
+  document.body.classList.toggle("deep", chosen);
+  if (chosen) history.pushState({ deep: true }, "");
+}
+
 function connectTurns() {
-  let fromDock = 0;
-  const go = (deep) => {
-    if (deep === document.body.classList.contains("deep")) return;
-    document.body.classList.toggle("deep", deep);
-    if (deep) history.pushState({ deep }, "");
-  };
-  document.querySelectorAll(".split > :not(.side)").forEach((part) => {
-    part.append(h("button", { type: "button", class: "icon-button deep-back", "aria-label": "返回", onclick: () => history.back() }, icon("back")));
+  /* Not in the part itself: an article or a report replaces everything that was in there. */
+  document.querySelectorAll(".split").forEach((page) => {
+    page.append(h("button", { type: "button", class: "icon-button deep-back", "aria-label": "返回", onclick: () => history.back() }, icon("back")));
   });
   window.addEventListener("popstate", () => document.body.classList.remove("deep"));
   document.addEventListener("click", ({ target }) => {
-    if (target.closest(".dock")) {
-      fromDock = Date.now();
-      go(false);
-    } else if (target.closest("#finder") || (target.closest(".side-list button, .side-list [role=option]") && !target.closest(".empty-note, .month-head, .plan-kinds"))) go(true);
+    if (target.closest(".side-list button, .side-list [role=option]") && !target.closest(".empty-note, .month-head, .plan-kinds")) showPart();
   }, true);
+  $("daysSearch").addEventListener("change", ({ target }) => { if (target.value.trim()) showPart(); });
   /* An iPhone does not tell of a finger that stays where it is. */
   let held = 0;
   document.addEventListener("touchstart", (event) => {
@@ -232,8 +232,6 @@ function connectTurns() {
     if (/iPhone|iPad/.test(navigator.userAgent)) held = window.setTimeout(() => target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: touch.clientX, clientY: touch.clientY })), 550);
   }, { passive: true });
   for (const end of ["touchmove", "touchend", "touchcancel"]) document.addEventListener(end, () => window.clearTimeout(held), { passive: true });
-  const pages = new MutationObserver(() => go(Date.now() - fromDock > 600));
-  document.querySelectorAll(".page.split").forEach((page) => pages.observe(page, { attributeFilter: ["hidden"] }));
 }
 
 function connectHosted() {

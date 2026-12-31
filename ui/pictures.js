@@ -118,20 +118,26 @@ async function choosePortrait({ member, day, photo, used }) {
   const crop = cropper();
   const choices = h("div", { class: "photo-choices" });
   const chosen = { id: photo };
+  let asked = 0; /* a photo that takes long does not take the place of a later one */
   const show = async (url, id, tile, quiet = false) => {
+    const turn = ++asked;
     try {
       const image = await loadImage(url);
+      if (turn !== asked) return;
       chosen.id = id;
       crop.show(image);
       choices.querySelectorAll("button").forEach((button) => button.setAttribute("aria-pressed", String(button === tile)));
     } catch {
-      if (!quiet) toast("这张照片现在取不到", "error");
+      if (!quiet && turn === asked) toast("这张照片现在取不到", "error");
     }
   };
   const own = async (file) => {
     if (!file) return;
+    const turn = ++asked;
     try {
-      crop.show(await readPicture(file));
+      const image = await readPicture(file);
+      if (turn !== asked) return;
+      crop.show(image);
       chosen.id = null;
       choices.querySelectorAll("button").forEach((button) => button.setAttribute("aria-pressed", "false"));
     } catch (error) {

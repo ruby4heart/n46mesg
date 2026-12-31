@@ -302,6 +302,8 @@ class PictureTests(ArticleCase):
         self.assertLess(path.stat().st_size, 60_000)
         self.assertEqual(self.manager.thumb("blog-1"), path)
         self.assertEqual(len(self.loaded), 1)
+        with self.assertRaisesRegex(BlogRssError, "找不到"):
+            self.manager.thumb("a" * 300)  # longer than the name of a file can be
 
 
 class ReadingTests(ArticleCase):

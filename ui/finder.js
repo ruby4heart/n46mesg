@@ -291,7 +291,7 @@ async function runFinder() {
     if (data.total > found.length) {
       found.push({
         icon: "search", label: `查看全部 ${data.total} 条`,
-        run: () => { days.query = $("daysSearch").value = text; goTo("days"); }
+        run: () => { days.group = ""; days.query = $("daysSearch").value = text; goTo("days"); }
       });
     }
     drawFinder([...groups, ["见面会", met], ["博客和新闻", articles.map(finderArticle)], ["消息", found]]);

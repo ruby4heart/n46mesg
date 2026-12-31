@@ -51,6 +51,7 @@ function closeBackdrop() {
   forgetFile();
   Object.assign(backdrop, { member: null, look: null, asked: backdrop.asked + 1 });
   $("backdrop").hidden = true;
+  $("backdrop").classList.remove("busy");
   dressChat();
 }
 

@@ -425,10 +425,9 @@ input[type="checkbox"]:checked::after {
 
 .moment { text-align: left; }
 .calendar {
-  position: absolute; z-index: 20; top: 100%; left: 0; width: 272px; margin-top: 4px; padding: 12px;
-  border: 1px solid var(--line); border-radius: var(--round-m); background: var(--raised); box-shadow: var(--lift-2);
+  position: fixed; inset: auto; width: 272px; margin: 0; padding: 12px; overflow: visible;
+  border: 1px solid var(--line); border-radius: var(--round-m); background: var(--raised); box-shadow: var(--lift-2); color: var(--ink);
 }
-.calendar.above { top: auto; bottom: 42px; }
 .calendar header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
 .calendar header button { width: 30px; height: 30px; border-radius: var(--round-s); color: var(--muted); font-size: 18px; line-height: 1; }
 .calendar button:not(.btn):hover { background: var(--tint); color: var(--accent-dark); }
@@ -1373,7 +1372,7 @@ body:has(.memory:not([hidden]) .say-bar) .toasts { bottom: 92px; }
 .plan-row.live .plan-kind, .plan-row.event .plan-kind, .plan-row.stage .plan-kind { background: var(--fill); color: #fff; }
 .plan-row.deadline .plan-kind { background: var(--danger-soft); color: var(--danger); }
 .plan-row.birthday .plan-kind { background: color-mix(in srgb, var(--unread) 13%, var(--raised)); color: var(--unread); }
-.plan-words { display: grid; gap: 1px; min-width: 0; }
+.plan-words { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; min-width: 0; }
 .plan-words > b { font-size: 15px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; text-wrap: pretty; }
 .plan-words > b:lang(ja) { font-family: var(--font-ja); }
 .plan-where { color: var(--muted); font-family: var(--font-ja); font-size: 12px; }
