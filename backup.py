@@ -38,7 +38,7 @@ DATABASES = {
     "blog-rss.sqlite3": ("blog_entries", "blog_deliveries"),
     "telegram-deliveries.sqlite3": ("deliveries",),
 }
-LISTS = ("reader.json", "favorites.json", "wording.json", "dictionary.json", "reminders.json", "meets.json")
+LISTS = ("reader.json", "favorites.json", "wording.json", "dictionary.json", "online-words.json", "reminders.json", "meets.json")
 # Where a config holds something that only belongs to one computer.
 SECRETS = (
     ("watch", "translation", "api_key"),
@@ -456,7 +456,7 @@ def add_lists(
     words = [wording.understood(*(side or None for side in pair)) for pair in zip(sides("dictionary.json", {}), sides("wording.json", {}))]
     if any(any(side.values()) for side in words):
         atomic_write_json(state / "dictionary.json", wording.merged(*words))
-    for name in ("favorites.json", "wording.json"):
+    for name in ("favorites.json", "wording.json", "online-words.json"):
         right, other = sides(name, {})
         if right or other:
             atomic_write_json(state / name, other | right)

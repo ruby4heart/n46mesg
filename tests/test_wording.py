@@ -258,31 +258,30 @@ class WordingTests(unittest.TestCase):
 
 
 class GoodWordsTests(unittest.TestCase):
-    """What fans call things among themselves is not for a translation."""
+    """アイドル is 偶像.  What Chinese fans have their own word for keeps that word."""
 
     setUp = WordingTests.setUp
 
-    FANS = ("爱豆", "饭撒", "神推", "单推", "箱推", "换推", "入坑", "完售", "生写", "千秋乐", "生诞", "表题曲", "center", "call", "solo", "c/w")
-
-    def test_the_dictionary_says_it_properly(self):
+    def test_the_dictionary_says_it_like_the_fans(self):
         terms = {ja: entry.zh for ja, entry in built_in().items() if entry.kind == "term"}
-        self.assertEqual((terms["アイドル"], terms["センター"], terms["推し"]), ("偶像", "中心位", "最支持的成员"))
-        self.assertEqual({ja: zh for ja, zh in terms.items() if any(word in zh for word in self.FANS)}, {})
+        for ja, zh in {"アイドル": "偶像", "センター": "C位", "ファンサ": "饭撒", "完売": "完售", "千秋楽": "千秋乐", "推し": "推", "箱推し": "箱推"}.items():
+            self.assertEqual(terms[ja], zh)
+        self.assertFalse([ja for ja, zh in terms.items() if any(word in zh for word in ("爱豆", "center", "call", "solo", "c/w"))])
         rules = Wording(self.book.glossary).rules("アイドルとしてセンターに")
-        self.assertIn("「アイドル」→「偶像」；「センター」→「中心位」", rules)
+        self.assertIn("「アイドル」→「偶像」；「センター」→「C位」", rules)
         self.assertIn("不是“爱豆”", Wording(self.book.glossary).rules("おはよう"))  # always
 
     def test_what_a_service_writes_all_the_same_is_put_right(self):
         rules = Wording(self.book.glossary)
-        self.assertEqual(rules.faithful("アイドル", lambda more: ["做爱豆真好，给你打 Call", "站在C位，收到了饭撒"]), ["做偶像真好，给你应援", "站在中心位，收到了互动"])
-        self.assertEqual(rules.proper("第一次当 center，里 center是谁，双 center的表题曲完售，大千秋乐"), "第一次当中心位，第二排中央是谁，双中心位的主打歌售罄，最终场")
-        for untouched in ("红豆和土豆", "ABC位置", "打电话", "学生写的信", "Sakae Center", "在 center stage"):
+        self.assertEqual(rules.faithful("アイドル", lambda more: ["做爱豆真好，给你打 Call", "站在C位，收到了饭撒"]), ["做偶像真好，给你打 Call", "站在C位，收到了饭撒"])
+        self.assertEqual(rules.proper("第一次当 center，里 center是谁，双 center的表题曲完售"), "第一次当C位，第二排中央是谁，双C位的表题曲完售")
+        for untouched in ("红豆和土豆", "ABC位置", "打电话", "学生写的信", "Sakae Center", "在 center stage", "神推的生诞祭", "大千秋乐"):
             self.assertEqual(rules.proper(untouched), untouched)
 
     def test_the_user_may_want_it_that_way(self):
         self.book.change({"ja": "アイドル", "zh": "爱豆"})
         rules = Wording(self.book.glossary)
-        self.assertEqual(rules.proper("爱豆的C位"), "爱豆的中心位")
+        self.assertEqual(rules.proper("爱豆站 center"), "爱豆站C位")
         self.assertIn("「アイドル」→「爱豆」", rules.rules("アイドル"))
 
     def test_a_letter_may_still_be_written_like_that(self):

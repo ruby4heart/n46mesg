@@ -12,7 +12,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from answering import lists
 from answering.glossary import KINDS, NAMES as OF_MEMBERS, Glossary, built_in, from_words
+from answering.online import OnlineWords
 from answering.people import KANA, also_known_as, in_japanese, member_of, people
 from answering.translating import Wording, word_rule
 from app_paths import DATA_ROOT
@@ -55,19 +57,20 @@ def merged(right: Saved, other: Saved) -> Saved:
 
 
 @lru_cache(maxsize=1)
-def _members() -> list[dict[str, Any]]:
+def _members(now: lists.Lists) -> list[dict[str, Any]]:
     """Everybody a nickname can belong to, with the usual Chinese name, its first letters, and nagi or sakura."""
     return [
         {
-            "name": row["name"], "usual": row["cn"], "short": row["initials"][0], "latin": row["latin"].split()[-1], "service": row["service"],
+            "name": row["name"], "usual": row["cn"], "short": next(iter(row["initials"]), ""), "latin": (row["latin"].split() or [""])[-1],
+            "service": row["service"],
             "generation": row["generation"], "left": bool(row.get("graduated")),
         }
-        for row in people().values()
+        for row in now.people.values()
     ]
 
 
 @lru_cache(maxsize=2)
-def _glossary(saved: str) -> Glossary:
+def _glossary(saved: str, _now: lists.Lists) -> Glossary:
     parts = json.loads(saved)
     return Glossary(parts["own"], parts["hidden"], parts["names"])
 
@@ -83,7 +86,7 @@ class WordBook:
         return understood(dictionary, None if isinstance(dictionary, dict) else _saved(self.before))
 
     def glossary(self) -> Glossary:
-        return _glossary(json.dumps(self.saved(), ensure_ascii=False))
+        return _glossary(json.dumps(self.saved(), ensure_ascii=False), lists.now())
 
     def words(self) -> dict[str, str]:
         return self.glossary().words
@@ -92,8 +95,8 @@ class WordBook:
         """Everything for the page, what the user has added first."""
         glossary, known = self.glossary(), built_in()
         return {
-            "kinds": KINDS, "hidden": len(glossary.hidden), "words": glossary.words,
-            "members": [member | {"zh": glossary.names.get("".join(member["name"].split()), member["usual"])} for member in _members()],
+            "kinds": KINDS, "hidden": len(glossary.hidden), "words": glossary.words, "proper": lists.now().proper, "online": ONLINE.status(),
+            "members": [member | {"zh": glossary.names.get("".join(member["name"].split()), member["usual"])} for member in _members(lists.now())],
             "entries": [
                 {
                     "ja": entry.ja, "zh": entry.zh, "kind": entry.kind, "who": list(entry.who), "note": entry.note,
@@ -238,6 +241,7 @@ class KnownNames:
 
 
 BOOK = WordBook(DATA_ROOT / "state" / "dictionary.json")
+ONLINE = OnlineWords(DATA_ROOT / "state" / "online-words.json")  # what BOOK is based on, if there is a server for it
 NAMES = KnownNames()
 RULES = Wording(BOOK.glossary, NAMES.all)
 

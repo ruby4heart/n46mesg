@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, Callable, Iterable
 from urllib.parse import urlsplit
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from . import names
+from . import lists, names
 from .feeds import BlogRssError
 from .glossary import Glossary, from_words
 from .people import in_chinese
@@ -31,9 +32,9 @@ STYLE = (
     "颜文字、emoji、换行和段落保持原样。不要漏译，不要补充、解释或总结。"
 )
 GOOD_WORDS = (
-    "用词要规范：用普通读者都懂的标准中文词，不用饭圈用语和网络流行语，除了专有名词，不把日语的汉字词原样搬过来，也不要音译，不要夹进原文没有的英文。"
-    "比如アイドル是“偶像”，不是“爱豆”；ファンサ是“与粉丝互动”，不是“饭撒”；センター是“中心位”，不是“C位”或“center”；"
-    "推し是“最支持的成员”。语气照样可以活泼、亲切。"
+    "用词要规范：用普通读者都懂的标准中文词，除了专有名词，不把日语的汉字词原样搬过来，也不要音译，不要夹进原文没有的英文，不用和原文无关的网络流行语。"
+    "アイドル是“偶像”，不是“爱豆”。中文粉丝已经通用的说法可以照用，"
+    "比如ファンサ是“饭撒”，センター是“C位”，完売是“完售”，千秋楽是“千秋乐”。语气照样可以活泼、亲切。"
 )
 KEEP_NAMES = (
     "专有名词一律照抄日文原文：人的姓名、团体名、歌名、专辑名、节目名、电台名、舞台和影视作品名、杂志和写真集名、"
@@ -43,14 +44,9 @@ KEEP_NAMES = (
     "亲昵、撒娇、开玩笑、本人自称，口气都要对得上，同一个人在同一篇里前后一致。"
     "只有在说明一个爱称怎么来的、请大家以后这样叫的时候，才写出日文，后面用括号注上中文。"
 )
-# What a service writes all the same now and then, or the dictionary said in earlier versions, and
-# how it is said properly.  Only what cannot be a part of anything else: 生写 is also in 学生写的.
-SLANG = {
-    "[爱愛]豆": "偶像", "[饭飯]撒": "互动", "打 ?call": "应援", "(?<![a-z])c位": "中心位", "里 ?center": "第二排中央",
-    "(?<=[一-鿿]) ?center(?! ?[a-z])": "中心位", "完售": "售罄", "大?千秋乐": "最终场", "生诞祭": "生日活动", "表题曲": "主打歌",
-    "solo ?曲": "独唱曲",
-}
-SLANG_WORDS = re.compile("|".join(f"({word})" for word in SLANG), re.I)
+# What a service writes in English now and then.  What is put right besides is in the
+# dictionary, "proper" in glossary.json, so that it can be changed without a new version.
+ENGLISH = {"里 ?center": "第二排中央", "(?<=[一-鿿]) ?center(?! ?[a-z])": "C位"}
 
 
 @dataclass(frozen=True)
@@ -80,6 +76,13 @@ def chat(server: str, model: str, messages: list[dict[str, str]]) -> tuple[str, 
 def word_rule(words: dict[str, str]) -> str:
     """What the translator is told of the words of the user."""
     return "下面这些词语固定这样翻译，比其他规则优先：" + _pairs(words) if words else ""
+
+
+@lru_cache(maxsize=2)
+def _wrong(now: lists.Lists) -> tuple[re.Pattern[str], list[str]]:
+    """The longest first: 双爱豆 before 爱豆."""
+    words = {re.escape(word): now.proper[word] for word in sorted(now.proper, key=len, reverse=True)} | ENGLISH
+    return re.compile("|".join(f"({word})" for word in words), re.I), list(words.values())
 
 
 def _pairs(words: dict[str, str]) -> str:
@@ -128,15 +131,16 @@ class Wording:
         )
 
     def proper(self, translation: str) -> str:
-        """Without the slang of fans, unless the user has put it into the dictionary."""
-        if not SLANG_WORDS.search(translation):
+        """Put right what is never said like that, unless the user has put it into the dictionary."""
+        wrong, meanings = _wrong(lists.now())
+        if not wrong.search(translation):
             return translation
         wanted = " ".join(self.glossary().words.values()).casefold()
 
         def said(match: re.Match[str]) -> str:
-            return match[0] if match[0].strip().casefold() in wanted else list(SLANG.values())[match.lastindex - 1]
+            return match[0] if match[0].strip().casefold() in wanted else meanings[match.lastindex - 1]
 
-        return SLANG_WORDS.sub(said, translation)
+        return wrong.sub(said, translation)
 
     def faithful(self, text: str, ask: Callable[[str], list[str]]) -> list[str]:
         """Ask for a translation, and once more if names have got lost on the way.

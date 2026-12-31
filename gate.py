@@ -19,7 +19,7 @@ from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 from typing import Any, Callable
 
-from nogizaka_downloader import DownloadError
+from answering.basics import DownloadError
 
 
 COOKIE = "sakamichimsg"
@@ -46,8 +46,9 @@ def _print_of(token: str) -> str:
 
 
 class Gate:
-    def __init__(self, path: Path, clock: Callable[[], float] = time.time) -> None:
+    def __init__(self, path: Path, clock: Callable[[], float] = time.time, cookie: str = COOKIE) -> None:
         self.path = path
+        self.cookie = cookie  # two programs on one server share the cookies, whatever their ports are
         self.clock = clock
         self.lock = threading.RLock()
         self.read_at = -1
@@ -93,10 +94,9 @@ class Gate:
 
     # -- coming and going --------------------------------------------------
 
-    @staticmethod
-    def _token(cookies: str) -> str:
+    def _token(self, cookies: str) -> str:
         try:
-            found = SimpleCookie(cookies).get(COOKIE)
+            found = SimpleCookie(cookies).get(self.cookie)
         except CookieError:
             return ""
         return found.value if found else ""
@@ -140,7 +140,7 @@ class Gate:
                 self._keep(known | {"visits": visits})
 
 
-def cookie_line(token: str, *, encrypted: bool) -> str:
+def cookie_line(token: str, *, encrypted: bool, cookie: str = COOKIE) -> str:
     """No other site can use it and no script can read it; without a token it is taken back."""
     age = STAY_SECONDS if token else 0
-    return f"{COOKIE}={token}; Path=/; Max-Age={age}; HttpOnly; SameSite=Strict{'; Secure' if encrypted else ''}"
+    return f"{cookie}={token}; Path=/; Max-Age={age}; HttpOnly; SameSite=Strict{'; Secure' if encrypted else ''}"

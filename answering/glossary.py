@@ -10,13 +10,12 @@ next version.
 
 from __future__ import annotations
 
-import json
 import unicodedata
 from dataclasses import dataclass, replace
 from functools import cached_property, lru_cache
-from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from . import lists
 from .people import halves, people
 
 
@@ -27,7 +26,7 @@ ALSO_WRITTEN = {
     "咪咕力": "ミーグリ", "线下咪咕力": "リアルミーグリ", "爱豆": "アイドル", "饭撒": "ファンサ", "C位": "センター", "打call": "コール",
     "个握": "個握", "全握": "全握", "千秋乐": "千秋楽", "生诞祭": "生誕祭", "完售": "完売", "生写": "生写真", "选拔": "選抜",
     "表题曲": "表題曲", "座长": "座長", "神应对": "神対応", "单推": "単推し", "神推": "神推し", "箱推": "箱推し", "同担": "同担",
-    "入坑": "沼落ち", "远征": "遠征",
+    "入坑": "沼落ち", "远征": "遠征", "中心位": "センター", "售罄": "完売", "主打歌": "表題曲", "应援口号": "コール",
 }
 
 
@@ -41,20 +40,24 @@ class Entry:
     own: bool = False  # of the user, whether new or changed
 
 
-@lru_cache(maxsize=1)
 def built_in() -> dict[str, Entry]:
-    saved = json.loads((Path(__file__).resolve().parent / "glossary.json").read_text(encoding="utf-8"))
+    """What everybody has, from the program or a newer list of a server; the user has not changed it."""
+    return _entries(lists.now())
+
+
+@lru_cache(maxsize=2)
+def _entries(now: lists.Lists) -> dict[str, Entry]:
     entries: dict[str, Entry] = {}
     for kind, field in (("called", "called"), ("nickname", "nicknames")):
-        for row in people().values():
+        for row in now.people.values():
             for nickname in row.get(field, ()):
                 before = entries.get(nickname)
                 others = before.who if before and before.kind == kind else ()
                 # 小小樱 is often typed as xxy.
-                letters = row["called"][nickname][1:] if kind == "called" else ()
+                letters = [typed for typed in row["called"][nickname] if len(typed) <= len(nickname)] if kind == "called" else ()
                 entries[nickname] = Entry(nickname, kind=kind, who=(*others, row["name"]), note="".join(letters))
     for kind in ("term", "show", "song"):
-        entries |= {ja: Entry(ja, zh, kind, note=note) for ja, zh, note in saved[kind]}
+        entries |= {ja: Entry(ja, zh, kind, note=note) for ja, zh, note in now.glossary[kind]}
     return entries
 
 
@@ -68,6 +71,7 @@ class Glossary:
     def __init__(
         self, own: Iterable[dict[str, Any]] = (), hidden: Iterable[str] = (), names: Mapping[str, str] | None = None
     ) -> None:
+        known_words = built_in()
         # How the user writes the name of a member in Chinese, by the name without spaces.
         self.names = {name: zh for name, zh in (names or {}).items() if name in people() and isinstance(zh, str) and zh.strip()}
         mine: dict[str, Entry] = {}
@@ -77,11 +81,12 @@ class Glossary:
                 continue
             who = item.get("who") if isinstance(item.get("who"), (list, tuple)) else ()
             entry = Entry(ja, str(item.get("zh") or "").strip(), kind if kind in KINDS else "term", tuple(map(str, who)), own=True)
-            known = built_in().get(ja)
+            known = known_words.get(ja)
             mine[ja] = replace(entry, note=known.note, who=entry.who or known.who) if known else entry
         away = {str(ja) for ja in hidden}
-        self.hidden = tuple(ja for ja in built_in() if ja in away and ja not in mine)
-        self.entries = mine | {ja: entry for ja, entry in built_in().items() if ja not in mine and ja not in away}
+        self.hidden = tuple(ja for ja in known_words if ja in away and ja not in mine)
+        self.taken_out = {ja: known_words[ja] for ja in self.hidden}
+        self.entries = mine | {ja: entry for ja, entry in known_words.items() if ja not in mine and ja not in away}
 
     @property
     def own(self) -> list[dict[str, Any]]:
@@ -99,7 +104,7 @@ class Glossary:
     @cached_property
     def nicknames(self) -> dict[str, tuple[str, ...]]:
         """What the user has made of the nicknames, for looking a member up; nobody is behind those taken out."""
-        found: dict[str, tuple[str, ...]] = {ja: () for ja in self.hidden if built_in()[ja].kind in NAMES}
+        found: dict[str, tuple[str, ...]] = {ja: () for ja, entry in self.taken_out.items() if entry.kind in NAMES}
         for entry in self.entries.values():
             if entry.own and entry.kind in NAMES and entry.who:
                 for word in filter(None, (entry.ja, entry.zh)):

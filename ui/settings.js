@@ -640,6 +640,8 @@ function connectSettings() {
   });
   on("forgetKeyBtn", () => void forgetTranslation());
   on("wordOpen", () => void openGlossary().catch((error) => toast(error.message, "error")));
+  on("onlineSet", () => void chooseOnline());
+  on("onlineCheck", () => void busy($("onlineCheck"), () => askOnline()));
   on("callOpen", () => void openGlossary("names").catch((error) => toast(error.message, "error")));
 
   on("forwardTo", (event) => { if (event.target.dataset.to) showForward(event.target.dataset.to); });

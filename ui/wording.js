@@ -38,11 +38,62 @@ function drawWordCount() {
   const kinds = Object.entries(wording.kinds);
   $("callCount").textContent = kinds.filter(([kind]) => OF_MEMBERS.includes(kind)).map(([kind, name]) => `${name} ${count(kind)}`).join(" · ");
   $("wordCount").textContent = kinds.filter(([kind]) => !OF_MEMBERS.includes(kind)).map(([kind, name]) => `${name} ${count(kind)}`).join(" · ");
+  if (wording.online) drawOnline();
 }
 
 async function refreshWords() {
   Object.assign(wording, await localApi("/api/wording"));
   drawWordCount();
+}
+
+/* ---------- the newest words, from a server ---------- */
+
+const WORDS_LINE = "curl -fsSL https://raw.githubusercontent.com/ruby4heart/n46mesg/claude/standalone-desktop-app/hosting/install.sh | sudo bash -s words";
+const HOME_OF_WORDS = "https://github.com/ruby4heart/n46mesg/tree/claude/standalone-desktop-app/wordserver";
+
+function onlineWords() {
+  const { on, address, version, updated, trouble, words, members } = wording.online;
+  if (!address) return "从服务器取最新的译名、叫法和用语。还没有填服务器";
+  if (!on) return "关着，用软件自带的词库";
+  const when = new Date(updated); /* here, not in Japan */
+  const have = version ? `第 ${version} 版 · ${when.getMonth() + 1}月${when.getDate()}日更新 · ${words} 个词、${members} 位成员` : "";
+  if (trouble) return `没有连上：${trouble}${have ? `。先用着${have}` : ""}`;
+  return have || "正在取最新的词库";
+}
+
+function drawOnline() {
+  const { on, address, trouble } = wording.online;
+  $("onlineState").textContent = onlineWords();
+  $("onlineState").dataset.tone = trouble ? "warn" : "";
+  $("onlineCheck").hidden = !on || !address;
+}
+
+/* `values` may switch it on or off, or name another server. */
+async function askOnline(values = {}) {
+  Object.assign(wording, await post("/api/wording/online", values));
+  drawWordCount();
+  const { on, address, trouble, version } = wording.online;
+  if (trouble) toast(`没有连上：${trouble}`, "error");
+  else if (!on || !address) toast(on ? "没有填服务器，用软件自带的词库" : "改用软件自带的词库了");
+  else toast(wording.fresh ? `词库更新到第 ${version} 版了` : "已经是最新的了");
+}
+
+async function chooseOnline() {
+  const { on, address, own } = wording.online;
+  const typed = h("input", { maxLength: 200, value: own ? address : "", placeholder: address && !own ? address : "123.45.67.89 或 https://words.example.com", "aria-label": "词库服务器的地址", autocomplete: "off", spellcheck: false });
+  const wanted = h("input", { type: "checkbox", role: "switch", checked: on });
+  const keep = await askDialog({
+    title: "联网词库", ok: "保存",
+    body: h("div", { class: "online-words" },
+      h("label", { class: "setting" }, h("span", { class: "setting-name" }, "自动用最新的词库", h("small", {}, "每小时检查一次，有新的马上换上。连不上时接着用上次的")), h("span", { class: "switch" }, wanted, h("i"))),
+      h("label", { class: "online-address" }, "服务器地址", typed),
+      h("p", { class: "hint" }, "你自己改过的词和叫法不受影响，也不会发出去。"),
+      h("details", {}, h("summary", {}, "自己办一个，给大家用"),
+        h("p", {}, "在 VPS 上用 SSH 运行这一句，最后会显示地址和密码。用网页改词，大家的软件自动跟上。"),
+        h("div", { class: "code-line" }, h("code", { class: "selectable" }, WORDS_LINE), h("button", { type: "button", class: "btn secondary", onclick: () => void copyText(WORDS_LINE) }, "复制")),
+        h("button", { type: "button", class: "link", onclick: () => window.open(HOME_OF_WORDS) }, "看完整说明")))
+  });
+  if (keep) await busy($("onlineSet"), () => askOnline({ on: wanted.checked, address: typed.value }));
 }
 
 async function correctTranslation(message) {

@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 from answering import names
 from answering.glossary import Glossary
-from answering.translating import GOOD_WORDS, KEEP_NAMES, SLANG, STYLE, ArticleTranslator, BlogTranslationSettings, Wording
+from answering import lists
+from answering.translating import ENGLISH, GOOD_WORDS, KEEP_NAMES, STYLE, ArticleTranslator, BlogTranslationSettings, Wording
 from nogizaka_downloader import DownloadError
 from tests.test_site_server import SiteCase
 from watcher import TranslationClient, TranslationSettings
@@ -171,8 +172,10 @@ class KnownTests(SiteCase):
         self.assertIn(KEEP_NAMES, page)
         self.assertIn(GOOD_WORDS, page)
         self.assertFalse(re.search(r'"', STYLE + GOOD_WORDS + KEEP_NAMES))
-        for word, meaning in SLANG.items():
-            self.assertIn(f'[/{word}/gi, "{meaning}"]', page)
+        for word, meaning in ENGLISH.items():
+            self.assertIn(f'.replace(/{word}/gi, "{meaning}")', page)
+        for word, meaning in lists.built_in().proper.items():
+            self.assertIn(f'"{word}": "{meaning}"', page)
 
 
 del SiteCase

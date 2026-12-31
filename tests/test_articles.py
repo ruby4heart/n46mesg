@@ -222,9 +222,9 @@ class CheckTests(ArticleCase):
     def test_old_translations_are_shown_in_good_words(self):
         self.feeds["nogizaka:blog"] = [article(1)]
         self.check()
-        self.manager.store.set_translation("blog-1", {"titleZh": "爱豆", "bodyZh": "站在C位"})
+        self.manager.store.set_translation("blog-1", {"titleZh": "爱豆", "bodyZh": "站在C位的爱豆"})
         shown = self.manager.detail("blog-1")
-        self.assertEqual((shown["title_zh"], shown["translation"]), ("偶像", "站在中心位"))
+        self.assertEqual((shown["title_zh"], shown["translation"]), ("偶像", "站在C位的偶像"))
 
     def test_a_translation_is_only_replaced_when_that_is_wanted(self):
         self.feeds["nogizaka:blog"] = [article(1)]
@@ -278,7 +278,7 @@ class EditingTests(ArticleCase):
         self.assertEqual(self.shown()["title_zh"], "新 标题")
 
     def test_words_of_the_user_are_not_corrected(self):
-        self.assertEqual(self.edit(["大家好", "站在C位", "好冷", "下次见"])["rows"][1]["zh"], "站在C位")
+        self.assertEqual(self.edit(["大家好", "爱豆站在C位", "好冷", "下次见"])["rows"][1]["zh"], "爱豆站在C位")
 
     def test_the_automatic_translation_can_come_back(self):
         before = self.shown()

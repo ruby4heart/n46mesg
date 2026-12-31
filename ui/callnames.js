@@ -19,7 +19,7 @@ function membersInOrder() {
 
 function heading({ name, service, generation, left }) {
   if (app.members.some((member) => flatName(member.name) === flatName(name))) return "我在看的成员";
-  return `${WORLDS[service].name}${left ? " · 已毕业" : ` · ${"零一二三四五六七八九"[generation]}期生`}`;
+  return `${WORLDS[service].name}${left ? " · 已毕业" : ` · ${"零一二三四五六七八九"[generation] || generation}期生`}`;
 }
 
 function membersCalled(typed) {
@@ -116,7 +116,7 @@ function memberCalls(member) {
   const edit = ({ ja }) => { glossary.open = ja; glossary.openFor = member.name; drawGlossary(); };
   const open = glossary.openFor === member.name && callsOf(member.name).find(({ ja }) => ja === glossary.open);
   return [h("div", { class: "member-calls" },
-    h("div", { class: "member-name" }, h("b", { lang: "ja" }, member.name), chineseName(member), h("small", {}, `${member.short} · ${member.latin}`)),
+    h("div", { class: "member-name" }, h("b", { lang: "ja" }, member.name), chineseName(member), h("small", {}, [member.short, member.latin].filter(Boolean).join(" · "))),
     callsWithTools(member, edit)), open ? entryForm(open) : null].filter(Boolean);
 }
 

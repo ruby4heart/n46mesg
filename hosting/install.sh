@@ -2,9 +2,14 @@
 # 把 sakamichimsg 装到自己的服务器上，24 小时接收：
 #   curl -fsSL https://raw.githubusercontent.com/ruby4heart/n46mesg/claude/standalone-desktop-app/hosting/install.sh | sudo bash
 # 只用到 /opt/sakamichimsg、一个 Docker 容器和 /usr/local/bin/sakamichi。说明见同一个文件夹里的 README.md。
+# 最后写成 bash -s words，装的是词库服务器，见 wordserver/README.md。
 set -euo pipefail
 
-DIR=${SAKAMICHI_DIR:-/opt/sakamichimsg}
+if [ "${1:-}" = words ]; then
+    PART=wordserver ROOM=1000000 DIR=${SAKAMICHI_DIR:-/opt/sakamichi-words}
+else
+    PART=hosting ROOM=3000000 DIR=${SAKAMICHI_DIR:-/opt/sakamichimsg}
+fi
 BRANCH=${SAKAMICHI_BRANCH:-claude/standalone-desktop-app}
 SOURCE=${SAKAMICHI_SOURCE:-https://codeload.github.com/ruby4heart/n46mesg/tar.gz/refs/heads/$BRANCH}
 
@@ -31,15 +36,15 @@ main() {
     docker info >/dev/null 2>&1 || fail "Docker 没有在运行，先启动它：systemctl start docker"
 
     room=$(df -Pk "$(docker info -f '{{.DockerRootDir}}')" 2>/dev/null | awk 'NR==2 {print $4}')
-    [ "${room:-9999999}" -ge 3000000 ] || fail "硬盘空间不够：至少要空出 3 GB"
+    [ "${room:-9999999}" -ge $ROOM ] || fail "硬盘空间不够：至少要空出 $((ROOM / 1000000)) GB"
 
     echo "① 下载程序"
     mkdir -p "$DIR"
     rm -rf "$DIR/source.new"
     mkdir "$DIR/source.new"
     curl -fsSL --retry 3 "$SOURCE" | tar -xz --strip-components=1 -C "$DIR/source.new" || fail "没能从 GitHub 下载，过一会儿再试"
-    [ -f "$DIR/source.new/hosting/manage.sh" ] || fail "下载的内容不完整，过一会儿再试"
-    exec bash "$DIR/source.new/hosting/manage.sh" setup
+    [ -f "$DIR/source.new/$PART/manage.sh" ] || fail "下载的内容不完整，过一会儿再试"
+    exec bash "$DIR/source.new/$PART/manage.sh" setup
 }
 
 main

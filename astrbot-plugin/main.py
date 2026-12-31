@@ -30,7 +30,7 @@ from .copies import Copy
 from .link import Link, NotHere
 from .reading import translator
 
-VERSION = "2.3.0"
+VERSION = "2.4.0"
 NAME = "astrbot_plugin_sakamichimsg"
 OFFICIAL = {"qq_official", "qq_official_webhook"}
 MENU_ROUTES = re.compile(r"/v2/(menu|panels(/[\w-]+)?(\?[\w=&%.-]+)?)", re.ASCII)

@@ -326,7 +326,7 @@ class OlderTests(ArticleCase):
         self.addCleanup(self.manager.archive.stop)
         self.manager.archive.order("nogizaka", ["五百城茉央"], "")
         until = time.monotonic() + 8
-        while self.manager.archive.status()["job"] or self.manager.archive.status()["waiting"]:
+        while (now := self.manager.archive.status())["job"] or now["waiting"]:
             self.assertLess(time.monotonic(), until)
             time.sleep(0.01)
         self.asked.clear()

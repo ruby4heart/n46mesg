@@ -22,8 +22,9 @@ from typing import Iterable
 
 from astrbot.api import logger
 
-from .answering.basics import SERVICES, UTC, format_timestamp, japan_day, morning_of, parse_timestamp
+from .answering.basics import SERVICES, UTC, DownloadError, format_timestamp, japan_day, morning_of, parse_timestamp
 from .answering.feeds import BlogRssError, entry_text, fetch_feed, picture_address, text_version
+from .answering.online import OnlineWords
 from .answering.people import concerns
 from .answering.sites import CATEGORY_NAMES, SOURCES, kind_of, news_category, service_of
 from .answering.translating import ArticleTranslator, BlogTranslationSettings, Wording, glossary_of
@@ -60,10 +61,14 @@ class Reader:
         self.working: asyncio.Task | None = None  # translates one article after the other
         self.failures: dict[str, tuple[int, float]] = {}
         self.untranslated = ""  # why the last one could not be translated
+        self.words = OnlineWords(path.with_name("online-words.json"))
 
     # -- what is kept ------------------------------------------------------------
 
     def load(self) -> None:
+        self.words.load()
+        if self.words.address:
+            self.words.start()
         try:
             state = json.loads(self.path.read_text("utf-8"))
             self.plan, self.found, self.sent, self.read = (state[name] for name in ("plan", "found", "sent", "read"))
@@ -89,11 +94,14 @@ class Reader:
     async def forget(self) -> None:
         """The user wants nothing to be kept here."""
         await self.stop()
+        self.words.path.unlink(missing_ok=True)
+        self.words.load()
         self.plan, self.found, self.sent, self.read, self.answers = {}, {}, {}, {}, {}
         self.plan_mark = self.problem = self.untranslated = ""
         self.path.unlink(missing_ok=True)
 
     async def stop(self) -> None:
+        self.words.stop()
         tasks = [task for task in (self.task, self.working) if task]
         for task in tasks:
             task.cancel()
@@ -105,6 +113,8 @@ class Reader:
         if (plan, mark) == (self.plan, self.plan_mark):
             return
         self.plan_mark = mark
+        if isinstance(server := plan.get("lists"), dict) and server != self.plan.get("lists"):
+            self._ask_for_words(server)
         if plan.get("feeds") != self.plan.get("feeds"):
             self.tried, self.problem, self.answers = float("-inf"), "", {}
         if plan.get("translation") != self.plan.get("translation"):
@@ -114,6 +124,17 @@ class Reader:
         self.found = {source: rows for source, rows in self.found.items() if source in sources}
         self.read = {source: moment for source, moment in self.read.items() if source in sources}
         self._save()
+
+    def _ask_for_words(self, server: dict) -> None:
+        """The program says which server has the newest words."""
+        try:
+            self.words.choose(on=server.get("on") is True, address=server.get("address"))
+        except (DownloadError, OSError) as exc:
+            logger.warning(f"用不了联网词库：{exc}")
+            return
+        if self.words.address:
+            self.words.start()
+            self.words.again.set()
 
     def report(self) -> dict:
         return {

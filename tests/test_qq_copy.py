@@ -581,6 +581,26 @@ class FeedTests(PluginCase):
     def next(self, there=None, ready=lambda umo: True):
         return (there or self.there).reader.next(ready)
 
+    def test_the_newest_words_come_from_the_same_server(self):
+        reader, asked = self.there.reader, threading.Event()
+        lists = self.reading.OnlineWords.check.__globals__["lists"]
+        self.addCleanup(lists.use, None)
+        glossary, people = lists.files()
+        answer = {"format": 1, "version": 5, "glossary": glossary, "people": people, "changes": {"words": {"別の": {"zh": "别的", "kind": "term"}}}}
+        with patch.object(reader.words, "_ask", side_effect=lambda address, etag: (answer, '"5"')) as ask, patch.object(reader.words, "changed", lambda: lists.now().version and asked.set()):
+            reader.heard(self.plan | {"lists": {"on": True, "address": "http://words.example.test:5248"}}, "a")
+            self.assertTrue(asked.wait(5))
+            self.assertEqual(ask.call_args.args, ("http://words.example.test:5248", ""))
+            self.assertEqual(self.reading.glossary_of({}).entries["別の"].zh, "别的")
+            reader.heard(self.plan | {"lists": {"on": True, "address": "http://words.example.test:5248"}}, "b")
+            lists.use(None)
+            self.assertEqual(self.start().reader.words.status()["version"], 5)  # after a restart as well
+            reader.heard(self.plan | {"lists": {"on": False, "address": "http://words.example.test:5248"}}, "c")
+            self.assertEqual(lists.now().version, 0)
+            reader.heard(self.plan | {"lists": {"on": True, "address": "what is this"}}, "d")  # is only written down
+        asyncio.run(reader.forget())
+        self.assertFalse(reader.words.path.exists())
+
     def test_a_question_gets_what_the_program_has_not_seen(self):
         self.assertIn("タイトル1", self.ask("博客")[0]["text"])
         self.publish(article(21, title="夜明け", member="井上和", images=1), article(20, title="夕焼け", days=0.01))
@@ -1112,6 +1132,7 @@ class FeedTests(PluginCase):
             told = ask("1.4.0")
             self.assertIn("井上 和", told.pop("names"))
             self.assertEqual(told.pop("glossary"), {"own": [], "hidden": [], "names": {}})
+            self.assertEqual(told.pop("lists"), {"on": True, "address": ""})
             self.assertEqual(told, {
                 "translate": ["nogizaka:blog", "hinatazaka:blog"],
                 "feeds": [

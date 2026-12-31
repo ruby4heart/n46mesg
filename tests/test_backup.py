@@ -92,6 +92,14 @@ class BackupTests(unittest.TestCase):
         again = backup.read_in(self.new.root, self.file)
         self.assertEqual((again["messages"], again["files"]), (0, 0))
 
+    def test_the_server_of_the_words_is_remembered(self):
+        self.old.put("state/online-words.json", {"address": "https://words.example.com", "checked": 1})
+        self.move()
+        self.assertEqual(self.new.saved("state/online-words.json")["address"], "https://words.example.com")
+        self.new.put("state/online-words.json", {"address": "https://other.example.com"})
+        self.move()
+        self.assertEqual(self.new.saved("state/online-words.json")["address"], "https://other.example.com")
+
     def test_subtitles_of_both_are_kept(self):
         self.old.put(f"{GROUP}/spoken.json", {"1": [{"text": "a"}], "2": [{"text": "b"}]})
         self.new.put(f"{GROUP}/spoken.json", {"2": [{"text": "这里的"}]})

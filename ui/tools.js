@@ -812,14 +812,15 @@ async function requestTranslationBatch(providerId, credentials, batch) {
 }
 
 /* The same words as in answering/translating.py. */
-const GOOD_WORDS = "用词要规范：用普通读者都懂的标准中文词，不用饭圈用语和网络流行语，除了专有名词，不把日语的汉字词原样搬过来，也不要音译，不要夹进原文没有的英文。比如アイドル是“偶像”，不是“爱豆”；ファンサ是“与粉丝互动”，不是“饭撒”；センター是“中心位”，不是“C位”或“center”；推し是“最支持的成员”。语气照样可以活泼、亲切。";
-const SLANG = [
-  [/[爱愛]豆/gi, "偶像"], [/[饭飯]撒/gi, "互动"], [/打 ?call/gi, "应援"],
-  [/(?<![a-z])c位/gi, "中心位"], [/里 ?center/gi, "第二排中央"], [/(?<=[一-鿿]) ?center(?! ?[a-z])/gi, "中心位"],
-  [/完售/gi, "售罄"], [/大?千秋乐/gi, "最终场"], [/生诞祭/gi, "生日活动"],
-  [/表题曲/gi, "主打歌"], [/solo ?曲/gi, "独唱曲"]
-];
-const properWords = (text) => SLANG.reduce((said, [word, meaning]) => said.replace(word, meaning), String(text || "").trim());
+const GOOD_WORDS = "用词要规范：用普通读者都懂的标准中文词，除了专有名词，不把日语的汉字词原样搬过来，也不要音译，不要夹进原文没有的英文，不用和原文无关的网络流行语。アイドル是“偶像”，不是“爱豆”。中文粉丝已经通用的说法可以照用，比如ファンサ是“饭撒”，センター是“C位”，完売是“完售”，千秋楽是“千秋乐”。语气照样可以活泼、亲切。";
+const PROPER = { "爱豆": "偶像", "愛豆": "偶像" }; /* until the dictionary was read, see wording.js */
+
+function properWords(text) {
+  const proper = (typeof wording === "undefined" ? null : wording.proper) || PROPER;
+  const said = String(text || "").trim().replace(/里 ?center/gi, "第二排中央").replace(/(?<=[一-鿿]) ?center(?! ?[a-z])/gi, "C位");
+  const longestFirst = Object.entries(proper).sort(([one], [other]) => other.length - one.length);
+  return longestFirst.reduce((now, [wrong, right]) => now.replaceAll(wrong, right), said);
+}
 
 async function translateImportedMessages(messages, providerId) {
   const candidates = messages.filter((message) => String(message.text || "").trim());

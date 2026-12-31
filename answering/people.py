@@ -7,19 +7,19 @@ sites in 简体中文 (December 2026), in the usual characters: 川崎 for 川�
 Five who left before have none there with kana in their name; theirs is the one of the
 Chinese Wikipedia.  Other ways to write it are in "zh".  What only Chinese fans call a
 member is in "called", each with how it is typed in letters: 小小樱 is also xxy.  The user
-can add nicknames, take them away, and write the Chinese name differently.
+can add nicknames, take them away, and write the Chinese name differently, and a server
+can know of newer ones, see lists.py.
 """
 
 from __future__ import annotations
 
-import json
 import re
 import unicodedata
 from functools import lru_cache
 from os.path import commonprefix
-from pathlib import Path
 from typing import Any, Iterable, Mapping, NamedTuple
 
+from . import lists
 from .basics import plain_name, same_letters
 
 
@@ -44,11 +44,9 @@ SOUNDS = {
 SMALL = dict(zip("ゃゅょぁぃぅぇぉ", "auoaiueo"))
 
 
-@lru_cache(maxsize=1)
 def people() -> dict[str, dict[str, Any]]:
     """Every member there has been, by the name without spaces."""
-    rows = json.loads((Path(__file__).resolve().parent / "people.json").read_text(encoding="utf-8"))
-    return {"".join(row["name"].split()): row for row in rows}
+    return lists.now().people
 
 
 def plain_word(text: str) -> str:
@@ -92,8 +90,12 @@ class Known(NamedTuple):
     nicknames: dict[str, frozenset[str]]  # by the word for comparing, how each may be written
 
 
-@lru_cache(maxsize=1024)
 def _known_as(name: str) -> Known:
+    return _known(name, lists.now())
+
+
+@lru_cache(maxsize=1024)
+def _known(name: str, _now: lists.Lists) -> Known:
     row = _of(name)
     names = [name, row.get("name", ""), row.get("cn", ""), row.get("kana", ""), row.get("latin", ""), *row.get("zh", ()), *row.get("pinyin", ())]
     full = {plain_word(word) for text in names for word in (text, *text.split())}

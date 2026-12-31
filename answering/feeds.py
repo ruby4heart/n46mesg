@@ -66,16 +66,16 @@ def read_limited(response: Any, limit: int, label: str) -> bytes:
     return data
 
 
-def _unpacked(payload: bytes, encoding: str) -> bytes:
+def unpacked(payload: bytes, encoding: str, label: str = "RSS 内容") -> bytes:
     if encoding.lower() != "gzip":
         return payload
     unpacker = zlib.decompressobj(wbits=31)
     try:
         data = unpacker.decompress(payload, MAX_RSS_BYTES)
     except zlib.error as exc:
-        raise BlogRssError("RSS 内容不完整") from exc
+        raise BlogRssError(f"{label}不完整") from exc
     if unpacker.unconsumed_tail:
-        raise BlogRssError("RSS 内容超过大小限制")
+        raise BlogRssError(f"{label}超过大小限制")
     return data
 
 
@@ -118,7 +118,7 @@ def fetch_feed(
         headers["If-None-Match"] = seen["etag"]
     try:
         with urlopen(Request(address, headers=headers), timeout=60) as response:
-            payload = _unpacked(
+            payload = unpacked(
                 read_limited(response, MAX_RSS_BYTES, "RSS 内容"),
                 str(response.headers.get("Content-Encoding", "")),
             )

@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Iterable
 
+from . import lists
 from .basics import same_letters
 from .glossary import Glossary
 from .people import member_of
@@ -80,8 +81,12 @@ def _sorted_out(more: tuple[str, ...], entries: tuple[tuple[str, str], ...]) -> 
     return _finder(tuple(quoted), tuple(anywhere), tuple(short))
 
 
-@lru_cache(maxsize=1)
 def usual_glossary() -> Glossary:
+    return _usual(lists.now())
+
+
+@lru_cache(maxsize=1)
+def _usual(_now: lists.Lists) -> Glossary:
     return Glossary()
 
 

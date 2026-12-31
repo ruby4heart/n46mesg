@@ -321,7 +321,7 @@ class QueueTests(QueueCase):
         self.assertEqual(basics.split_text("  "), [])
 
 
-ABLE = {"version": "2.3.0", "robots": [{"id": "qqbot", "name": "qq_official", "files": 190_000_000}]}
+ABLE = {"version": "2.4.0", "robots": [{"id": "qqbot", "name": "qq_official", "files": 190_000_000}]}
 
 
 class FileTests(QueueCase):

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>坂道词库</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/page.css">
+</head>
+<body>
+  <svg hidden>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></symbol>
+  </svg>
+  <header class="top">
+    <div class="wide">
+      <img src="/icon.svg" alt="" width="46" height="46">
+      <div class="top-name"><h1>坂道词库</h1><p id="state" role="status">正在读取</p></div>
+      <nav id="tools" hidden>
+        <button type="button" id="showHistory">改动记录</button>
+        <button type="button" id="showImport">导入</button>
+        <button type="button" id="showDoor">密码</button>
+      </nav>
+    </div>
+    <svg class="slope" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><path class="far" d="M0 7 100 0v10H0z"/><path d="M0 9.5 100 5v5H0z"/></svg>
+  </header>
+
+  <form class="door" id="door" hidden>
+    <h2>词库的主人请输入密码</h2>
+    <input id="password" type="password" name="password" autocomplete="current-password" placeholder="密码" aria-label="密码" required>
+    <button class="main">进入</button>
+    <p id="said" role="alert"></p>
+  </form>
+
+  <main class="wide" id="main" hidden>
+    <p class="how" id="how"></p>
+    <div class="bar">
+      <label class="search"><svg><use href="#i-search"/></svg><input type="search" id="find" placeholder="日文、中文，或者成员的名字" aria-label="在词库里找" autocomplete="off"></label>
+      <button type="button" class="main" id="add" hidden><svg><use href="#i-plus"/></svg><span>添加</span></button>
+    </div>
+    <div class="kinds" id="kinds" role="group" aria-label="看哪一类"></div>
+    <p class="hint" id="hint"></p>
+    <ul id="list"></ul>
+    <button type="button" class="more" id="more" hidden></button>
+  </main>
+
+  <dialog id="card" aria-labelledby="cardTitle">
+    <form method="dialog" id="cardForm">
+      <header><h2 id="cardTitle"></h2><button type="button" class="round" id="cardClose" title="关闭" aria-label="关闭"><svg><use href="#i-close"/></svg></button></header>
+      <div id="cardBody"></div>
+      <p class="said" id="cardSaid" role="alert"></p>
+      <footer id="cardFoot"></footer>
+    </form>
+  </dialog>
+  <p class="toast" id="toast" role="status"></p>
+  <script src="/page.js"></script>
+</body>
+</html>

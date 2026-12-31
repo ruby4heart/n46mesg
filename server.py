@@ -148,7 +148,7 @@ from blog_rss import (
 
 
 ROOT = DATA_ROOT
-APP_VERSION = "2.6.0"
+APP_VERSION = "2.7.0"
 MENDED = mending.mend(ROOT)  # before anything below opens its files
 KEEPER = mending.Keeper(ROOT)
 DOWNLOAD_ROOT = ROOT / "downloads"
@@ -4498,6 +4498,7 @@ def restore_backup(source: Path) -> dict[str, Any]:
     except (OSError, ValueError, sqlite3.Error, zipfile.BadZipFile) as exc:
         raise DownloadError(f"无法读取这个备份：{exc}") from exc
     release_reader()
+    wording.ONLINE.load()
     REMINDERS.start()
     if get_blog_manager().settings().enabled:
         get_blog_manager().start()
@@ -4794,6 +4795,24 @@ def handle_qq_plugin(action: str, body: dict[str, Any]) -> dict[str, Any]:
     raise DownloadError("不支持的操作")
 
 
+def change_online_words(body: dict[str, Any]) -> dict[str, Any]:
+    """Which server the newest words come from; it is asked at once, and what is wrong with it is in the answer."""
+    online, fresh = wording.ONLINE, False
+    if "on" in body or "address" in body:
+        online.choose(on=body["on"] is True if "on" in body else None, address=body.get("address"))
+    try:
+        fresh = online.check()
+    except DownloadError:
+        pass
+    return wording.BOOK.listing() | {"fresh": fresh}
+
+
+def qq_word_server() -> dict[str, Any]:
+    """The plugin asks the same server itself, so that it knows the newest words while this computer is off."""
+    online = wording.ONLINE
+    return {"on": online.on, "address": "" if is_this_computer(online.address) else online.address}
+
+
 def for_remote_plugin(part: dict[str, Any]) -> dict[str, Any]:
     """Where a file lies on this computer is nobody's business there."""
     offered = for_qq_plugin(part)
@@ -4821,7 +4840,7 @@ def qq_feeds() -> dict[str, Any]:
     # Also for a plugin that has a key of its own, and to know who is meant by a nickname.
     words = {
         "names": wording.NAMES.all(), "glossary": wording.BOOK.saved(),
-        "chats": QQ_BOT.scenes(), "only": QQ_BOT.chosen(), "morning": QQ_BOT.setting("morning"),
+        "chats": QQ_BOT.scenes(), "only": QQ_BOT.chosen(), "morning": QQ_BOT.setting("morning"), "lists": qq_word_server(),
     }
     try:
         manager = get_blog_manager()
@@ -5710,6 +5729,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, {"translation_zh": correct_translation(body)})
             elif parsed.path == "/api/wording":
                 self._json(HTTPStatus.OK, wording.BOOK.change(body))
+            elif parsed.path == "/api/wording/online":
+                self._json(HTTPStatus.OK, change_online_words(body))
             elif parsed.path == "/api/library/subtitles":
                 lines = change_subtitles(
                     str(body.get("service_id", "")), int(body.get("group_id", 0)),
@@ -6533,6 +6554,8 @@ class LocalService:
                     f"如果旧版 sakamichimsg 仍在后台运行，请先退出它；当前地址：{self.url}"
                 ) from exc
             raise ServiceStartError(f"无法启动本地服务：{exc}") from exc
+        wording.ONLINE.load()
+        wording.ONLINE.start()
         console = get_telegram_console()
         console.management_url = self.url
         console.start()
@@ -6566,6 +6589,7 @@ class LocalService:
         self.httpd.shutdown()
         self.httpd.server_close()
         get_telegram_console().stop()
+        wording.ONLINE.stop()
         get_token_maintenance().stop()
         get_blog_manager().stop()
         REMINDERS.stop()
