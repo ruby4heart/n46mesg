@@ -131,6 +131,15 @@ class PackDesk:
         if self.job and self.job["kind"] == "messages" and time.monotonic() - self.touched > SILENCE:
             self._drop()
 
+    def _forget_old(self) -> None:
+        """A year of photos takes a lot of room, and once saved nobody needs it here."""
+        with self.lock:
+            if self.ready:
+                saved = self.ready["saved"]
+                if time.time() - (saved or self.ready["finished"]) > (KEPT_AFTER_SAVING if saved else KEPT):
+                    self.ready = None
+                    self._sweep(None, self.job)
+
     def add(self, number: str, name: str, data: bytes, published: str) -> None:
         """Another picture; one with the same name gets a number."""
         with self.lock:
@@ -204,11 +213,7 @@ class PackDesk:
         with self.lock:
             self.looked = time.monotonic()
             self._forget_silent()
-            if self.ready:
-                now, saved = time.time(), self.ready["saved"]
-                if now - (saved or self.ready["finished"]) > (KEPT_AFTER_SAVING if saved else KEPT):
-                    self.ready = None
-                    self._sweep(None, self.job)
+            self._forget_old()
             return {"job": dict(self.job) if self.job else None, "ready": self.ready, "trouble": self.trouble}
 
     def file(self, number: str) -> tuple[Path, str]:
@@ -221,6 +226,9 @@ class PackDesk:
         with self.lock:
             if self.ready and self.ready["id"] == number:
                 self.ready["saved"] = time.time()
+                later = threading.Timer(KEPT_AFTER_SAVING + 1, self._forget_old)
+                later.daemon = True
+                later.start()
                 try:
                     atomic_write_json(self.folder / "ready.json", self.ready)
                 except OSError as exc:

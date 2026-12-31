@@ -85,6 +85,13 @@ class DeskTests(ArticleCase):
         with self.assertRaisesRegex(DownloadError, "已经不在"):
             again.file(number)
 
+    def test_a_saved_one_goes_away_by_itself(self):
+        with patch.object(packs, "KEPT_AFTER_SAVING", -0.9):
+            ready = self.desk.finish(self.draw(self.desk, "2026-12-01"))
+            self.desk.was_saved(ready["id"])
+            until(lambda: not self.files())
+        self.assertIsNone(self.desk.ready)
+
     def test_folders_follow_what_is_in_it(self):
         number = self.draw(self.desk, "2026-11-30", "2026-12-01", by_member=True, by_month=True)
         self.desk.add_page(number, member="A/B:C", day="2026-12-02", part=2, parts=3, suffix=".jpg", data=b"x")
@@ -406,6 +413,8 @@ class PackPageTests(ArticleCase):
         """What another window packs goes on if this one cannot begin."""
         self.assertIn('if (run.id) void post("/api/pack", { action: "cancel" })', self.body("packMessages"))
         self.assertIn("if (!run || run.id)", self.body("stopPack"))
+        begun = self.body("packMessages").split('action: "begin"')[1]
+        self.assertLess(begun.index('if (run.stopped) return void post("/api/pack", { action: "cancel" })'), begun.index("setInterval"))
 
     def test_no_picture_is_too_large_for_a_telephone(self):
         self.assertIn("height > TALLEST", self.body("drawPackDay"))

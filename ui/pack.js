@@ -333,6 +333,7 @@ async function packMessages() {
     if (run.stopped) return;
     const { id, who, title, total, parts } = await post("/api/pack", { action: "begin", ...wish });
     Object.assign(run, { id, who, title, total, stage: "" });
+    if (run.stopped) return void post("/api/pack", { action: "cancel" }).catch(() => {}); /* just while it began */
     beat = window.setInterval(() => void post("/api/pack", { action: "step", id, done: run.done, words: run.words }).catch(() => {}), 20000);
     await loadMessageFonts();
     for (const part of parts) {
