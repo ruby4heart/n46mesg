@@ -13,6 +13,8 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
+from PIL import Image
+
 import qq_bot
 import server
 
@@ -255,6 +257,180 @@ class PluginTests(unittest.TestCase):
         self.assertEqual(asked[-1], (2, []))
         self.assertEqual([(result["id"], result["ok"]) for result in reported], [(2, True), (1, True)])
         self.assertEqual(self.unasked, ["おはよう", ("井上 和 博客照片 2026-12.zip", b"zip")])
+
+    # -- photos on a slow line to QQ ----------------------------------------------
+
+    def photo(self, name="1.jpg", size=(2400, 1800), **more):
+        path = self.zip.with_name(name)
+        picture = Image.effect_noise(size, 60).convert("RGB")
+        picture.save(path, quality=92)
+        self.assertGreater(path.stat().st_size, self.main.SMALL_PHOTO)
+        return {"id": 1, "umo": UMO, "scene": "friend", "kind": "photo", "text": "", "path": str(path), "url": ""} | more
+
+    def send_photos(self, *jobs, most=500_000, trouble=None):
+        """What becomes of them if QQ takes nothing that is larger; "arrived" has the words, the edge and the size."""
+        arrived, tried = [], []
+
+        async def send_message(umo, chain):
+            words = "".join(part.values[0] for part in chain.chain if part.kind == "Plain")
+            path = next(part.values[0] for part in chain.chain if part.kind == "Image")
+            size = Path(path).stat().st_size
+            tried.append(size)
+            if size > most:
+                if trouble:
+                    raise trouble
+                await asyncio.sleep(60)
+            with Image.open(path) as picture:
+                arrived.append((words, max(picture.size), size))
+            self.platform._session_last_message_id["U1"] = "confirmed"
+
+        async def run():
+            self.plugin.context.send_message = send_message
+            return [await self.plugin._run(job) for job in jobs]
+
+        with patch.object(self.main, "PHOTO_SECONDS", 0.1):
+            return asyncio.run(asyncio.wait_for(run(), 20)), arrived, tried
+
+    def test_a_photo_that_does_not_get_through_goes_smaller(self):
+        with self.subTest("the line is too slow"):
+            results, arrived, tried = self.send_photos(self.photo(), self.photo("2.jpg"), self.photo("3.jpg", text="井上和"))
+            self.assertEqual([result["ok"] for result in results], [True] * 3)
+            self.assertEqual([words for words, _, _ in arrived], [self.main.MADE_SMALLER, "", "井上和"])  # said once
+            self.assertEqual({edge for _, edge, _ in arrived}, {1280})
+            self.assertEqual(len(tried), 4)  # and the others are not tried as they are
+        with self.subTest("after a while the line may be better"):
+            self.plugin.narrow = self.plugin.narrow[0], 0.0
+            _, arrived, _ = self.send_photos(self.photo(), most=1 << 30)
+            self.assertEqual(arrived[0][:2], ("", 2400))
+
+    def test_what_astrbot_says_when_the_time_is_up(self):
+        for words in ("上传图片API返回None，触发重试", "QQ POST request failed"):
+            self.plugin.narrow = (0, 0.0)
+            results, arrived, _ = self.send_photos(self.photo(), trouble=RuntimeError(words))
+            self.assertTrue(results[0]["ok"], words)
+            self.assertEqual(arrived[0][1], 1280)
+
+        results, _, tried = self.send_photos(self.photo(), most=0, trouble=RuntimeError("上传图片API返回None，触发重试"))
+        self.assertEqual((results[0]["ok"], results[0].get("uncertain"), len(tried)), (False, None, 1))  # small at once
+        self.assertEqual(results[0]["error"], "没能传到 QQ：网络太慢，或者 QQ 没有回应")
+
+    def test_a_smaller_photo_is_no_help_if_qq_says_no(self):
+        results, arrived, tried = self.send_photos(self.photo(), trouble=RuntimeError("主动消息失败, 无权限 40034105"))
+        self.assertEqual((results[0]["ok"], results[0].get("uncertain"), arrived, len(tried)), (False, None, [], 1))
+        self.assertIn("40034105", results[0]["error"])
+        self.assertEqual(self.plugin.narrow, (0, 0.0))
+
+    def test_a_silent_qq_is_not_asked_again_with_a_smaller_one(self):
+        async def send_message(umo, chain):
+            pass  # and nothing is confirmed
+
+        self.plugin.context.send_message = send_message
+        result = asyncio.run(self.plugin._run(self.photo()))
+        self.assertTrue(result["uncertain"])
+
+    def test_a_reply_also_goes_smaller(self):
+        refused = []
+
+        class Slow(Event):
+            async def send(self, chain):
+                part = chain.chain[-1]
+                if part.kind == "Image" and Path(part.values[0]).stat().st_size > 500_000:
+                    refused.append(part)
+                    raise RuntimeError("上传图片API返回None，触发重试")
+                await super().send(chain)
+
+        async def run():
+            event = Slow("", self.sent)
+            async for result in self.plugin._say(event, self.platform, [self.photo()]):
+                await event.send(result)
+
+        asyncio.run(run())
+        self.assertEqual((len(refused), self.sent[0]), (1, self.main.MADE_SMALLER))
+        self.assertEqual(len(self.sent), 2)
+
+    def test_a_file_gets_more_time_than_astrbot_allows(self):
+        for usual, seconds in ((20, lambda value: value), (self.main.aiohttp.ClientTimeout(total=20), lambda value: value.total)):
+            http = types.SimpleNamespace(timeout=usual)
+            platform = types.SimpleNamespace(client=types.SimpleNamespace(**{"http" if usual == 20 else "_http": http}))
+            first, second = self.plugin._patience(platform), self.plugin._patience(platform)
+            first.__enter__()
+            self.assertEqual(seconds(http.timeout), self.main.UPLOAD_SECONDS)
+            second.__enter__()
+            first.__exit__(None, None, None)
+            self.assertEqual(seconds(http.timeout), self.main.UPLOAD_SECONDS)  # another one is still on its way
+            second.__exit__(None, None, None)
+            self.assertIs(http.timeout, usual)
+        for usual in (300, None):
+            http = types.SimpleNamespace(timeout=usual)
+            with self.plugin._patience(types.SimpleNamespace(client=types.SimpleNamespace(http=http))):
+                self.assertEqual(http.timeout, usual)
+        with self.plugin._patience(self.platform):  # a robot of another kind has nothing of this
+            pass
+
+    def test_a_file_that_does_not_come_from_the_computer(self):
+        async def fetch(*_):
+            raise asyncio.TimeoutError
+
+        self.plugin._fetch = fetch
+        result = asyncio.run(self.plugin._run(self.photo() | {"path": "", "url": "/qq-file/1.jpg"}))
+        self.assertEqual((result["ok"], result.get("uncertain")), (False, None))  # so it is sent again later
+
+    def test_a_robot_does_not_speak_too_often_in_all_its_chats(self):
+        waited = []
+
+        async def sleep(seconds):
+            waited.append(seconds)
+            self.plugin.sent = {name: [at - 60 for at in moments] for name, moments in self.plugin.sent.items()}
+
+        async def run():
+            for number in range(self.main.MOST_OF_A_ROBOT):
+                await self.plugin._wait_for_turn(f"qqbot:GroupMessage:G{number % 2}")
+            self.assertEqual(waited, [])
+            await self.plugin._wait_for_turn("another:GroupMessage:G1")
+            self.assertEqual(waited, [])
+            await self.plugin._wait_for_turn("qqbot:GroupMessage:G3")
+
+        with patch.object(self.main.asyncio, "sleep", sleep):
+            asyncio.run(run())
+        self.assertEqual(len(waited), 1)
+        self.assertTrue(0 < waited[0] <= 60)
+
+    def test_an_article_that_may_not_be_complete(self):
+        said = {"sure": None}
+        photo = {name: value for name, value in self.photo().items() if name not in {"id", "umo", "scene"}}
+        words = {"kind": "text", "text": "ブログ", "path": ""}
+        reader = types.SimpleNamespace(
+            look=lambda alone: None, translate=lambda: None, next_morning=lambda ready: None, next=lambda ready: (UMO, "friend", "blog-1"),
+            mark=lambda *_, told: None, failed=self.fail,
+        )
+        self.plugin.copy = types.SimpleNamespace(
+            reader=reader, kept=True, new_article=lambda article: [words, photo],
+            what_is_missing=lambda article, *, sure: said.update(sure=sure) or "没有发全",
+        )
+        for outcome, expected in ({"ok": True}, None), ({"ok": False, "uncertain": True}, False), ({"ok": False}, True):
+            said["sure"], sent = None, []
+
+            async def run(job, sent=sent, outcome=outcome):
+                sent.append(job["text"])
+                return outcome if job["kind"] == "photo" else {"ok": True}
+
+            with patch.object(self.plugin, "_run", run), patch.object(self.main, "night_end", lambda _: 0):
+                asyncio.run(self.plugin._pass_on())
+            self.assertIs(said["sure"], expected)
+            self.assertEqual("没有发全" in sent, expected is not None)
+
+    def test_the_menu_with_the_library_that_comes_next(self):
+        asked = []
+
+        async def request(method, path, **more):
+            asked.append((method, path, more))
+            return {"ok": 1}
+
+        self.platform.client = types.SimpleNamespace(request=request)
+        job = {"kind": "robot", "robot": "qqbot", "method": "GET", "route": "/v2/panels?limit=5", "id": -1, "umo": ""}
+        self.assertEqual(asyncio.run(self.plugin._run(job))["answer"], {"ok": 1})
+        asyncio.run(self.plugin._run(job | {"method": "POST", "route": "/v2/menu", "body": {"a": 1}}))
+        self.assertEqual(asked, [("GET", "/v2/panels", {"params": {"limit": "5"}}), ("POST", "/v2/menu", {"params": {}, "json": {"a": 1}})])
 
     def test_what_a_robot_can_send(self):
         self.assertEqual(self.plugin._robots()[0]["files"], self.main.SMALL_FILE)

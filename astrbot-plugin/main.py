@@ -12,9 +12,10 @@ import os
 import re
 import tempfile
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from functools import partial
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 import aiohttp
 
@@ -26,24 +27,29 @@ from astrbot.api.star import Context, Star, StarTools
 from .answering.basics import night_end
 from .answering.packing import MOST_BYTES, why_not_sent
 from .answering.translating import DEEPSEEK
-from .copies import Copy
+from .copies import Copy, smaller_photo
 from .link import Link, NotHere
 from .reading import translator
 
-VERSION = "2.4.0"
+VERSION = "2.4.1"
 NAME = "astrbot_plugin_sakamichimsg"
 OFFICIAL = {"qq_official", "qq_official_webhook"}
 MENU_ROUTES = re.compile(r"/v2/(menu|panels(/[\w-]+)?(\?[\w=&%.-]+)?)", re.ASCII)
 WAIT_SECONDS = 25
 COMMAND_SECONDS = 80  # an old blog is looked up first, and its photos are fetched
-FILE_SECONDS = 15 * 60
-ZIP_SECONDS = 60 * 60  # for a large file to come here from a computer at home
+FILE_SECONDS = 5 * 60  # for a photo or a video to come here from a computer at home
+ZIP_SECONDS = 60 * 60  # and for a large file
 SMALL_FILE = 9_500_000  # an AstrBot before 4.28 only sends files of up to 10 MB with an official robot
 REPLY_SECONDS = 55 * 60  # after an hour QQ takes no more answers to a message
 RETRY_SECONDS = 15
 PACK_TRIES = 8  # with a program that is out of reach for a moment while it makes a ZIP
 PAUSE_SECONDS = 1.5  # between two messages, so that QQ does not see a flood
 MOST_IN_A_MINUTE = 18  # to one chat; QQ takes 20
+MOST_OF_A_ROBOT = 28  # to all its chats in a minute; QQ takes 30 from one that nobody vouches for
+UPLOAD_SECONDS = 60  # for a file to reach QQ; AstrBot allows 20, too little for a photo on a slow line
+PHOTO_SECONDS = 80  # and if it is not there by then, the photo is made smaller
+SMALL_PHOTO = 300_000  # bytes, of one that need not be made any smaller
+SLOW_SECONDS = 60 * 60  # so long photos of that size are not tried again as they are
 PATIENCE = 4  # with a program that may have been switched off just now
 FEED_PATIENCE = 8  # with the RSS server, when somebody asks for articles
 TRANSLATION_PATIENCE = 20  # and with a new one that is being translated
@@ -53,6 +59,8 @@ GONE_SECONDS = 2 * 60  # without the program, before the feeds are read and pass
 HEADERS = {"Host": "127.0.0.1"}
 
 
+ON_THE_WAY = re.compile(r"None|图片|富媒体|文件|超时|upload|media|request failed|time[d ]*out|connect", re.IGNORECASE)
+MADE_SMALLER = "（网络太慢，原图传不到 QQ，这张缩小了）"
 QUICK = re.compile(r"[/／、]*(?:46|坂道)(?=\S)\s*(.+)", re.DOTALL)
 SLASHED = re.compile(r"\s*[/／、]+(?:46|坂道)")
 
@@ -82,7 +90,9 @@ class SakamichiMessage(Star):
         self.got: int | None = None  # the last thing to send that arrived here
         self.asked: set[asyncio.Task] = set()  # what takes long and goes on by itself
         self.busy: set[int] = set()  # files of the program that are being sent
-        self.sent: dict[str, list[float]] = {}  # when something went to a chat in the last minute
+        self.sent: dict[str, list[float]] = {}  # when something went to a chat, or from a robot, in the last minute
+        self.patient: dict[int, list] = {}  # how long the requests of a robot may take otherwise
+        self.narrow = (0, 0.0)  # from which size on photos do not get through, and until when this counts
 
     async def initialize(self):
         self.loop = asyncio.get_running_loop()
@@ -175,7 +185,10 @@ class SakamichiMessage(Star):
             path = part["path"]
             if not os.path.isfile(path):  # AstrBot runs somewhere else, for example in Docker
                 path = os.path.join(folder, os.path.basename(part["url"]))
-                await self._fetch(part["url"], path, ZIP_SECONDS if part["kind"] == "file" else FILE_SECONDS)
+                try:
+                    await self._fetch(part["url"], path, ZIP_SECONDS if part["kind"] == "file" else FILE_SECONDS)
+                except asyncio.TimeoutError as exc:  # which would be taken for a silence of QQ
+                    raise RuntimeError("等了很久，文件也没有从电脑传过来") from exc
             if part["kind"] == "audio":
                 wave = os.path.join(folder, "voice.wav")
                 path = wave if await convert_audio(path, wave) else path
@@ -247,7 +260,7 @@ class SakamichiMessage(Star):
             reader.failed(umo, article)
             return
         reader.mark(umo, article, told=not parts)
-        chat, missing = {"id": 0, "umo": umo, "scene": scene}, False
+        chat, missing, unsure = {"id": 0, "umo": umo, "scene": scene}, False, False
         for number, part in enumerate(parts):
             result = await self._run(part | chat)
             if number and not result["ok"] and not result.get("uncertain"):
@@ -259,8 +272,9 @@ class SakamichiMessage(Star):
                     reader.failed(umo, article)
                     return
                 missing = True
-        if missing and not morning:
-            await self._run({"kind": "text", "text": self.copy.what_is_missing(article)} | chat)
+            unsure = unsure or not result["ok"] and part["kind"] != "text"
+        if (missing or unsure) and not morning:
+            await self._run({"kind": "text", "text": self.copy.what_is_missing(article, sure=missing)} | chat)
 
     # -- sending -------------------------------------------------------------
 
@@ -309,7 +323,7 @@ class SakamichiMessage(Star):
                 await asyncio.sleep(1)
             except Exception as exc:
                 if reachable:
-                    logger.warning(f"连不上 sakamichimsg，会一直重试：{exc or type(exc).__name__}")
+                    logger.warning(f"连不上 sakamichimsg，会一直重试：{str(exc) or type(exc).__name__}")
                 reachable = False
                 await asyncio.sleep(RETRY_SECONDS)
 
@@ -322,19 +336,16 @@ class SakamichiMessage(Star):
         try:
             await self._report(await self._run(job))
         except Exception as exc:
-            logger.warning(f"程序没有听到文件有没有发出去：{exc or type(exc).__name__}")
+            logger.warning(f"程序没有听到文件有没有发出去：{str(exc) or type(exc).__name__}")
         finally:
             self.busy.discard(job["id"])
 
     @staticmethod
     def _most_bytes(platform: str) -> int:
         """How large a file may be that this robot sends."""
-        place = "astrbot.core.platform.sources.qqofficial.qqofficial_chunked_upload"
-        try:
-            in_pieces = platform not in OFFICIAL or importlib.util.find_spec(place) is not None
-        except ImportError:
-            in_pieces = False
-        return MOST_BYTES if in_pieces else SMALL_FILE
+        # The library that AstrBot changes to after 4.30 does it by itself.
+        places = "astrbot.core.platform.sources.qqofficial.qqofficial_chunked_upload", "qqbot.api.files"
+        return MOST_BYTES if platform not in OFFICIAL or any(map(is_there, places)) else SMALL_FILE
 
     def _robots(self) -> list[dict]:
         """Every robot that could send something now."""
@@ -359,6 +370,8 @@ class SakamichiMessage(Star):
             result |= {"uncertain": True, "error": str(exc) or "等待 QQ 回应超时"}
         except Exception as exc:
             result["error"] = str(exc) or type(exc).__name__
+            if "API返回None" in result["error"]:  # the words of AstrBot for its own code
+                result["error"] = "没能传到 QQ：网络太慢，或者 QQ 没有回应"
         if not result["ok"]:
             what = "机器人的菜单没有改好" if job["kind"] == "robot" else f"消息没有发到 {job['umo']}"
             logger.warning(f"{what}：{result['error']}")
@@ -371,10 +384,14 @@ class SakamichiMessage(Star):
             raise RuntimeError("AstrBot 里没有这个 QQ 官方机器人")
         if not MENU_ROUTES.fullmatch(job["route"]):
             raise RuntimeError("不支持的操作")
-        from botpy.http import Route  # comes with AstrBot, for the official robots
-
         body = {} if job.get("body") is None else {"json": job["body"]}
-        answer = await platform.client.http.request(Route(job["method"], job["route"]), **body)
+        if hasattr(platform.client, "http"):
+            from botpy.http import Route  # comes with AstrBot, for the official robots
+
+            answer = await platform.client.http.request(Route(job["method"], job["route"]), **body)
+        else:  # with the library that AstrBot changes to after 4.30
+            path, _, query = job["route"].partition("?")
+            answer = await platform.client.request(job["method"], path, params=dict(parse_qsl(query)), **body)
         if isinstance(answer, str):
             answer = json.loads(answer or "{}")
         if not isinstance(answer, dict):
@@ -385,15 +402,16 @@ class SakamichiMessage(Star):
         return answer
 
     async def _wait_for_turn(self, umo: str):
+        limits = {umo: MOST_IN_A_MINUTE, umo.partition(":")[0]: MOST_OF_A_ROBOT}
         while True:
             now = time.monotonic()
-            for chat, moments in list(self.sent.items()):
-                self.sent[chat] = [moment for moment in moments if now - moment < 60]
-            moments = self.sent.setdefault(umo, [])
-            if len(moments) < MOST_IN_A_MINUTE:
-                moments.append(now)
+            self.sent = {name: recent for name, moments in self.sent.items() if (recent := [at for at in moments if now - at < 60])}
+            full = [moments for name, most in limits.items() if len(moments := self.sent.get(name, [])) >= most]
+            if not full:
+                for name in limits:
+                    self.sent.setdefault(name, []).append(now)
                 return
-            await asyncio.sleep(60 - (now - moments[0]))
+            await asyncio.sleep(60 - (now - min(moments[0] for moments in full)))
 
     async def _send(self, job: dict):
         platform = self.context.get_platform_inst(job["umo"].split(":", 1)[0])
@@ -405,7 +423,53 @@ class SakamichiMessage(Star):
             await self._deliver(platform, job, [Comp.Plain(job["text"])])
             return
         async with self._file(job) as path:
-            await self._deliver(platform, job, await self._media(platform, job, path))
+            await self._get_through(platform, job, path, partial(self._deliver, platform, job))
+
+    @contextmanager
+    def _patience(self, platform):
+        """More time for a file than AstrBot allows, as long as there is one on its way."""
+        client = getattr(platform, "client", None)
+        http = getattr(client, "http", None) or getattr(client, "_http", None)
+        usual = getattr(http, "timeout", None)
+        others = self.patient.setdefault(id(http), [])
+        if not others and not 0 < (getattr(usual, "total", usual) or 0) < UPLOAD_SECONDS:
+            yield
+            return
+        others.append(others[0] if others else usual)
+        http.timeout = aiohttp.ClientTimeout(total=UPLOAD_SECONDS) if hasattr(usual, "total") else UPLOAD_SECONDS
+        try:
+            yield
+        finally:
+            usual = others.pop()
+            if not others:
+                http.timeout = usual
+
+    async def _get_through(self, platform, part: dict, path: str, send):
+        """Send something that has a file.  A photo for which the line to QQ is too slow goes smaller, rather than not at all."""
+        with self._patience(platform):
+            size = os.path.getsize(path)
+            if platform.meta().name not in OFFICIAL or part["kind"] != "photo" or size <= SMALL_PHOTO:
+                await send(await self._media(platform, part, path))
+                return
+            most, until = self.narrow
+            known = size >= most and time.monotonic() < until
+            if not known:
+                try:
+                    await asyncio.wait_for(send(await self._media(platform, part, path)), PHOTO_SECONDS)
+                    return
+                except Unconfirmed:
+                    raise
+                except Exception as exc:
+                    if not isinstance(exc, (asyncio.TimeoutError, OSError, aiohttp.ClientError)) and not ON_THE_WAY.search(str(exc)):
+                        raise
+                    logger.warning(f"{size // 1000} KB 的照片没能传到 QQ，缩小了再试：{str(exc) or type(exc).__name__}")
+            with tempfile.TemporaryDirectory(prefix="sakamichimsg-", ignore_cleanup_errors=True) as folder:
+                smaller = os.path.join(folder, "photo.jpg")
+                await asyncio.to_thread(smaller_photo, path, smaller)
+                words = part["text"] if known else f"{part['text']}\n{MADE_SMALLER}".strip()
+                await send(await self._media(platform, part | {"text": words}, smaller))
+            if not known:
+                self.narrow = size * 3 // 4, time.monotonic() + SLOW_SECONDS  # one that is a little smaller would not get through either
 
     async def _media(self, platform, part: dict, path: str) -> list:
         chain = [Comp.Plain(part["text"])] if part["text"] else []
@@ -473,7 +537,7 @@ class SakamichiMessage(Star):
             try:
                 parts = await self._parts(event, platform, then)
             except Exception as exc:
-                logger.warning(f"译文没有接着发出去：{exc or type(exc).__name__}")
+                logger.warning(f"译文没有接着发出去：{str(exc) or type(exc).__name__}")
                 return
             async for result in self._say(event, platform, parts):
                 yield result
@@ -492,10 +556,10 @@ class SakamichiMessage(Star):
                 await event.send(result)
             await self._ask_for_pack(event, platform, f"打包 #{number} 收到")
         except Exception as exc:
-            logger.warning(f"打包好的照片没能发出去：{exc or type(exc).__name__}")
+            logger.warning(f"打包好的照片没能发出去：{str(exc) or type(exc).__name__}")
             await self._run({
                 "id": 0, "umo": event.unified_msg_origin, "scene": getattr(platform, "_session_scene", {}).get(event.session_id, ""),
-                "kind": "text", "text": f"打包没有成功：{exc or type(exc).__name__}",
+                "kind": "text", "text": f"打包没有成功：{str(exc) or type(exc).__name__}",
             })
 
     async def _ask_for_pack(self, event: AstrMessageEvent, platform, text: str) -> list[dict]:
@@ -546,10 +610,12 @@ class SakamichiMessage(Star):
                 try:
                     # Not left to AstrBot, which would only log that it has not arrived.
                     async with self._file(part) as path:
-                        await event.send(plain_text_only(event.chain_result(await self._media(platform, part, path))))
+                        await self._get_through(
+                            platform, part, path, lambda chain: event.send(plain_text_only(event.chain_result(chain)))
+                        )
                     continue
                 except Exception as exc:
-                    logger.warning(f"有照片、视频、语音或文件没能发出去：{exc or type(exc).__name__}")
+                    logger.warning(f"有照片、视频、语音或文件没能发出去：{str(exc) or type(exc).__name__}")
                     if part["kind"] == "file":
                         words.append(f"“{part.get('name') or 'ZIP'}”没能发出来：{why_not_sent(str(exc) or type(exc).__name__)[:200]}")
                         continue
@@ -580,6 +646,13 @@ class SakamichiMessage(Star):
             except Exception as exc:
                 logger.warning(f"没能用存下的内容回答：{type(exc).__name__}: {exc}")
         return {"parts": parts or [{"kind": "text", "text": "sakamichimsg 没有运行或没有联网，请先打开它。"}]}
+
+
+def is_there(module: str) -> bool:
+    try:
+        return importlib.util.find_spec(module) is not None
+    except ImportError:
+        return False
 
 
 def plain_text_only(chain):

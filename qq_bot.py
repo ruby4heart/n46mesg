@@ -619,12 +619,16 @@ class QqBotQueue:
             )
             if job["kind"] == "file":
                 self.changed.notify_all()  # the next one has been waiting for this
-            if status == "waiting" and attempts == 2 and 0 < job["part"] < MISSING and job["message"].startswith("article:"):
-                self._tell_what_is_missing(db, job)
+            unsure = status == "uncertain" and job["kind"] != "text"  # it is not sent again, as it may have arrived
+            if 0 < job["part"] < MISSING and job["message"].startswith("article:") and (
+                unsure or status == "waiting" and attempts == 2
+            ):
+                self._tell_what_is_missing(db, job, unsure)
 
-    def _tell_what_is_missing(self, db: sqlite3.Connection, job: sqlite3.Row) -> None:
-        """A part of an article did not go out twice: the chat should know that there is more."""
-        text = f"上面这篇{'博客' if job['member'] else '新闻'}没有发全，稍后会自动再试。也可以{ask_again(job['member'])}再看"
+    def _tell_what_is_missing(self, db: sqlite3.Connection, job: sqlite3.Row, unsure: bool) -> None:
+        """A part of an article did not go out twice, or perhaps not: the chat should know that there is more."""
+        what, again = f"上面这篇{'博客' if job['member'] else '新闻'}", ask_again(job["member"])
+        text = f"{what}可能没有发全，{again}可以再看" if unsure else f"{what}没有发全，稍后会自动再试。也可以{again}再看"
         now = self.clock()
         db.execute(
             "INSERT OR IGNORE INTO jobs (umo, message, part, member, kind, text, path, status, created, updated)"

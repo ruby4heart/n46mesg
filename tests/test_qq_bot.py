@@ -102,6 +102,19 @@ class QueueTests(QueueCase):
         self.now += 100_000
         self.assertIsNone(self.next())  # and it is said only once
 
+    def test_a_photo_that_may_not_have_arrived_is_told_too(self):
+        self.subscribe()
+        photos = [{"kind": "photo", "text": "", "path": name} for name in "ab"]
+        self.queue.enqueue("article:blog-1", "山下 美月", self.now, [*text("ブログ"), *photos])
+        self.queue.finish(self.next()["id"], ok=False, uncertain=True, error="?")  # a text that is seen to be there or not
+        for _ in photos:
+            self.queue.finish(self.next()["id"], ok=False, uncertain=True, error="?")
+        said = self.next()
+        self.assertEqual(said["text"], "上面这篇博客可能没有发全，发送“/坂道 博客 山下 美月”可以再看")
+        self.queue.finish(said["id"], ok=True)
+        self.now += 100_000
+        self.assertIsNone(self.next())  # once, and the photos do not come twice
+
     def test_a_long_text_stays_in_order(self):
         self.subscribe()
         self.queue.enqueue("article:blog-1", "山下 美月", self.now, [*text("一"), *text("二"), *text("三")])
@@ -321,7 +334,7 @@ class QueueTests(QueueCase):
         self.assertEqual(basics.split_text("  "), [])
 
 
-ABLE = {"version": "2.4.0", "robots": [{"id": "qqbot", "name": "qq_official", "files": 190_000_000}]}
+ABLE = {"version": "2.4.1", "robots": [{"id": "qqbot", "name": "qq_official", "files": 190_000_000}]}
 
 
 class FileTests(QueueCase):

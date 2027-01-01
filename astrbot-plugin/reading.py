@@ -208,7 +208,7 @@ class Reader:
                 await self._keep(found, read)
             except Exception as exc:
                 self.answers = {}  # or a feed that has not changed would not be looked at again
-                problems.append(f"存下的内容读不出来，{exc or type(exc).__name__}")
+                problems.append(f"存下的内容读不出来，{str(exc) or type(exc).__name__}")
         problem = "；".join(dict.fromkeys(problems))
         if problem and problem != self.problem:
             logger.warning(f"没能读到博客和新闻，过一会儿再试：{problem}")
@@ -301,7 +301,7 @@ class Reader:
                 count = self.failures.get(row["id"], (0, 0.0))[0] + 1
                 self.failures[row["id"]] = count, time.monotonic() + TRANSLATE_AGAIN_SECONDS
                 if str(exc) != self.untranslated:
-                    logger.warning(f"没能翻译新文章：{exc or type(exc).__name__}")
+                    logger.warning(f"没能翻译新文章：{str(exc) or type(exc).__name__}")
                 self.untranslated = str(exc) or type(exc).__name__
                 self.looked()
                 continue

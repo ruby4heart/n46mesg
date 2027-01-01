@@ -35,6 +35,7 @@ AT_ONCE = 3
 FILE_SECONDS = 5 * 60
 RETRY_SECONDS = 60
 EDGE = 1080
+QQ_EDGE = 1280
 PICTURE_BYTES = 20 << 20
 PHOTOS, VOICES = (".avif", ".webp", ".jpg"), (".ogg", ".m4a")
 
@@ -330,10 +331,13 @@ class Copy:
         finally:
             self.kept.release()
 
-    def what_is_missing(self, entry_id: str) -> str:
+    def what_is_missing(self, entry_id: str, *, sure: bool = True) -> str:
         article = self._articles().detail(entry_id)
         blog = article["kind"] == "blog"
-        return f"上面这篇{'博客' if blog else '新闻'}没有发全，{ask_again(article['member_name'] if blog else '')}可以再看。"
+        return (
+            f"上面这篇{'博客' if blog else '新闻'}{'' if sure else '可能'}没有发全，"
+            f"{ask_again(article['member_name'] if blog else '')}可以再看。"
+        )
 
     def asks_for(self, umo: str, text: str) -> str:
         """Whether an allowed chat asks for "blog" or "news", which may be newer in the feeds."""
@@ -437,13 +441,23 @@ def check(path: Path, name: str) -> None:
         raise
 
 
+def smaller_photo(source: str, target: str) -> None:
+    """About 200 KB for a photo that is too much for a slow line."""
+    from PIL import Image, ImageOps
+
+    with Image.open(source) as picture:
+        picture = ImageOps.exif_transpose(picture).convert("RGB")
+        picture.thumbnail((QQ_EDGE, QQ_EDGE))
+        picture.save(target, "JPEG", quality=80, optimize=True)
+
+
 def shrink_photo(source: Path) -> Path:
     """About 50 KB for a photo that still fills the screen of a phone."""
-    from PIL import Image, features
+    from PIL import Image, ImageOps, features
 
     with Image.open(source) as picture:
         picture.draft("RGB", (EDGE, EDGE))
-        picture = picture.convert("RGB")
+        picture = ImageOps.exif_transpose(picture).convert("RGB")
         picture.thumbnail((EDGE, EDGE))
         if features.check("avif"):
             end, options = ".avif", {"format": "AVIF", "quality": 50, "speed": 8, "max_threads": 1}
